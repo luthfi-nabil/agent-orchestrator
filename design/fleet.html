@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fleet status — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  .fl-wrap { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-4); overflow: auto; height: 100%; }
+  .fl-table td { white-space: nowrap; }
+  .fl-table tr.click { cursor: pointer; }
+  .fl-table .bud { min-width: 104px; gap: 6px; }
+  .fl-table .bud .track { min-width: 36px; }
+  .fl-table .lm-cell .lm-bar { width: 32px; }
+  .fl-table .meter .track { width: 44px; }
+  .fl-table .tool { display: inline-block; max-width: 112px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; } /* counted tokens against the limit; the Tokens column is the CLI's own total */
+  .fl-table td, .fl-table th { padding-left: 5px; padding-right: 5px; }
+  .bk { font-variant-numeric: tabular-nums; }
+  .bk.hot { color: var(--warn); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="grow"></span>
+    <span class="stat"><span style="color:var(--state-active)">●</span><b id="tb-active">3</b> active</span>
+    <span class="stat"><span style="color:var(--state-paused)">●</span><b id="tb-paused">2</b> paused</span>
+    <span class="stat" title="Counted tokens: output and uncached input"><span id="tb-tok-l">counted · last 5 h</span> <b id="tb-tok">254.7k</b></span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+  <!-- The orchestrator banner (.orch-banner, shared component in styles.css) is inserted here, under the tab bar, by amOrch.show() in mock-fleet.js. -->
+
+  <nav class="sidebar">
+    <div class="nav-label">Floor</div>
+    <a class="nav-item" href="floor.html"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">7</span></a>
+    <a class="nav-item" href="board.html"><span class="glyph">☰</span><span class="grow">Board</span><span class="faint xs">10</span></a>
+    <a class="nav-item" href="plan-board.html"><span class="glyph">¶</span><span class="grow">Plan</span></a>
+    <a class="nav-item" href="ask-me.html"><span class="glyph">?</span><span class="grow">Ask me</span><span class="tb ask" data-ask-count>? 3</span></a>
+    <div class="nav-label">Control</div>
+    <a class="nav-item" href="guardrails.html"><span class="glyph">⛨</span><span class="grow">Guardrails</span><span class="tb fail" title="2 agents tripped, 1 paused">! 3</span></a>
+    <a class="nav-item active" href="fleet.html"><span class="glyph">◉</span><span class="grow">Fleet status</span></a>
+    <a class="nav-item" href="event-log.html"><span class="glyph">≡</span><span class="grow">Event log</span></a>
+    <a class="nav-item disabled"><span class="glyph">⏱</span><span class="grow">Automations</span><span class="tag ms">M6</span></a>
+    <a class="nav-item disabled"><span class="glyph">⇄</span><span class="grow">Connections</span><span class="tag ms">M6</span></a>
+    <div class="nav-label">Settings</div>
+    <a class="nav-item" href="providers.html"><span class="glyph">⚙</span><span class="grow">Providers</span><span class="tb fail" title="1 provider not logged in">! 1</span></a>
+    <div class="sidebar-foot">Floor: <span class="mono">.agentmonitor\</span><br>Ticket prefix <span class="mono">INV</span></div>
+  </nav>
+
+  <main class="content">
+    <div class="fl-wrap">
+      <div class="page-head" style="padding:0">
+        <h1>Fleet status</h1>
+        <span class="fl-live" id="live"><i></i><span id="live-txt">fleet.json · updated 0 s ago · every 3 s</span></span>
+        <span class="grow"></span>
+        <span class="small muted">Live</span><button class="switch on" id="live-sw" aria-label="Live refresh"></button>
+        <button class="btn sm" id="copy-json" title="Show the raw fleet.json">{ } fleet.json</button>
+      </div>
+
+      <div class="fl-strip">
+        <div class="fl-tile"><span class="faint xs">Agents</span><b id="t-agents">7</b><span class="small muted" id="t-agents-s">3 active · 2 idle · 2 paused</span></div>
+        <div class="fl-tile" style="flex-basis:210px" title="Counted tokens: output and uncached input. Cache reads are not counted."><span class="faint xs" id="t-tok-l">Tokens · last 5 h</span><b id="t-tok">254.7k</b><div id="t-bud"></div><span class="faint xs">counted, against the floor budget</span></div>
+        <div class="fl-tile"><span class="faint xs" id="t-cost-l">Cost · last 5 h (est.)</span><b id="t-cost">$7.50</b><span class="small muted">from the CLIs' own figures; 2 agents n/a</span></div>
+        <div class="fl-tile"><span class="faint xs">Breaker</span><b id="t-brk">2</b><span class="small muted"><span class="brk steer">1 steer</span> <span class="brk constrain">1 constrain</span></span></div>
+        <div class="fl-tile"><span class="faint xs">Backlog</span><b id="t-back">10</b><span class="small muted">3 inbox · 7 queued</span></div>
+      </div>
+
+      <a class="lm-strip" id="lm-strip" href="guardrails.html#limits" title="Fullest window per provider. Open the usage-limits meter in Guardrails."></a>
+
+      <div class="callout warn" id="stale" hidden><span>⚠</span><span><b>fleet.json is 14 s old.</b> The fleet writer missed 4 refreshes; figures below may be out of date. Shown values are the last good ones.</span></div>
+
+      <section class="panel" style="overflow:auto">
+        <table class="table fl-table" id="fleet">
+          <thead><tr>
+            <th class="sort" data-k="id">Agent</th><th class="sort" data-k="state">State</th><th class="sort" data-k="brk">Breaker</th><th>Last tool</th>
+            <th class="th-num sort" data-k="tokens" title="The CLI's own total">Tokens</th><th title="Counted tokens against the agent's limit; 'by meter' when the CLI gives no token figures" id="th-bud">Budget</th><th class="sort" data-k="limPct" title="The agent's fullest usage-limit window">Limit</th><th class="th-num sort" data-k="cost" title="As reported by the CLI; an estimate">Cost est.</th>
+            <th class="sort" data-k="ctx">Context</th><th class="th-num sort" data-k="inbox" title="Unread files in inbox\">Inbox</th><th class="th-num sort" data-k="queue" title="Items waiting in the agent's queue">Queue</th>
+            <th>Last active</th><th></th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </section>
+      <span class="faint xs">Read from <span class="mono">.agentmonitor\fleet.json</span>, rewritten by the app every 3 s. Tokens is the CLI's own total; Budget shows counted tokens. Click a row or ▣ to watch and type in that agent's live terminal. Archived agents are listed for totals only.</span>
+    </div>
+  </main>
+</div>
+
+<div class="modal-layer" id="json-dlg" hidden>
+  <div class="dialog" style="width:680px">
+    <div class="dialog-head"><h3 class="grow mono">fleet.json</h3><button class="btn sm ghost" data-close>✕</button></div>
+    <div class="dialog-body"><pre class="terminal" id="json" style="max-height:60vh;overflow:auto;padding:12px;margin:0;white-space:pre"></pre></div>
+  </div>
+</div>
+
+<div class="mock-note"><span class="close">✕</span><b>S14 Fleet status (M5) — reviewer notes</b>
+  <ul>
+    <li>Every 3 s the table re-reads <span class="mono">fleet.json</span>; changed cells flash. Live switch freezes the view (the file keeps updating).</li>
+    <li>Columns follow the plan's fleet entry. <b>M5-D02:</b> Budget = counted tokens against the limit ("by meter" with no token figures), new Limit column, pause-reason chips in State (hover for all reasons).</li>
+    <li>Usage limits strip: the fullest window per provider; click it for the meter in Guardrails. Labels follow the budget period (toggle bottom left).</li>
+    <li>Orchestrator banner scenarios: budget, limit, breaker stop. The orchestrator's row is marked.</li>
+    <li>{ } fleet.json shows the new schema.</li>
+    <li>Click a header to sort. Click a row or ▣ for the live terminal drawer (watch and type).</li>
+    <li>"Stale file" (bottom left) shows the warning when the file is older than 10 s.</li>
+  </ul>
+</div>
+<div class="mock-toolbar">
+  <button class="btn sm on" data-sc="normal">Live</button><button class="btn sm" id="sc-stale">Stale file</button><button class="btn sm" data-sc="stop">reviewer stopped</button><button class="btn sm" data-sc="limit">qa paused · limit</button>
+  <span class="lbl">Orchestrator banner:</span><button class="btn sm" data-sc="orch-budget">budget</button><button class="btn sm" data-sc="orch-limit">limit</button><button class="btn sm" data-sc="orch-stop">breaker stop</button>
+  <span class="lbl">Period:</span><button class="btn sm" data-period="rolling5h">rolling 5 h</button><button class="btn sm" data-period="daily">daily</button>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-fleet.js"></script>
+<script>
+  var sortK = 'group', age = 0, stale = false, prev = {};
+  var order = { Orchestrator: 0, Agents: 1, Temps: 2, Archived: 3 }, lv = { none: 0, steer: 1, constrain: 2, stop: 3 };
+  function $(id) { return document.getElementById(id); }
+  function sorted() {
+    return AM_FLEET.slice().sort(function (a, b) {
+      if (sortK === 'group') return order[a.group] - order[b.group];
+      if (sortK === 'brk') return lv[b.brk] - lv[a.brk];
+      if (sortK === 'id' || sortK === 'state') return a[sortK] < b[sortK] ? -1 : 1;
+      if (sortK === 'limPct') return ((amLim.forAgent(b) || {}).pct || -1) - ((amLim.forAgent(a) || {}).pct || -1);
+      return (b[sortK] || 0) - (a[sortK] || 0);
+    });
+  }
+  // Budget column: counted tokens against the limit, "by meter" with no token figures, "not budgeted" with neither.
+  function budCell(a) {
+    var cnt = amFmt.cnt(a), w = amLim.forAgent(a);
+    if (a.state === 'archived') return '<span class="faint small">—</span>';
+    if (cnt != null) return amFmt.bud(cnt, a.limit).replace(/.0k/g, 'k').replace('class="bud"', 'class="bud" title="' + amFmt.k(cnt) + ' of ' + amFmt.k(a.limit) + ' counted tokens, ' + amPeriod.short() + '"');
+    return w ? '<span class="tag bymeter" title="No token figures from this CLI: budgeted by the limits meter">by meter</span>'
+      : '<span class="tag nobud" title="No token figures and no limit reading">not budgeted</span>';
+  }
+  // Limit column: the agent's fullest window and its name; n/a when the provider reports none.
+  function limCell(a) {
+    var w = amLim.forAgent(a), p = amLim.prov(a.lp);
+    if (a.state === 'archived') return '<span class="faint small">—</span>';
+    if (!w) return '<span class="faint small" title="' + (p ? p.name + ': ' + (amLim.statusText[p.status] || p.status) : '') + '">n/a</span>';
+    return '<span class="lm-cell" title="' + p.name + (w.group ? ' · ' + w.group : '') + ' · ' + w.label + ' ' + w.pct + ' % · resets ' + w.at + '">' + amLim.bar(w.pct, p) +
+      '<span class="pct ' + amLim.cls(w.pct, p) + '">' + w.pct + '%</span><span class="faint xs">' + w.short + '</span></span>';
+  }
+  function drawStrip() {
+    $('lm-strip').innerHTML = '<span class="faint xs">Usage limits</span>' + AM_LIMITS.map(function (p) {
+      var w = amLim.fullest(p);
+      if (!w) return '<span class="lm-chip na" title="' + (p.why || 'No reading yet') + '">' + p.name + ' <b>' + (p.status === 'n/a' ? 'n/a' : amLim.statusText[p.status]) + '</b></span>';
+      var c = amLim.cls(w.pct, p);
+      return '<span class="lm-chip ' + c + '" title="' + (w.group ? w.group + ' · ' : '') + w.label + ' · resets ' + w.at + (p.stale ? ' · stale reading' : '') + '">' + p.name + ' ' + amLim.bar(w.pct, p) +
+        '<span>' + w.short + ' <b>' + w.pct + ' %</b></span>' + (c === 'danger' ? '<span class="lm-tag hit">pausing</span>' : '') + (p.stale ? '<span class="lm-tag stale">stale</span>' : '') + '</span>';
+    }).join('') + '<span class="grow"></span><span class="small" style="color:var(--accent)">Guardrails →</span>';
+  }
+  function draw() {
+    var html = '', grp = null;
+    sorted().forEach(function (a) {
+      if (sortK === 'group' && a.group !== grp) { grp = a.group; html += '<tr class="group"><td colspan="13">' + grp + '</td></tr>'; }
+      var orch = a.cls === 'lead';
+      var cells = [
+        '<div class="agent-name"><span class="avatar ' + a.cls + '"' + (a.state === 'archived' ? ' style="opacity:.6"' : '') + '>' + a.av + '</span><div class="col" style="gap:0"><span>' + a.id + (orch ? ' <span class="tag lead">orchestrator</span>' : a.cls === 'temp' ? ' <span class="tag temp">temp</span>' : '') + '</span><span class="faint xs">' + a.prov.split(' · ')[1] + '</span></div></div>',
+        amFmt.state(a), amFmt.brk(a.brk),
+        a.tool ? '<span class="mono small tool" title="' + a.tool.replace(/"/g, '&quot;') + '">' + a.tool.replace(' ', ' <span class="faint">') + '</span></span>' : '<span class="faint small">—</span>',
+        '<span class="num">' + (a.state === 'archived' ? '—' : amFmt.k(a.tokens)) + '</span>',
+        budCell(a), limCell(a),
+        '<span class="num">' + (a.state === 'archived' ? '—' : amFmt.usd(a.cost)) + '</span>',
+        a.state === 'archived' ? '<span class="faint small">—</span>' : amFmt.ctx(a.ctx),
+        '<span class="bk' + (a.inbox ? ' hot' : '') + '">' + a.inbox + '</span>',
+        '<span class="bk' + (a.queue ? ' hot' : '') + '">' + (a.reasons.some(function (r) { return r.reason !== 'constrain'; }) ? '<span title="Queue held: see the pause reasons in State">⏸</span> ' : amReasons.has(a, 'constrain') ? '<span title="Constrained: only items from you and the orchestrator are typed">◐</span> ' : '') + a.queue + '</span>',
+        '<span class="small">' + a.last + '</span>',
+        '<button class="btn sm term-btn" data-term="' + a.id + '" title="Watch and type in the live terminal">▣</button> <a class="btn sm ghost" href="agent-detail.html" title="Open agent detail">↗</a>'
+      ];
+      html += '<tr class="click' + (orch ? ' is-orch' + (amOrch.kind ? ' hit' + (amOrch.kind === 'stop' ? ' stop' : '') : '') : '') + '" data-row="' + a.id + '">' + cells.map(function (c, i) {
+        var key = a.id + ':' + i, ch = prev[key] !== undefined && prev[key] !== c; prev[key] = c;
+        return '<td' + (i === 4 || i === 7 || i === 9 || i === 10 ? ' class="num' + (ch ? ' flash' : '') + '"' : ch ? ' class="flash"' : '') + '>' + c + '</td>';
+      }).join('') + '</tr>';
+    });
+    $('rows').innerHTML = html;
+    var live = AM_FLEET.filter(function (a) { return a.state !== 'archived'; });
+    var tok = live.reduce(function (s, a) { return s + (amFmt.cnt(a) || 0); }, 0), cost = live.reduce(function (s, a) { return s + (a.cost || 0); }, 0);
+    var cnt = function (s) { return live.filter(function (a) { return a.state === s; }).length; };
+    var by = function (r) { return live.filter(function (a) { return amReasons.sorted(a)[0] && amReasons.sorted(a)[0].reason === r; }).length; };
+    $('t-agents').textContent = live.length;
+    $('t-agents-s').textContent = cnt('active') + ' active · ' + cnt('idle') + ' idle · ' + cnt('paused') + ' paused' + (cnt('stopped') ? ' · ' + cnt('stopped') + ' stopped' : '');
+    // labels that follow the budget period
+    $('t-tok-l').textContent = 'Tokens · ' + amPeriod.short(); $('tb-tok-l').textContent = 'counted · ' + amPeriod.short();
+    $('t-cost-l').textContent = amPeriod.daily() ? 'Cost today (est.)' : 'Cost · last 5 h (est.)';
+    $('th-bud').textContent = 'Budget · ' + amPeriod.short();
+    $('t-tok').textContent = amFmt.k(tok); $('tb-tok').textContent = amFmt.k(tok);
+    $('t-bud').innerHTML = amFmt.bud(tok, AM_FLOOR_BUDGET);
+    $('t-cost').textContent = amFmt.usd(cost);
+    $('tb-active').textContent = cnt('active'); $('tb-paused').textContent = cnt('paused');
+    var ib = live.reduce(function (s, a) { return s + a.inbox; }, 0), q = live.reduce(function (s, a) { return s + a.queue; }, 0);
+    $('t-back').textContent = ib + q;
+    $('t-back').nextElementSibling.textContent = ib + ' inbox · ' + q + ' queued';
+    var nb = { steer: 0, constrain: 0, stop: 0 }; live.forEach(function (a) { if (nb[a.brk] !== undefined) nb[a.brk]++; });
+    $('t-brk').textContent = nb.steer + nb.constrain + nb.stop;
+    $('t-brk').nextElementSibling.innerHTML = ['steer', 'constrain', 'stop'].filter(function (l) { return nb[l]; }).map(function (l) { return '<span class="brk ' + l + '">' + nb[l] + ' ' + l + '</span>'; }).join(' ');
+    document.querySelectorAll('th.sort').forEach(function (th) { th.classList.toggle('on', th.dataset.k === sortK); });
+    document.querySelectorAll('[data-period]').forEach(function (b) { b.classList.toggle('on', b.dataset.period === amPeriod.get()); });
+    drawStrip();
+  }
+  function tick() {
+    if (!$('live-sw').classList.contains('on')) return;
+    age++;
+    if (!stale && age >= 3) {
+      age = 0;
+      AM_FLEET.forEach(function (a) {
+        if (a.state !== 'active') return;
+        var d = Math.round(400 + Math.random() * 2600), c = Math.round(d * 0.6);
+        a.tokens += d; a.counted += c; if (a.countedDay != null) a.countedDay += c; a.cost = Math.round((a.cost + d * 0.000015) * 100) / 100;
+        if (Math.random() < .3 && a.ctx < 95) a.ctx++;
+      });
+      var l = $('live'); l.classList.add('tick'); setTimeout(function () { l.classList.remove('tick'); }, 400);
+      draw();
+    }
+    var shown = stale ? 14 + age : age;
+    $('live-txt').textContent = 'fleet.json · updated ' + shown + ' s ago · every 3 s';
+    $('live').classList.toggle('stale', stale);
+    $('stale').hidden = !stale;
+    $('sc-stale').classList.toggle('on', stale);
+  }
+  setInterval(tick, 1000);
+  $('live-sw').addEventListener('change', function () {
+    var on = this.classList.contains('on');
+    $('live').classList.toggle('off', !on);
+    if (!on) $('live-txt').textContent = 'paused view · fleet.json still updating';
+  });
+  function setScenario(s) { stale = false; age = 0; prev = {}; amScenario.apply(s); draw(); tick(); }
+  $('sc-stale').onclick = function () { stale = true; age = 0; tick(); };
+  document.querySelector('#fleet thead').addEventListener('click', function (e) {
+    var th = e.target.closest('th.sort'); if (!th) return;
+    sortK = sortK === th.dataset.k ? 'group' : th.dataset.k; draw();
+  });
+  $('rows').addEventListener('click', function (e) {
+    if (e.target.closest('a,button')) return;
+    var tr = e.target.closest('tr[data-row]'); if (tr) amTerm.open(tr.dataset.row);
+  });
+  // raw fleet.json, schema 1 of plan section 3.9 (null = "n/a")
+  $('copy-json').onclick = function () {
+    var live = AM_FLEET.filter(function (a) { return a.state !== 'archived'; });
+    var iso = { '12:19': '2026-11-15T05:19:00Z', '14:19': '2026-11-15T07:19:00Z', 'Sat 21 Nov 02:59': '2026-11-20T19:59:00Z', 'Thu 19 Nov 13:00': '2026-11-19T06:00:00Z' };
+    var usedTok = live.reduce(function (s, a) { return s + (amFmt.cnt(a) || 0); }, 0), limits = [];
+    AM_LIMITS.forEach(function (p) {
+      if (p.status !== 'ok') { limits.push({ provider: p.id, status: p.status, group: null, window: null, usedPct: null, resetsAt: null, readAt: null }); return; }
+      p.groups.forEach(function (g) { g.windows.forEach(function (w) {
+        limits.push({ provider: p.id, status: 'ok', group: w.id === 'weekly-opus' ? 'Opus' : g.name, window: w.id.indexOf('weekly') === 0 ? 'weekly' : w.id, usedPct: w.pct, resetsAt: iso[w.at] || null, readAt: new Date(Date.now() - p.age * 1000).toISOString() });
+      }); });
+    });
+    var out = { schema: 1, writtenAt: new Date().toISOString(), floor: 'D:\\Projects\\invoice-service', budgetPeriod: amPeriod.get(),
+      floorBudget: { limit: AM_FLOOR_BUDGET, used: usedTok, pct: Math.round(usedTok / AM_FLOOR_BUDGET * 100) },
+      limits: limits,
+      agents: AM_FLEET.map(function (a) {
+        var c = amFmt.cnt(a), w = amLim.forAgent(a), p = a.prov.split(' · ');
+        return { id: a.id, name: a.id, role: a.role, provider: a.lp, model: p[1], isTemp: a.cls === 'temp',
+          state: a.state, pauseReasons: a.reasons.map(function (r) { return { reason: r.reason, since: r.since, detail: r.detail, until: r.until || null }; }), breakerLevel: a.brk,
+          lastTool: a.tool, tokens: a.tokens, countedTokens: c, budgetLimit: c == null ? null : a.limit, budgetPct: c == null ? null : Math.round(c / a.limit * 100),
+          limitGroup: w ? (w.group || p[0]) + ' · ' + w.short : null, limitPct: w ? w.pct : null, costUsd: a.cost, contextPct: a.ctx,
+          queueLen: a.queue, inboxBacklog: a.inbox, lastActive: a.last };
+      }) };
+    $('json').textContent = JSON.stringify(out, null, 2);
+    $('json-dlg').hidden = false;
+  };
+  document.addEventListener('click', function (e) {
+    var b;
+    if (e.target.closest('[data-close]')) $('json-dlg').hidden = true;
+    if ((b = e.target.closest('.mock-toolbar [data-sc]'))) setScenario(b.dataset.sc);
+    if ((b = e.target.closest('[data-period]'))) { amPeriod.set(b.dataset.period); amOrch.show(amOrch.kind); draw(); }
+    if (e.target.closest('[data-orch-act]')) setScenario('normal');
+  });
+  setScenario('normal');
+</script>
+</body>
+</html>

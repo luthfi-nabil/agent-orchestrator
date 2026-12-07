@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Providers — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  .pv-table td { cursor: pointer; }
+  .pv-detail { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-4); }
+  .pv-detail .panel-body { display: flex; flex-direction: column; gap: var(--sp-4); }
+  .caps { width: 100%; border-collapse: collapse; font-size: var(--ts-sm); }
+  .caps td { height: 30px; border-bottom: 1px solid var(--border); padding: 0 var(--sp-2); }
+  .caps td:first-child { color: var(--text-muted); padding-left: 0; width: 44%; }
+  .caps tr:last-child td { border-bottom: 0; }
+  .result { display: flex; flex-direction: column; gap: 4px; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-raised); font-size: var(--ts-sm); }
+  .result .steps { font-family: var(--font-mono); font-size: var(--ts-xs); color: var(--text-muted); white-space: pre-wrap; }
+  .envlist { display: flex; flex-wrap: wrap; gap: 4px; }
+  .envlist .tag { text-decoration: line-through; }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="grow"></span>
+    <span class="stat"><span style="color:var(--state-active)">●</span><b>3</b> active</span>
+    <span class="stat"><span style="color:var(--state-idle)">●</span><b>2</b> idle</span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+
+  <nav class="sidebar">
+    <div class="nav-label">Floor</div>
+    <a class="nav-item" href="floor.html"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">8</span></a>
+    <a class="nav-item" href="board.html"><span class="glyph">☰</span><span class="grow">Board</span><span class="faint xs">10</span></a>
+    <a class="nav-item" href="plan-board.html"><span class="glyph">¶</span><span class="grow">Plan</span></a>
+    <a class="nav-item" href="ask-me.html"><span class="glyph">?</span><span class="grow">Ask me</span><span class="tb ask" data-ask-count>? 3</span></a>
+    <div class="nav-label">Control</div>
+    <a class="nav-item" href="guardrails.html"><span class="glyph">⛨</span><span class="grow">Guardrails</span></a>
+    <a class="nav-item" href="fleet.html"><span class="glyph">◉</span><span class="grow">Fleet status</span></a>
+    <a class="nav-item" href="event-log.html"><span class="glyph">≡</span><span class="grow">Event log</span></a>
+    <a class="nav-item disabled"><span class="glyph">⏱</span><span class="grow">Automations</span><span class="tag ms">M8</span></a>
+    <a class="nav-item disabled"><span class="glyph">⇄</span><span class="grow">Connections</span><span class="tag ms">M8</span></a>
+    <div class="nav-label">Settings</div>
+    <a class="nav-item active" href="providers.html"><span class="glyph">⚙</span><span class="grow">Providers</span><span class="tb fail">! 1</span></a>
+    <div class="sidebar-foot" style="word-break:break-all">App-wide: saved in <span class="mono">%APPDATA%\AgentMonitor\app.json</span>, used by every tab.</div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Providers</h1>
+        <span class="muted small">Subscription CLIs the app runs in a terminal. No API keys. A per-agent command still overrides these defaults.</span>
+      </div>
+      <span class="grow"></span>
+      <span class="faint xs">last check 10:41</span>
+      <button class="btn" id="check-all">↻ Check all</button>
+    </div>
+
+    <div class="page-body">
+      <div class="panel">
+        <table class="table pv-table">
+          <thead><tr><th>Provider</th><th>Command</th><th>Installed</th><th>Login</th><th>Brief check</th><th>Adapter</th><th title="Text typed during a turn (Steer)">Mid-turn text</th><th class="th-num">Agents</th></tr></thead>
+          <tbody id="pv-rows"></tbody>
+        </table>
+      </div>
+
+      <div class="col gap-3">
+        <div class="row"><h2 id="d-title"></h2><span id="d-ver" class="faint mono small"></span><span class="grow"></span><button class="btn ghost sm">Reset to defaults</button></div>
+        <div class="pv-detail">
+          <div class="panel">
+            <div class="panel-head"><h3>Launch</h3></div>
+            <div class="panel-body">
+              <div class="field"><label>Command</label><input class="input mono" id="f-cmd"><span class="hint">Executable or full path. Found on PATH: <span class="mono" id="f-path"></span></span></div>
+              <div class="field"><label>Skip-permission flag</label><input class="input mono" id="f-flag"><span class="hint">Added only for agents set to "Bypass". Default for every agent is "Ask" (the queue holds while a permission prompt waits).</span></div>
+              <div class="grid-2">
+                <div class="field"><label>Default model</label><select class="select" id="f-model"></select></div>
+                <div class="field"><label>Brief at launch</label><input class="input mono" id="f-brief" readonly><span class="hint">Long briefs go in <span class="mono">brief.md</span>; the launch prompt points at it.</span></div>
+              </div>
+              <div class="field"><label>Extra arguments</label><input class="input mono" id="f-extra" placeholder="none"></div>
+              <div class="field"><span class="label">Removed from the agent's environment</span>
+                <div class="envlist"><span class="tag">ANTHROPIC_API_KEY</span><span class="tag">ANTHROPIC_AUTH_TOKEN</span><span class="tag">OPENAI_API_KEY</span><span class="tag">GEMINI_API_KEY</span><span class="tag">GOOGLE_API_KEY</span></div>
+                <span class="hint">So the CLI uses your subscription login. An agent can opt out in its own settings.</span></div>
+              <div class="row"><span class="grow"></span><button class="btn">Discard</button><button class="btn primary">Save</button></div>
+            </div>
+          </div>
+
+          <div class="col gap-4">
+            <div class="panel">
+              <div class="panel-head"><h3 class="grow">Login check</h3><button class="btn sm" id="t-login">Test login</button></div>
+              <div class="panel-body">
+                <div class="field"><label>Check command</label><input class="input mono" id="f-login"></div>
+                <div class="result" id="r-login"></div>
+                <span class="hint">Runs before an agent's first start and from this button; the result is kept 10 minutes. Not logged in: the agent is not started.</span>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><h3 class="grow">Brief-delivery check</h3><button class="btn sm" id="t-brief">Test brief</button></div>
+              <div class="panel-body">
+                <div class="result" id="r-brief"></div>
+                <span class="hint">Starts a throwaway agent in a temp folder, sends a brief with a one-time code and waits up to 60 s (one retry) for proof: the hook sees the prompt, the screen shows the turn started, or the agent writes the code to <span class="mono">.ack</span>.</span>
+              </div>
+            </div>
+            <!-- M6: how a Steer reaches a busy agent (midTurnInput, midTurnSendKey) -->
+            <div class="panel" id="steer">
+              <div class="panel-head"><h3 class="grow">During a turn (Steer)</h3><span id="mid-mark"></span></div>
+              <div class="panel-body">
+                <div class="field"><span class="label">Text typed during a turn</span>
+                  <div class="seg" id="f-mid" style="align-self:flex-start"><button data-v="join">Join the running turn</button><button data-v="interrupt">Interrupt first</button></div>
+                  <span class="hint" id="mid-hint"></span></div>
+                <div class="grid-2">
+                  <div class="field"><label>Key after Enter</label>
+                    <div class="row"><input class="input mono" id="f-key" readonly placeholder="none"><button class="btn sm" id="key-rec">Record…</button><button class="btn sm ghost" id="key-clr">Clear</button></div>
+                    <span class="hint" id="key-hint"></span></div>
+                  <div class="field"><label>Proof that the text was taken</label><span class="small" id="f-proof" style="min-height:32px;display:flex;align-items:center"></span><span class="hint">Read by the app; not a setting.</span></div>
+                </div>
+                <span class="hint">Used when you or the orchestrator Steer a busy agent from the <a href="composer.html">composer</a>. An idle agent gets the text at once, whatever is set here. Saved with the provider (Save, on the left).</span>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><h3 class="grow">Capabilities</h3><span class="faint xs">from spike M2-B08</span></div>
+              <div class="panel-body" style="padding-top:var(--sp-2);padding-bottom:var(--sp-2)"><table class="caps" id="caps"></table></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="mock-note"><span class="close">✕</span><b>Providers settings (new, M2) — reviewer notes</b>
+  <ul>
+    <li><b>M6 "During a turn (Steer)":</b> per provider, Join the running turn or Interrupt first, and the key sent after Enter (Alt+M for Antigravity), with the verified or unverified mark. New "Mid-turn text" column in the table. Changing a value marks it unverified.</li>
+    <li>Click a row to edit that provider. Overview columns: installed, login, last brief check, adapter verified, agents using it.</li>
+    <li>"Test login" and "Test brief" show running, then the result. Try Gemini (not logged in) and OpenCode (brief unconfirmed).</li>
+    <li>Codex and Cursor Agent are not installed on this PC: settings stay editable, checks are disabled.</li>
+    <li>Versions follow the M6 spike (<span class="mono">docs\spike-steer.md</span>); model names are samples.</li>
+  </ul>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script>
+  var Y = '<span class="pstat ok">yes</span>', N = '<span class="pstat none">no</span>', U = '<span class="pstat warn">unverified</span>';
+  var P = [
+    { id: 'claude', name: 'Claude Code', cmd: 'claude', path: 'C:\\Users\\you\\.local\\bin\\claude.exe', ver: '2.1.325', flag: '--permission-mode bypassPermissions', mid: 'join', key: '', keyBytes: '', midOk: 'verified · v2.1.325', proof: 'UserPromptSubmit hook fires inside the turn', models: ['opus-5.5', 'sonnet-5.5', 'haiku-5.5', 'fable-5.2'], def: 'sonnet-5.5',
+      brief: 'typed after start', loginCmd: 'claude auth status', login: 'ok', loginOut: 'exit 0 · "Logged in (subscription)"', agents: 5,
+      bres: 'ok', bout: 'Passed in 4.2 s · proof: hook saw the prompt with code 3M8D', adapter: 'verified',
+      caps: [['Brief at launch', N], ['Bracketed paste', Y], ['Hooks (busy / idle)', Y], ['Tokens and cost', Y + ' <span class="faint xs">status line · cost is an estimate</span>'], ['Context %', Y], ['Resume session', Y + ' <span class="faint mono xs">-c</span>'], ['Permission prompt marker', Y]] },
+    { id: 'antigravity', name: 'Antigravity', cmd: 'agy', path: 'C:\\Users\\you\\AppData\\Local\\Programs\\agy\\agy.exe', ver: '1.5.9', flag: '--dangerously-skip-permissions', mid: 'join', key: 'Alt+M', keyBytes: 'ESC m', midOk: 'verified · v1.5.9', proof: 'Screen: "Sending to agent..." or the text as a "> " line', models: ['sonnet-5.5', 'gemini-3-pro', 'gpt-5.1'], def: 'sonnet-5.5',
+      brief: '--prompt-interactive <text>', loginCmd: 'agy models', login: 'ok', loginOut: 'exit 0 · model list returned (taken as logged in)', agents: 1,
+      bres: 'ok', bout: 'Passed in 11.8 s · proof: screen showed the turn start, then .ack held code 7Q4K', adapter: 'partly',
+      caps: [['Brief at launch', Y], ['Bracketed paste', U], ['Hooks (busy / idle)', U + ' <span class="faint xs">via --settings</span>'], ['Tokens and cost', N + ' <span class="faint xs">shows n/a</span>'], ['Context %', N], ['Resume session', Y + ' <span class="faint mono xs">--conversation</span>'], ['Permission prompt marker', U]] },
+    { id: 'gemini', name: 'Gemini CLI', cmd: 'gemini', path: 'C:\\Users\\you\\AppData\\Roaming\\npm\\gemini.cmd', ver: '0.68.0', flag: '--approval-mode yolo', mid: 'interrupt', key: '', keyBytes: '', midWhy: 'unverified · login refused on this PC', proof: 'Screen', models: ['gemini-3-pro', 'gemini-3-flash'], def: 'gemini-3-pro',
+      brief: '-i <text>', loginCmd: 'gemini (screen check for the sign-in prompt)', login: 'bad', loginOut: 'Sign-in prompt shown · not logged in', agents: 1,
+      bres: 'none', bout: 'Not run: log in first', adapter: 'partly',
+      caps: [['Brief at launch', Y], ['Bracketed paste', U], ['Hooks (busy / idle)', U], ['Tokens and cost', U], ['Context %', N], ['Resume session', U], ['Permission prompt marker', U]] },
+    { id: 'opencode', name: 'OpenCode', cmd: 'opencode', path: 'C:\\Users\\you\\AppData\\Roaming\\npm\\opencode.cmd', ver: '2.1.3', flag: '--auto', mid: 'interrupt', key: '', keyBytes: '', midWhy: 'unverified · probe planned (M6-B04)', proof: 'Screen', models: ['provider default'], def: 'provider default',
+      brief: '--prompt <text>', loginCmd: 'opencode auth list', login: 'unverified', loginOut: 'exit 0 · output not recognised · login unverified', agents: 0,
+      bres: 'bad', bout: 'Brief unconfirmed: no hook, no turn seen on screen, no .ack after 60 s; retried once, same result', adapter: 'partly',
+      caps: [['Brief at launch', U], ['Bracketed paste', U], ['Hooks (busy / idle)', N], ['Tokens and cost', U + ' <span class="faint mono xs">opencode stats</span>'], ['Context %', N], ['Resume session', U], ['Permission prompt marker', U]] },
+    { id: 'codex', name: 'Codex', cmd: 'codex', path: null, ver: null, flag: '--dangerously-bypass-approvals-and-sandbox', mid: 'interrupt', key: '', keyBytes: '', midWhy: 'unverified · not installed', proof: 'Screen', models: ['gpt-5.1-codex'], def: 'gpt-5.1-codex',
+      brief: 'positional prompt', loginCmd: 'codex login status', login: 'none', loginOut: '', agents: 0, bres: 'none', bout: '', adapter: 'no',
+      caps: [['Brief at launch', U], ['Bracketed paste', U], ['Hooks (busy / idle)', U], ['Tokens and cost', U], ['Context %', U], ['Resume session', U], ['Permission prompt marker', U]] },
+    { id: 'cursor', name: 'Cursor Agent', cmd: 'cursor-agent', path: null, ver: null, flag: '--force', mid: 'interrupt', key: '', keyBytes: '', midWhy: 'unverified · not installed', proof: 'Screen', models: ['auto'], def: 'auto',
+      brief: 'positional prompt', loginCmd: 'cursor-agent status', login: 'none', loginOut: '', agents: 0, bres: 'none', bout: '', adapter: 'no',
+      caps: [['Brief at launch', U], ['Bracketed paste', U], ['Hooks (busy / idle)', U], ['Tokens and cost', U], ['Context %', U], ['Resume session', U], ['Permission prompt marker', U]] },
+    { id: 'custom', name: 'Custom command', cmd: '', path: 'n/a', ver: 'n/a', flag: '', mid: 'interrupt', key: '', keyBytes: '', midWhy: 'your setting', proof: 'Screen, or quiet time', models: ['(set in the command)'], def: '(set in the command)',
+      brief: 'first queue item', loginCmd: '', login: 'n/a', loginOut: 'No login check for custom commands.', agents: 0, bres: 'none', bout: 'Not run yet', adapter: 'custom',
+      caps: [['Brief at launch', N], ['Bracketed paste', N], ['Hooks (busy / idle)', N + ' <span class="faint xs">idle after 5 s of quiet</span>'], ['Tokens and cost', N + ' <span class="faint xs">shows n/a</span>'], ['Context %', N], ['Resume session', N], ['Permission prompt marker', N]] }
+  ];
+  var sel = 'claude';
+  function loginPill(p) {
+    if (!p.ver) return '<span class="pstat none">—</span>';
+    return { ok: '<span class="pstat ok">logged in</span>', bad: '<span class="pstat bad">not logged in</span>', unverified: '<span class="pstat warn">unverified</span>', 'n/a': '<span class="pstat none">no check</span>' }[p.login];
+  }
+  function briefPill(p) {
+    if (!p.ver) return '<span class="pstat none">—</span>';
+    return { ok: '<span class="pstat ok">confirmed</span>', bad: '<span class="pstat bad">unconfirmed</span>', none: '<span class="pstat none">not run</span>' }[p.bres];
+  }
+  function adapterPill(p) {
+    return { verified: '<span class="pstat ok">verified</span>', partly: '<span class="pstat warn">partly verified</span>', no: '<span class="pstat none">from docs only</span>', custom: '<span class="pstat none">generic</span>' }[p.adapter];
+  }
+  P.forEach(function (p) { p.mid0 = p.mid; p.key0 = p.key; });
+  function midChanged(p) { return p.mid !== p.mid0 || p.key !== p.key0; }
+  function midCls(p) { return midChanged(p) ? 'warn' : p.midOk ? 'ok' : p.id === 'custom' ? 'none' : 'warn'; }
+  function midPill(p) {
+    return '<span class="pstat ' + midCls(p) + '" title="' + (midChanged(p) ? 'changed by you · unverified' : p.midOk || p.midWhy) + '">' + p.mid + (p.mid === 'join' && p.key ? ' + ' + p.key : '') + '</span>';
+  }
+  function renderMid(p) {
+    document.getElementById('mid-mark').innerHTML = '<span class="pstat ' + midCls(p) + '">' + (midChanged(p) ? 'unverified · changed by you' : p.midOk || p.midWhy) + '</span>';
+    document.querySelectorAll('#f-mid button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === p.mid); });
+    document.getElementById('mid-hint').textContent = p.mid === 'join'
+      ? 'The text is typed and Enter pressed while the agent works. The CLI takes it into the running turn; nothing is interrupted.'
+      : 'Esc is sent, the app waits up to 10 s for idle, then types the text and presses Enter. The running turn is cut short.';
+    var join = p.mid === 'join';
+    document.getElementById('f-key').value = join ? p.key : '';
+    document.getElementById('f-key').disabled = !join;
+    document.getElementById('key-rec').disabled = !join;
+    document.getElementById('key-clr').disabled = !join || !p.key;
+    document.getElementById('key-hint').innerHTML = !join ? 'Only used with "Join the running turn".'
+      : p.key ? 'Sent 1 s after Enter (bytes <span class="mono">' + p.keyBytes + '</span>).' + (p.id === 'antigravity' ? ' Without it Antigravity holds the text in its own queue until the running step ends.' : '')
+      : 'Nothing is sent after Enter.';
+    document.getElementById('f-proof').textContent = p.proof;
+  }
+  function selP() { return P.filter(function (x) { return x.id === sel; })[0]; }
+  document.getElementById('f-mid').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return; selP().mid = b.dataset.v; renderRows(); renderMid(selP());
+  });
+  document.getElementById('key-rec').onclick = function () {
+    var p = selP(), k = document.getElementById('f-key'); k.value = ''; k.placeholder = 'press a key…';
+    setTimeout(function () { k.placeholder = 'none'; p.key = 'Alt+M'; p.keyBytes = 'ESC m'; renderRows(); renderMid(p); }, 900);
+  };
+  document.getElementById('key-clr').onclick = function () { var p = selP(); p.key = ''; p.keyBytes = ''; renderRows(); renderMid(p); };
+  function renderRows() {
+    document.getElementById('pv-rows').innerHTML = P.map(function (p) {
+      return '<tr class="click' + (p.id === sel ? ' selected' : '') + '" data-id="' + p.id + '">' +
+        '<td><b>' + p.name + '</b></td><td class="mono small">' + (p.cmd || '<span class="faint">set per agent</span>') + '</td>' +
+        '<td>' + (p.ver ? '<span class="pstat ' + (p.ver === 'n/a' ? 'none' : 'ok') + '">' + p.ver + '</span>' : '<span class="pstat none">not installed</span>') + '</td>' +
+        '<td>' + loginPill(p) + '</td><td>' + briefPill(p) + '</td><td>' + adapterPill(p) + '</td><td>' + midPill(p) + '</td><td class="num">' + p.agents + '</td></tr>';
+    }).join('');
+  }
+  function resultBox(kind, p) {
+    if (!p.ver) return '<span class="pstat none">' + p.cmd + ' was not found on PATH. Install it, then press ↻ Check all.</span>';
+    if (kind === 'login') {
+      var cls = { ok: 'ok', bad: 'bad', unverified: 'warn', 'n/a': 'none' }[p.login];
+      return '<span class="pstat ' + cls + '">' + loginPill(p).replace(/<[^>]+>/g, '') + '</span><span class="steps">' + p.loginOut + '</span>' +
+        (p.login === 'bad' ? '<div class="row"><button class="btn sm primary">Log in…</button><span class="faint xs">Opens <span class="mono">' + p.cmd + '</span> in a terminal pane to finish the sign-in.</span></div>' : '');
+    }
+    var c = { ok: 'ok', bad: 'bad', none: 'none' }[p.bres];
+    return '<span class="pstat ' + c + '">' + briefPill(p).replace(/<[^>]+>/g, '') + '</span><span class="steps">' + p.bout + '</span>';
+  }
+  function renderDetail() {
+    var p = P.filter(function (x) { return x.id === sel; })[0];
+    document.getElementById('d-title').textContent = p.name;
+    document.getElementById('d-ver').textContent = p.ver && p.ver !== 'n/a' ? 'v' + p.ver : (p.ver ? '' : 'not installed');
+    document.getElementById('f-cmd').value = p.cmd;
+    document.getElementById('f-cmd').placeholder = p.id === 'custom' ? 'e.g. my-agent --tty' : '';
+    document.getElementById('f-path').textContent = p.path || 'not found';
+    document.getElementById('f-flag').value = p.flag;
+    document.getElementById('f-model').innerHTML = p.models.map(function (m) { return '<option' + (m === p.def ? ' selected' : '') + '>' + m + '</option>'; }).join('');
+    document.getElementById('f-brief').value = p.brief;
+    document.getElementById('f-login').value = p.loginCmd;
+    document.getElementById('f-login').disabled = p.id === 'custom';
+    document.getElementById('r-login').innerHTML = resultBox('login', p);
+    document.getElementById('r-brief').innerHTML = resultBox('brief', p);
+    document.getElementById('t-login').disabled = !p.ver || p.id === 'custom';
+    document.getElementById('t-brief').disabled = !p.ver || p.login === 'bad';
+    document.getElementById('t-brief').title = p.login === 'bad' ? 'Log in first' : '';
+    renderMid(p);
+    document.getElementById('caps').innerHTML = p.caps.map(function (c) { return '<tr><td>' + c[0] + '</td><td>' + c[1] + '</td></tr>'; }).join('');
+  }
+  document.getElementById('pv-rows').addEventListener('click', function (e) {
+    var r = e.target.closest('tr'); if (!r) return; sel = r.dataset.id; renderRows(); renderDetail();
+  });
+  function running(id, label, ms) {
+    var box = document.getElementById(id), keep = box.innerHTML;
+    box.innerHTML = '<span class="qstate delivering">' + label + '</span>';
+    setTimeout(function () { box.innerHTML = keep; }, ms);
+  }
+  document.getElementById('t-login').onclick = function () { running('r-login', 'Running login check…', 900); };
+  document.getElementById('t-brief').onclick = function () { running('r-brief', 'Brief sent with code 9F2C · waiting for proof (0 of 60 s)…', 1600); };
+  document.getElementById('check-all').onclick = function () { var b = this; b.textContent = '↻ Checking…'; setTimeout(function () { b.textContent = '↻ Check all'; }, 1000); };
+  renderRows(); renderDetail();
+</script>
+</body>
+</html>

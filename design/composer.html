@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Composer — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  .ctl-row { display: flex; flex-direction: column; gap: 4px; }
+  .rules td { white-space: normal; height: auto; padding-top: var(--sp-2); padding-bottom: var(--sp-2); vertical-align: top; }
+  .rules td:first-child { white-space: nowrap; color: var(--text-muted); width: 190px; }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="grow"></span>
+    <span class="stat"><span style="color:var(--state-active)">●</span><b>3</b> active</span>
+    <span class="stat"><span style="color:var(--state-idle)">●</span><b>2</b> idle</span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+
+  <nav class="sidebar">
+    <div class="nav-label">Floor</div>
+    <a class="nav-item active" href="floor.html"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">7</span></a>
+    <a class="nav-item" href="board.html"><span class="glyph">☰</span><span class="grow">Board</span><span class="faint xs">10</span></a>
+    <a class="nav-item" href="plan-board.html"><span class="glyph">¶</span><span class="grow">Plan</span></a>
+    <a class="nav-item" href="ask-me.html"><span class="glyph">?</span><span class="grow">Ask me</span><span class="tb ask" data-ask-count>? 3</span></a>
+    <div class="nav-label">Control</div>
+    <a class="nav-item" href="guardrails.html"><span class="glyph">⛨</span><span class="grow">Guardrails</span></a>
+    <a class="nav-item" href="fleet.html"><span class="glyph">◉</span><span class="grow">Fleet status</span></a>
+    <a class="nav-item" href="event-log.html"><span class="glyph">≡</span><span class="grow">Event log</span></a>
+    <a class="nav-item disabled"><span class="glyph">⏱</span><span class="grow">Automations</span><span class="tag ms">M8</span></a>
+    <a class="nav-item disabled"><span class="glyph">⇄</span><span class="grow">Connections</span><span class="tag ms">M8</span></a>
+    <div class="nav-label">Settings</div>
+    <a class="nav-item" href="providers.html"><span class="glyph">⚙</span><span class="grow">Providers</span><span class="tb fail">! 1</span></a>
+    <div class="sidebar-foot">Component page: the composer is not a screen of its own. It sits under every agent's terminal.</div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Composer</h1>
+        <span class="muted small">One box under every agent's terminal, the orchestrator's included. The only place to write to an agent. Feature 16 · milestone 6 · card AMN-22.</span>
+      </div>
+      <span class="grow"></span>
+      <a class="btn" href="agent-detail.html">In agent detail ↗</a>
+      <a class="btn" href="floor.html">On the floor ↗</a>
+    </div>
+
+    <div class="page-body">
+      <!-- 1. LIVE -->
+      <section class="col gap-3">
+        <div class="row"><h2>Try it</h2><span class="muted small">Type, press Enter, switch Send and Steer, attach, paste an image, drag a file from the desktop onto the box. The switches on the right set the agent's situation.</span></div>
+        <div class="cmp-stage">
+          <div class="col gap-3">
+            <div class="cmp-frame">
+              <div class="term-bar"><span class="avatar" style="width:20px;height:20px">AD</span><b>api-dev</b><span class="badge state-active" id="st-badge"><span class="dot"></span>active</span><span class="faint mono xs" id="st-prov">Claude Code · sonnet-5.5</span><span class="grow"></span><span class="faint xs">156×40</span></div>
+<div class="terminal" id="st-term"></div>
+              <div class="term-foot"><span>● Keys typed in the terminal go straight to the CLI and skip the queue</span><span class="grow"></span><span>PTY pid 18310 · ConPTY</span></div>
+              <div id="live"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><h3 class="grow">Last message sent</h3><span class="faint xs" id="out-meta">nothing sent yet</span></div>
+              <div class="panel-body col gap-3">
+                <div class="col gap-1"><span class="section-label">What is typed into the agent's terminal (F16.4b)</span><pre class="cmp-pre" id="out-text">Send a message to see the text the agent gets, with the attachment paths after it.</pre></div>
+                <div class="col gap-1"><span class="section-label">Queue item (queue.json)</span><pre class="cmp-pre" id="out-json">—</pre></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><h3 class="grow">Situation</h3><button class="btn sm" id="c-reset">Reset</button></div>
+            <div class="panel-body cmp-ctl">
+              <div class="ctl-row"><span class="section-label">Agent</span><div class="seg" data-k="busy"><button data-v="1">Busy (turn running)</button><button data-v="0">Idle</button></div></div>
+              <div class="ctl-row"><span class="section-label">Provider (how a Steer reaches a busy agent)</span><div class="seg" data-k="provider"><button data-v="claude">Claude Code · join</button><button data-v="antigravity">Antigravity · join + Alt+M</button><button data-v="opencode">OpenCode · interrupt</button></div></div>
+              <div class="ctl-row"><span class="section-label">Mode</span><div class="seg" data-k="mode"><button data-v="send">Send</button><button data-v="steer">Steer</button></div></div>
+              <div class="ctl-row"><span class="section-label">Content</span><div class="seg" data-k="content"><button data-v="empty">Empty</button><button data-v="text">Typing</button><button data-v="long">Over 6 lines</button><button data-v="chips">With chips</button><button data-v="errors">Chip errors</button><button data-v="eleven">11 attachments</button></div></div>
+              <div class="ctl-row"><span class="section-label">While attaching and sending</span><div class="seg" data-k="phase"><button data-v="none">None</button><button data-v="drag">Dragging over</button><button data-v="copying">Copying</button><button data-v="copyfail">Copy failed</button><button data-v="held-perm">Steer held: permission</button><button data-v="held-type">Steer held: typing</button><button data-v="failed">Steer failed (60 s)</button></div></div>
+              <div class="ctl-row"><span class="section-label">Queue pause reason (a Steer is refused)</span><div class="seg" data-k="pause"><button data-v="">None</button><button data-v="budget">Budget</button><button data-v="limit">Limit</button><button data-v="breaker-stop">Breaker stop</button><button data-v="user">By you</button><button data-v="delivery-failed">Failed delivery</button></div></div>
+              <div class="ctl-row"><span class="section-label">Agent cannot receive (send is off)</span><div class="seg" data-k="off"><button data-v="">None</button><button data-v="archived">Archived</button><button data-v="stopped">Stopped</button><button data-v="not-started">Not started</button><button data-v="brief">Brief unconfirmed</button></div></div>
+              <span class="hint">A breaker <span class="brk constrain">constrain</span> alone does not block: a Steer from you or the orchestrator still passes.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. EVERY STATE -->
+      <section class="col gap-3">
+        <div class="row"><h2>Every state</h2><span class="muted small">Still pictures of the same component, one per state in the task list. Not clickable.</span></div>
+        <div class="cmp-gallery" id="gallery"></div>
+      </section>
+
+      <!-- 3. ORCHESTRATOR -->
+      <section class="col gap-3">
+        <div class="row"><h2>The orchestrator's composer</h2><span class="muted small">The same component, under the orchestrator's terminal.</span></div>
+        <div class="cmp-stage">
+          <div class="cmp-frame">
+            <div class="term-bar"><span class="avatar lead" style="width:20px;height:20px">LD</span><b>lead</b><span class="tag lead">orchestrator</span><span class="badge state-active"><span class="dot"></span>active</span><span class="grow"></span><span class="faint xs">120×32</span></div>
+<div class="terminal" style="height:96px"><span class="c15">●</span> Requested temp for the VAT migration (isolated worktree).
+  Sending ui-dev a heads-up about the new column…
+
+<span class="c3">✻ Working…</span> <span class="c8">(esc to interrupt · 182.4k tokens)</span>
+<span class="c6">></span> <span class="cursor"></span></div>
+            <div id="lead-cmp"></div>
+          </div>
+          <div class="panel"><div class="panel-body col gap-2 small">
+            <span><b>Who may Steer.</b> You, from this box, and the orchestrator, through the file protocol: an outbox message from <span class="mono">lead</span> with <span class="mono">"delivery": "now"</span>.</span>
+            <span class="muted">The same field from any other agent is delivered as a normal queued message. The app writes a <span class="ek guard">steer-denied</span> event; the sender gets no error.</span>
+            <span class="muted">Agents attach with <span class="mono">"attachments": [{ "path": "…" }]</span> in the outbox message. In the Queue tab such an item shows the same chips and, for the orchestrator's Steer, the <span class="tag steer">steer</span> tag.</span>
+          </div></div>
+        </div>
+      </section>
+
+      <!-- 4. RULES -->
+      <section class="col gap-3">
+        <h2>Rules the picture cannot show</h2>
+        <div class="panel"><table class="table rules"><tbody>
+          <tr><td>Keys</td><td>Enter sends. Shift+Enter adds a line. The box grows to 6 lines, then scrolls. Empty text with no attachment cannot be sent.</td></tr>
+          <tr><td>After a Steer</td><td>The switch goes back to Send, so the next message is queued unless Steer is chosen again.</td></tr>
+          <tr><td>Draft</td><td>Text, mode and chips are kept per agent while the app runs: switching agent or folder tab loses nothing. A draft is not kept across an app restart.</td></tr>
+          <tr><td>Ways to attach</td><td>＋ File or image (several at once), ＋ Folder, drag onto the box, paste an image from the clipboard (saved as <span class="mono">pasted-&lt;time&gt;.png</span>).</td></tr>
+          <tr><td>Limits (settings)</td><td>10 attachments, 25 MB per file, 100 MB per message. A chip over a limit turns red with the reason and is never sent; remove it or send without it.</td></tr>
+          <tr><td>What is copied</td><td>Files and images are copied into the floor when the message is sent (<span class="mono">agents\&lt;agent&gt;\attachments\&lt;item id&gt;\</span>). A folder is passed as its path. Your originals are never touched; the copies are deleted with the message.</td></tr>
+          <tr><td>Steer, never edited</td><td>A Steer is typed or it fails. It is not merged with a neighbour and has no Edit in the Queue tab. A failed Steer does not pause the queue.</td></tr>
+          <tr><td>Voice</td><td>No microphone button in this milestone. Voice input comes with the meeting recorder (milestone 10).</td></tr>
+        </tbody></table></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="mock-note"><span class="close">✕</span><b>Composer (new, M6) — reviewer notes</b>
+  <ul>
+    <li><b>Try it:</b> a working box. The "Situation" panel switches the agent's state; the box itself switches Send and Steer.</li>
+    <li>Steer has its own orange accent on the border, the switch and the button, so it is never sent by accident.</li>
+    <li>The label names the effect: "delivers when idle" or "delivers now", then how (joins the turn, Alt+M, interrupts).</li>
+    <li>"Last message sent" shows the exact text the agent gets, with attachment paths.</li>
+    <li><b>Every state:</b> all states from the task list side by side.</li>
+  </ul>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-composer.js"></script>
+<script>
+  var C = amComposer, S = C.SAMPLES;
+  function chips() { return Array.prototype.map.call(arguments, function (k) { return C.copy(S[k]); }); }
+  var LONG = 'The totals on the invoice detail screen are wrong for invoices with more than one VAT rate.\nSteps:\n1. Open invoice INV-2026-0412\n2. Compare net, vat and gross with the PDF\n3. The gross is 0.01 too high\n4. Rounding is applied per line and again on the sum\nPlease fix it in src/totals.rs and add a test for mixed rates.\nKeep half-even rounding.';
+  var TEXT = 'Also add an index on invoices(customer_id) in the same migration, then rerun the tests.';
+
+  // ---------- live stage ----------
+  var live = C.state({ text: '' });
+  var ctl = { busy: '1', provider: 'claude', content: 'empty', phase: 'none', pause: '', off: '' };
+  var n = 41;
+  var PROV = { claude: 'Claude Code · sonnet-5.5', antigravity: 'Antigravity · gemini-3.8-flash', opencode: 'OpenCode · provider default' };
+  var mounted = C.mount(document.getElementById('live'), live, {
+    onChange: function (s) { ctl.mode = s.mode; marks(); },
+    onSend: function (it) {
+      n++;
+      var id = 'q-00' + n, agent = live.agent;
+      document.getElementById('out-meta').textContent = it.mode === 'steer' ? 'Steer · method ' + it.method + ' · event "steer"' : 'Send · queued · event "queue-add"';
+      document.getElementById('out-text').textContent = C.promptText(it.text, it.chips, agent, id);
+      var item = { id: id, source: 'user', delivery: it.mode === 'steer' ? 'now' : 'idle', text: it.text };
+      if (it.chips.length) item.attachments = it.chips.map(function (c) {
+        return { kind: c.kind, name: c.name, path: c.kind === 'folder' ? c.src : '…\\agents\\' + agent + '\\attachments\\' + id + '\\' + c.name, size: c.mb == null ? null : Math.round(c.mb * 1048576), source: c.src };
+      });
+      document.getElementById('out-json').textContent = JSON.stringify(item, null, 2);
+      ctl.content = 'empty'; ctl.phase = 'none'; marks();
+    }
+  });
+  function term() {
+    var busy = live.busy, perm = live.held === 'permission' || live.failed;
+    var t = '<span class="c5">⏺ Bash</span>(cargo test -p invoice-api)\n  <span class="c8">⎿</span> running 42 tests\n  test totals::rounds_half_even ... <span class="c2">ok</span>\n';
+    if (live.off === 'archived' || live.off === 'stopped') t = '<span class="c8">Process ended. ' + (live.off === 'archived' ? 'Agent archived; folder and memory kept.' : 'Restart to start it again.') + '</span>';
+    else if (live.off === 'not-started') t = '<span class="c3">login check failed</span> <span class="c8">· agent not started</span>';
+    else if (live.off === 'brief') t = '<span class="c8">[agent monitor] brief sent (code 7Q4K) · no proof after 60 s and one retry</span>\n<span class="c3">Brief unconfirmed.</span>\n<span class="c6">❯</span> <span class="cursor"></span>';
+    else if (perm) t += '\n<span class="c3">? Allow</span> Bash(cargo sqlx migrate run)?  <span class="c15">[y]</span> yes  <span class="c15">[a]</span> always  <span class="c15">[n]</span> no\n<span class="c6">></span> <span class="cursor"></span>';
+    else if (busy) t += '\n<span class="c3">✻ Working…</span> <span class="c8">(esc to interrupt · 96.1k tokens)</span>\n<span class="c6">></span> <span class="cursor"></span>';
+    else t += '  test result: <span class="c2">ok</span>. 42 passed; 0 failed\n\n<span class="c15">●</span> Done. Waiting for the next message.\n<span class="c6">></span> <span class="cursor"></span>';
+    document.getElementById('st-term').innerHTML = t;
+    var b = document.getElementById('st-badge');
+    var st = live.off ? ['state-archived', live.off === 'brief' ? 'brief unconfirmed' : live.off.replace('-', ' ')] : live.pause ? ['state-paused', 'paused · ' + live.pause.replace('-', ' ')] : busy ? ['state-active', 'active'] : ['state-idle', 'idle'];
+    b.className = 'badge ' + st[0]; b.innerHTML = '<span class="dot"></span>' + st[1];
+    document.getElementById('st-prov').textContent = PROV[live.provider];
+  }
+  function marks() {
+    document.querySelectorAll('.cmp-ctl .seg').forEach(function (g) {
+      g.querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', String(ctl[g.dataset.k]) === b.dataset.v); });
+    });
+    term();
+  }
+  function apply(k, v) {
+    ctl[k] = v;
+    if (k === 'busy') live.busy = v === '1';
+    if (k === 'provider') live.provider = v;
+    if (k === 'mode') live.mode = v;
+    if (k === 'pause') live.pause = v || null;
+    if (k === 'off') live.off = v || null;
+    if (k === 'content') {
+      live.sent = null;
+      live.text = v === 'empty' ? '' : v === 'long' ? LONG : TEXT;
+      live.chips = v === 'chips' ? chips('image', 'file', 'folder')
+        : v === 'errors' ? chips('image', 'big', 'gone', 'file')
+        : v === 'eleven' ? chips('image', 'pasted', 'file', 'log', 'folder', 'image', 'file', 'log', 'image', 'file', 'log') : [];
+    }
+    if (k === 'phase') {
+      live.drag = v === 'drag'; live.copyFailed = v === 'copyfail'; live.failed = v === 'failed'; live.sent = null;
+      live.copying = v === 'copying' ? { done: 2, total: 3 } : null;
+      live.held = v === 'held-perm' ? 'permission' : v === 'held-type' ? 'typing' : null;
+      if (v === 'copying' || v === 'copyfail') { live.chips = chips('image', 'file', 'log', 'folder'); if (!live.text) live.text = TEXT; }
+      if (v.indexOf('held') === 0 || v === 'failed') { live.mode = 'steer'; live.busy = true; ctl.busy = '1'; if (!live.text) live.text = 'Stop: use the staging database, not production.'; }
+    }
+    ctl.mode = live.mode;
+    mounted.draw();
+    marks();
+  }
+  document.querySelector('.cmp-ctl').addEventListener('click', function (e) {
+    var b = e.target.closest('.seg button'); if (!b) return;
+    apply(b.parentElement.dataset.k, b.dataset.v);
+  });
+  document.getElementById('c-reset').onclick = function () {
+    var f = C.state({});
+    for (var k in f) live[k] = f[k];
+    ctl = { busy: '1', provider: 'claude', content: 'empty', phase: 'none', pause: '', off: '', mode: 'send' };
+    mounted.draw(); marks();
+  };
+  ctl.mode = 'send'; marks();
+
+  // ---------- gallery ----------
+  var SHOTS = [
+    ['Empty', 'F16.1', { }],
+    ['Typing, Send mode · busy agent', 'F16.2a, F16.2h', { text: TEXT }],
+    ['Send mode · idle agent', 'F16.2a', { text: TEXT, busy: false, queued: 0 }],
+    ['Steer mode · idle agent', 'F16.2b', { text: 'Stop after this test run and report.', mode: 'steer', busy: false, queued: 2 }],
+    ['Steer mode · busy Claude Code (join)', 'F16.2c', { text: 'Use the staging database, not production.', mode: 'steer' }],
+    ['Steer mode · busy Antigravity (join, Alt+M)', 'F16.2d', { agent: 'qa', text: 'Skip the slow suite for now.', mode: 'steer', provider: 'antigravity' }],
+    ['Steer mode · busy interrupt provider', 'F16.2e', { agent: 'researcher', text: 'Stop. Compare only the two newest versions.', mode: 'steer', provider: 'gemini' }],
+    ['More than 6 lines: the box scrolls', 'F16.1', { text: LONG }],
+    ['Chips: image with thumbnail, file, folder', 'F16.3a, F16.3d, F16.3e', { text: 'The gross total is off by 0.01, see the screenshot.', chips: chips('image', 'file', 'folder') }],
+    ['Pasted image', 'F16.3c', { text: '', chips: chips('pasted') }],
+    ['Refused chips: over 25 MB, folder not found', 'F16.3f', { text: 'Check these.', chips: chips('image', 'big', 'gone') }],
+    ['Refused chip: more than 10 attachments', 'F16.3f', { text: '', chips: chips('image', 'pasted', 'file', 'log', 'folder', 'image', 'file', 'log', 'image', 'file', 'log') }],
+    ['Refused chip: message over 100 MB', 'F16.3f', { text: '', chips: chips('video', 'video', 'video', 'video', 'video') }],
+    ['Drag target', 'F16.3b', { text: TEXT, drag: true }],
+    ['Copying: "attaching 2 of 3"', 'F16.4a', { text: TEXT, chips: chips('image', 'file', 'log', 'folder'), copying: { done: 2, total: 3 } }],
+    ['Copy failed: nothing is queued', 'F16.4a', { text: TEXT, chips: chips('image', 'file'), copyFailed: true }],
+    ['Sent with Send', 'F16.2a', { sent: '<b>Queued</b> as item 4 · delivers when api-dev is idle. <a href="#">Queue tab</a>', queued: 4 }],
+    ['Sent with Steer: the switch is back on Send', 'F16.2h', { sent: '<b>Steered</b> · joined the running turn · 0.4 s. The switch is back on Send.' }],
+    ['Steer held: permission prompt on screen', 'F16.2f', { text: 'Use the staging database, not production.', mode: 'steer', held: 'permission' }],
+    ['Steer held: you typed in the terminal', 'F16.2f', { text: 'Use the staging database, not production.', mode: 'steer', held: 'typing' }],
+    ['Steer failed after 60 seconds', 'F16.2f', { text: 'Use the staging database, not production.', mode: 'steer', failed: true }],
+    ['Steer refused: paused by budget', 'F16.2f', { agent: 'temp-7f3a', text: 'Stop and report what you have.', mode: 'steer', pause: 'budget' }],
+    ['Steer refused: paused by a usage limit', 'F16.2f', { text: 'Stop and report what you have.', mode: 'steer', pause: 'limit' }],
+    ['Steer refused: stopped by the breaker', 'F16.2f', { agent: 'reviewer', text: 'Stop the grep loop.', mode: 'steer', pause: 'breaker-stop' }],
+    ['Steer refused: queue paused by you', 'F16.2f', { agent: 'ui-dev', text: 'Check the new column name first.', mode: 'steer', pause: 'user', busy: false }],
+    ['Steer refused: after a failed delivery', 'F16.2f', { agent: 'reviewer', text: 'Look at totals.rs first.', mode: 'steer', pause: 'delivery-failed' }],
+    ['Send while the queue is paused: allowed, it waits', 'F16.2a', { agent: 'ui-dev', text: 'Check the new column name first.', pause: 'user', busy: false, queued: 1 }],
+    ['Disabled: archived', 'F16.1', { agent: 'planner', text: '', off: 'archived' }],
+    ['Disabled: stopped', 'F16.1', { text: 'Draft kept while the agent is stopped.', off: 'stopped' }],
+    ['Disabled: not started', 'F16.1', { agent: 'researcher', text: '', off: 'not-started', provider: 'gemini' }],
+    ['Disabled: brief unconfirmed', 'F16.1', { agent: 'qa', text: '', off: 'brief', provider: 'antigravity' }]
+  ];
+  document.getElementById('gallery').innerHTML = SHOTS.map(function (x, i) {
+    return '<div class="cmp-shot"><div class="cap"><span class="faint xs">' + (i + 1) + '</span><b>' + x[0] + '</b><span class="grow"></span><span class="faint xs">' + x[1] + '</span></div>' + C.html(C.state(x[2])) + '</div>';
+  }).join('');
+  C.fit(document.getElementById('gallery'));
+
+  // ---------- orchestrator ----------
+  C.mount(document.getElementById('lead-cmp'), C.state({ agent: 'lead', lead: true, queued: 0, text: 'Before starting INV-16, ask ui-dev whether the list needs the cursor too.' }));
+</script>
+</body>
+</html>

@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Floor — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  .floor { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .list-pane { flex: 0 0 44%; overflow: auto; min-height: 0; background: var(--bg-surface); } /* M6: 52% -> 44%, the composer needs the room */
+  .term-pane { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+  .row-actions { visibility: hidden; display: inline-flex; gap: 4px; }
+  tr.click:hover .row-actions, tr.selected .row-actions { visibility: visible; }
+  .filter { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--r-md); overflow: hidden; }
+  .filter button { height: 28px; padding: 0 var(--sp-3); border: 0; background: var(--bg-raised); color: var(--text-muted); font: inherit; font-size: var(--ts-sm); cursor: pointer; border-right: 1px solid var(--border); }
+  .filter button:last-child { border-right: 0; }
+  .filter button.on { background: var(--bg-selected); color: var(--text); }
+  .caret { display: inline-block; width: 12px; }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="grow"></span>
+    <span class="stat"><span style="color:var(--state-active)">●</span><b>3</b> active</span>
+    <span class="stat"><span style="color:var(--state-idle)">●</span><b>2</b> idle</span>
+    <span class="stat"><span style="color:var(--kind-temp)">●</span>temps <b>1/3</b></span>
+    <span class="stat">tokens today <b>354k</b></span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+
+  <nav class="sidebar">
+    <div class="nav-label">Floor</div>
+    <a class="nav-item active" href="floor.html"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">7</span></a>
+    <a class="nav-item" href="board.html"><span class="glyph">☰</span><span class="grow">Board</span><span class="faint xs">10</span></a>
+    <a class="nav-item" href="plan-board.html"><span class="glyph">¶</span><span class="grow">Plan</span></a>
+    <a class="nav-item" href="ask-me.html"><span class="glyph">?</span><span class="grow">Ask me</span><span class="tb ask" data-ask-count>? 3</span></a>
+    <div class="nav-label">Control</div>
+    <a class="nav-item" href="guardrails.html"><span class="glyph">⛨</span><span class="grow">Guardrails</span></a>
+    <a class="nav-item" href="fleet.html"><span class="glyph">◉</span><span class="grow">Fleet status</span></a>
+    <a class="nav-item" href="event-log.html"><span class="glyph">≡</span><span class="grow">Event log</span></a>
+    <a class="nav-item disabled"><span class="glyph">⏱</span><span class="grow">Automations</span><span class="tag ms">M8</span></a>
+    <a class="nav-item disabled"><span class="glyph">⇄</span><span class="grow">Connections</span><span class="tag ms">M8</span></a>
+    <div class="nav-label">Settings</div>
+    <a class="nav-item" href="providers.html"><span class="glyph">⚙</span><span class="grow">Providers</span><span class="tb fail" title="1 provider not logged in">! 1</span></a>
+    <div class="sidebar-foot">Floor: <span class="mono">.agentmonitor\</span><br>Ticket prefix <span class="mono">INV</span></div>
+  </nav>
+
+  <main class="content">
+    <div class="floor">
+      <div class="page-head" style="padding:var(--sp-3) var(--sp-4)">
+        <h1>Agents</h1><span class="faint mono xs" data-floor-path>D:\Projects\invoice-service</span>
+        <div class="filter" id="filter">
+          <button class="on" data-f="all">All 8</button>
+          <button data-f="active">Active 3</button>
+          <button data-f="idle">Idle 2</button>
+          <button data-f="archived">Archived 2</button>
+        </div>
+        <span class="grow"></span>
+        <input class="input" style="width:200px;height:28px" placeholder="Filter by name or role">
+        <a class="btn primary" href="agent-form.html">+ New agent</a>
+      </div>
+
+      <div class="list-pane">
+        <table class="table" id="agents">
+          <thead><tr>
+            <th style="width:24%">Agent</th><th>Provider · model</th><th>State</th><th>Last tool</th>
+            <th class="th-num">Tokens</th><th class="th-num" title="Cost as reported by the CLI; an estimate">Cost (est.)</th><th>Context</th><th title="Items waiting in the agent's queue">Queue</th><th></th>
+          </tr></thead>
+          <tbody>
+            <tr class="group"><td colspan="9">Orchestrator</td></tr>
+            <tr class="click selected" data-id="lead" data-state="active">
+              <td><div class="agent-name"><span class="avatar lead">LD</span><div class="col gap-1" style="gap:0"><span>lead <span class="tag lead">orchestrator</span></span><span class="faint xs">Plans work, starts temps</span></div></div></td>
+              <td class="muted small">Claude Code · opus-5.5</td>
+              <td><span class="badge state-active"><span class="dot"></span>active</span></td>
+              <td class="mono small">Write <span class="faint">tasks.json</span></td>
+              <td class="num">182.4k</td><td class="num">$4.12</td>
+              <td><div class="meter"><div class="track"><div class="fill" style="width:46%"></div></div><span class="small num">46%</span></div></td>
+              <td><span class="qcount zero">0</span></td>
+              <td><span class="row-actions"><a class="btn sm" href="agent-detail.html">Open</a></span></td>
+            </tr>
+
+            <tr class="group"><td colspan="9">Agents · 5</td></tr>
+            <tr class="click" data-id="api-dev" data-state="active">
+              <td><div class="agent-name"><span class="avatar">AD</span><div class="col" style="gap:0"><span>api-dev</span><span class="faint xs">Backend developer</span></div></div></td>
+              <td class="muted small">Claude Code · sonnet-5.5</td>
+              <td><span class="badge state-active"><span class="dot"></span>active</span></td>
+              <td class="mono small">Bash <span class="faint">cargo test</span> <a href="guardrails.html#breaker" class="brk steer" title="Circuit breaker: storm, 8 tool errors in 10 min">steer</a></td>
+              <td class="num">96.1k</td><td class="num">$1.38</td>
+              <td><div class="meter"><div class="track"><div class="fill warn" style="width:71%"></div></div><span class="small num">71%</span></div></td>
+              <td><a class="qcount" href="agent-detail.html#queue" title="2 waiting · next goes in when api-dev is idle">☰ 2</a></td>
+              <td><span class="row-actions"><a class="btn sm" href="agent-detail.html">Open</a><button class="btn sm">Archive</button></span></td>
+            </tr>
+            <tr class="click" data-id="ui-dev" data-state="idle">
+              <td><div class="agent-name"><span class="avatar">UD</span><div class="col" style="gap:0"><span>ui-dev</span><span class="faint xs">Frontend developer</span></div></div></td>
+              <td class="muted small">Claude Code · sonnet-5.5</td>
+              <td><span class="badge state-idle"><span class="dot"></span>idle · 4 min</span></td>
+              <td class="mono small">Edit <span class="faint">invoice_list.rs</span></td>
+              <td class="num">54.0k</td><td class="num">$0.77</td>
+              <td><div class="meter"><div class="track"><div class="fill" style="width:32%"></div></div><span class="small num">32%</span></div></td>
+              <td><a class="qcount paused" href="agent-detail.html#queue" title="Queue paused by you · 1 waiting">⏸ 1</a></td>
+              <td><span class="row-actions"><a class="btn sm" href="agent-detail.html">Open</a><button class="btn sm">Archive</button></span></td>
+            </tr>
+            <tr class="click" data-id="qa" data-state="idle">
+              <td><div class="agent-name"><span class="avatar">QA</span><div class="col" style="gap:0"><span>qa</span><span class="faint xs">Tester</span></div></div></td>
+              <td class="muted small">Antigravity · sonnet-5.5 <span class="tag" title="Screen-marker adapter: no telemetry">screen</span></td>
+              <td><span class="badge state-error" title="No proof the brief arrived after 60 s and one retry. Reported to lead."><span class="dot"></span>brief unconfirmed</span></td>
+              <td class="faint small">n/a</td>
+              <td class="num faint">n/a</td><td class="num faint">n/a</td>
+              <td class="faint small">n/a</td>
+              <td><span class="qcount" title="1 waiting: held until the brief is confirmed">☰ 1</span></td>
+              <td><span class="row-actions"><button class="btn sm">Resend brief</button><a class="btn sm" href="agent-detail.html">Open</a></span></td>
+            </tr>
+            <tr class="click" data-id="researcher" data-state="paused">
+              <td><div class="agent-name"><span class="avatar">RS</span><div class="col" style="gap:0"><span>researcher</span><span class="faint xs">Library research</span></div></div></td>
+              <td class="muted small">Gemini CLI · gemini-3-pro <span class="tag" title="Screen-marker adapter: no telemetry">screen</span></td>
+              <td><span class="badge state-error" title="gemini login check failed. Agent not started."><span class="dot"></span>not logged in</span></td>
+              <td class="faint small">not started</td>
+              <td class="num faint">n/a</td><td class="num faint">n/a</td>
+              <td class="faint small">n/a</td>
+              <td><span class="qcount" title="1 waiting: the start brief">☰ 1</span></td>
+              <td><span class="row-actions"><button class="btn sm primary">Log in…</button><a class="btn sm" href="providers.html">Providers</a></span></td>
+            </tr>
+            <tr class="click" data-id="reviewer" data-state="active">
+              <td><div class="agent-name"><span class="avatar">RV</span><div class="col" style="gap:0"><span>reviewer</span><span class="faint xs">Code reviewer</span></div></div></td>
+              <td class="muted small">Claude Code · opus-5.5</td>
+              <td><span class="badge state-active"><span class="dot"></span>active</span></td>
+              <td class="mono small">Grep <span class="faint">unwrap\(</span> <a href="guardrails.html#breaker" class="brk constrain" title="Circuit breaker: loop, same Grep 6 times after steer. Read-only until lead signs off">constrain</a></td>
+              <td class="num">41.7k</td><td class="num">$0.94</td>
+              <td><div class="meter"><div class="track"><div class="fill danger" style="width:88%"></div></div><span class="small num">88%</span></div></td>
+              <td><a class="qcount fail" href="agent-detail.html#queue" title="Delivery failed: prompt not submitted. Queue paused.">! 1 · 3</a></td>
+              <td><span class="row-actions"><a class="btn sm" href="agent-detail.html">Open</a><button class="btn sm">Archive</button></span></td>
+            </tr>
+
+            <tr class="group"><td colspan="9">Temps · 1 running · cap 3 <a href="guardrails.html" style="text-transform:none;letter-spacing:0;font-weight:400;margin-left:8px">change</a></td></tr>
+            <tr class="click" data-id="temp-7f3a" data-state="active">
+              <td><div class="agent-name"><span class="avatar temp">T</span><div class="col" style="gap:0"><span>temp-7f3a <span class="tag temp">temp</span></span><span class="faint xs ellipsis">Add VAT column migration · from lead</span></div></div></td>
+              <td class="muted small">Claude Code · sonnet-5.5 <span class="tag" title="Isolated in a git worktree">⎇ temp/7f3a</span></td>
+              <td><a href="guardrails.html#budgets" class="badge state-paused" title="Token cap 20k crossed (21.3k). Resume from Guardrails"><span class="dot"></span>paused · budget</a></td>
+              <td class="mono small">Read <span class="faint">schema.sql</span></td>
+              <td class="num">21.3k</td><td class="num">$0.29</td>
+              <td><div class="meter"><div class="track"><div class="fill" style="width:18%"></div></div><span class="small num">18%</span></div></td>
+              <td><span class="qcount zero">0</span></td>
+              <td><span class="row-actions"><a class="btn sm" href="agent-detail.html">Open</a><button class="btn sm danger">Stop</button></span></td>
+            </tr>
+
+            <tr class="group" id="arch-toggle"><td colspan="9"><span class="caret" id="arch-caret">▸</span>Archived · 2</td></tr>
+            <tr class="click archived arch" data-id="planner" data-state="archived" hidden>
+              <td><div class="agent-name"><span class="avatar" style="opacity:.6">PL</span><div class="col" style="gap:0"><span>planner</span><span class="xs">Planner</span></div></div></td>
+              <td class="small">Claude Code · fable-5.2</td>
+              <td><span class="badge state-archived"><span class="dot"></span>archived</span></td>
+              <td class="small">— 2 days ago</td>
+              <td class="num">310.2k</td><td class="num">$9.80</td>
+              <td class="small">—</td><td class="small" title="Kept; resumes on restore">—</td>
+              <td><span class="row-actions"><button class="btn sm">Restore</button></span></td>
+            </tr>
+            <tr class="click archived arch" data-id="docs" data-state="archived" hidden>
+              <td><div class="agent-name"><span class="avatar" style="opacity:.6">DW</span><div class="col" style="gap:0"><span>docs-writer</span><span class="xs">Documentation</span></div></div></td>
+              <td class="small">Claude Code · sonnet-5.5</td>
+              <td><span class="badge state-archived"><span class="dot"></span>archived</span></td>
+              <td class="small">— 5 days ago</td>
+              <td class="num">72.5k</td><td class="num">$1.05</td>
+              <td class="small">—</td><td class="small">—</td>
+              <td><span class="row-actions"><button class="btn sm">Restore</button></span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="split-h" title="Drag to resize (Iced pane_grid divider)"></div>
+
+      <div class="term-pane">
+        <div class="term-bar">
+          <span class="avatar lead" id="t-avatar" style="width:20px;height:20px">LD</span>
+          <b id="t-name">lead</b>
+          <span class="badge state-active" id="t-state"><span class="dot"></span>active</span>
+          <span class="faint mono xs" id="t-cwd">D:\Projects\invoice-service</span>
+          <span class="grow"></span>
+          <span class="faint xs">120×32</span>
+          <button class="btn sm ghost" title="Send /clear after saving a summary">Clear</button>
+          <a class="btn sm" href="agent-detail.html">Open detail ↗</a>
+        </div>
+        <div class="terminal" id="term"></div>
+        <div class="term-foot"><span>● Typing goes to this agent's terminal</span><span>Ctrl+Shift+V paste</span><span>Scroll for history (10 000 lines)</span><span class="grow"></span><span id="t-pty">PTY pid 18244 · ConPTY</span></div>
+        <!-- COMPOSER (M6): the selected agent's composer; the draft is kept per agent -->
+        <div id="cmp-floor"></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="mock-note"><span class="close">✕</span><b>S2 Floor — reviewer notes</b>
+  <ul>
+    <li><b>M6:</b> the selected agent's composer sits under its terminal. Type a draft, click another row and come back: the draft is kept per agent. Rows to try: <i>temp-7f3a</i> (Steer refused, budget), <i>ui-dev</i> (queue paused by you), <i>reviewer</i> (failed delivery), <i>qa</i> and <i>researcher</i> (send off), an archived agent. All states: <a href="composer.html">composer.html</a>.</li>
+    <li><b>M2:</b> folder tab bar under the title bar (click, ✕, ＋, ⋯, drag, Ctrl+T / Ctrl+W / Ctrl+Tab / Ctrl+Shift+T). Badges: ● running, ? questions, ! failed.</li>
+    <li><b>M2:</b> Queue column: ☰ waiting, ⏸ paused, ! failed (opens the Queue tab). Rows show <i>brief unconfirmed</i> and <i>not logged in</i>.</li>
+    <li>Click a row to watch and type in that agent's terminal below. Click "Archived · 2" to expand.</li>
+    <li><b>M5:</b> breaker chips next to the last tool (api-dev <i>steer</i>, reviewer <i>constrain</i>) and <i>paused · budget</i> on temp-7f3a; each links to Guardrails.</li>
+    <li>Groups: orchestrator, agents, temps (with cap), archived (collapsed by default).</li>
+    <li>Context meter turns amber at 60 %, red at 80 %.</li>
+    <li>Generic-adapter agents (Antigravity) show "n/a" for telemetry.</li>
+    <li>Top and bottom panes are an Iced <span class="mono">pane_grid</span> with a draggable divider.</li>
+  </ul>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-composer.js"></script>
+<script>
+  // M6: one draft (text, mode, chips) per agent, kept while the app runs.
+  var DRAFT = {}, CMP_INFO = {
+    'lead':       { lead: true, provider: 'claude', busy: true, queued: 0 },
+    'api-dev':    { provider: 'claude', busy: true, queued: 2 },
+    'ui-dev':     { provider: 'claude', busy: false, queued: 1, pause: 'user' },
+    'qa':         { provider: 'antigravity', busy: false, queued: 1, off: 'brief' },
+    'researcher': { provider: 'gemini', busy: false, queued: 1, off: 'not-started' },
+    'reviewer':   { provider: 'claude', busy: true, queued: 3, pause: 'delivery-failed' },
+    'temp-7f3a':  { provider: 'claude', busy: false, queued: 0, pause: 'budget' }
+  };
+  function composerFor(id, st) {
+    if (!DRAFT[id]) {
+      var info = CMP_INFO[id] || { provider: 'claude', busy: false, queued: 0, off: st === 'archived' ? 'archived' : null };
+      info.agent = id;
+      DRAFT[id] = amComposer.state(info);
+    }
+    amComposer.mount(document.getElementById('cmp-floor'), DRAFT[id]);
+  }
+  var T = {
+    'lead': { av: 'LD', cls: 'lead', cwd: 'D:\\Projects\\invoice-service', pid: 18244, state: 'active', html:
+'<span class="c8">╭─ claude · opus-5.5 · lead ─────────────────────────────────────────╮</span>\n' +
+'<span class="c6">›</span> New messages (1): from <b>api-dev</b> · <span class="c2">done</span> · INV-14 "Invoice totals endpoint"\n\n' +
+'<span class="c15">●</span> Reading the report. api-dev finished INV-14; tests pass (42/42).\n' +
+'  Next on the board: INV-15 needs the VAT column first.\n\n' +
+'<span class="c5">⏺ Write</span>(.agentmonitor\\spawn-requests\\vat-migration.json)\n' +
+'  <span class="c8">⎿ Wrote 9 lines</span>\n\n' +
+'<span class="c5">⏺ Write</span>(.agentmonitor\\tasks.json)\n' +
+'  <span class="c8">⎿ INV-14 → done (assignee api-dev kept) · INV-15 → doing</span>\n\n' +
+'<span class="c15">●</span> Requested temp for the VAT migration (isolated worktree).\n' +
+'  Sending ui-dev a heads-up about the new column…\n\n' +
+'<span class="c5">⏺ Write</span>(agents\\lead\\outbox\\to-ui-dev-vat.json)\n' +
+'  <span class="c8">⎿ Wrote 8 lines</span>\n\n' +
+'<span class="c3">✻ Working…</span> <span class="c8">(esc to interrupt · 182.4k tokens)</span>\n' +
+'<span class="c8">╰────────────────────────────────────────────────────────────────────╯</span>\n' +
+'<span class="c6">></span> <span class="cursor"></span>' },
+    'api-dev': { av: 'AD', cls: '', cwd: 'D:\\Projects\\invoice-service', pid: 18310, state: 'active', html:
+'<span class="c5">⏺ Bash</span>(cargo test -p invoice-api)\n' +
+'  <span class="c8">⎿</span>    Compiling invoice-api v0.3.0\n' +
+'      Finished test [unoptimized + debuginfo] target(s) in 6.81s\n' +
+'       Running unittests src/lib.rs\n' +
+'  running 42 tests\n' +
+'  test totals::rounds_half_even ... <span class="c2">ok</span>\n' +
+'  test totals::sums_line_items ... <span class="c2">ok</span>\n' +
+'  test routes::get_totals_404 ... <span class="c2">ok</span>\n' +
+'  <span class="c8">… 39 more</span>\n' +
+'  test result: <span class="c2">ok</span>. 42 passed; 0 failed\n\n' +
+'<span class="c15">●</span> All green. Writing the done report to lead.\n\n' +
+'<span class="c3">✻ Working…</span> <span class="c8">(96.1k tokens)</span>\n<span class="c6">></span> <span class="cursor"></span>' },
+    'qa': { av: 'QA', cls: '', cwd: 'D:\\Projects\\invoice-service', pid: 18402, state: 'idle', html:
+'<span class="c4">antigravity</span> <span class="c8">v1 · model sonnet-5.5</span>\n\n' +
+'<span class="c8">[agent monitor] brief sent at launch with --prompt-interactive (code 7Q4K)</span>\n' +
+'<span class="c8">… no turn seen, no hook, no .ack file after 60 s · retried once · still no proof</span>\n\n' +
+'<span class="c3">Brief unconfirmed. Reported to lead. Queue held until the brief is confirmed.</span>\n' +
+'<span class="c6">❯</span> <span class="cursor"></span>' },
+    'researcher': { av: 'RS', cls: '', cwd: 'D:\\Projects\\invoice-service', pid: null, state: 'paused', html:
+'<span class="c3">gemini: login check failed</span> <span class="c8">(gemini exited 41 · "not authenticated")</span>\n' +
+'<span class="c8">Agent not started. Press "Log in…" to open the CLI login in this pane.</span>' },
+    'temp-7f3a': { av: 'T', cls: 'temp', cwd: 'D:\\Projects\\invoice-service\\.agentmonitor\\worktrees\\temp-7f3a', pid: 18977, state: 'active', html:
+'<span class="c8">[temp brief] Objective: add a vat_rate column to invoices with a migration and backfill.</span>\n' +
+'<span class="c8">Report done to lead when finished. Branch: temp/7f3a</span>\n\n' +
+'<span class="c5">⏺ Read</span>(migrations\\0007_line_items.sql)\n  <span class="c8">⎿ Read 31 lines</span>\n' +
+'<span class="c5">⏺ Read</span>(schema.sql)\n  <span class="c8">⎿ Read 118 lines</span>\n\n' +
+'<span class="c3">✻ Thinking…</span>\n<span class="c6">></span> <span class="cursor"></span>' }
+  };
+  function generic(id, st) {
+    return { av: id.slice(0,2).toUpperCase(), cls: '', cwd: 'D:\\Projects\\invoice-service', pid: st === 'archived' ? null : 18500, state: st,
+      html: st === 'archived'
+        ? '<span class="c8">Process ended. Agent archived; folder and memory kept.\nRestore to start it again (Claude Code resumes with -c).</span>'
+        : '<span class="c8">… earlier output …</span>\n<span class="c15">●</span> Waiting for the next message.\n<span class="c6">></span> <span class="cursor"></span>' };
+  }
+  function show(id, st) {
+    var d = T[id] || generic(id, st);
+    document.getElementById('term').innerHTML = d.html;
+    document.getElementById('t-name').textContent = id;
+    var av = document.getElementById('t-avatar'); av.textContent = d.av; av.className = 'avatar ' + d.cls;
+    var s = document.getElementById('t-state'); s.className = 'badge state-' + d.state; s.innerHTML = '<span class="dot"></span>' + d.state;
+    document.getElementById('t-cwd').textContent = d.cwd;
+    document.getElementById('t-pty').textContent = d.pid ? 'PTY pid ' + d.pid + ' · ConPTY' : 'no process';
+    composerFor(id, st);
+  }
+  document.querySelectorAll('#agents tr.click').forEach(function (tr) {
+    tr.addEventListener('click', function (e) {
+      if (e.target.closest('.row-actions')) return;
+      document.querySelectorAll('#agents tr.selected').forEach(function (x) { x.classList.remove('selected'); });
+      tr.classList.add('selected'); show(tr.dataset.id, tr.dataset.state);
+    });
+  });
+  document.getElementById('arch-toggle').addEventListener('click', function () {
+    var rows = document.querySelectorAll('tr.arch'), open = rows[0].hidden;
+    rows.forEach(function (r) { r.hidden = !open; });
+    document.getElementById('arch-caret').textContent = open ? '▾' : '▸';
+  });
+  document.getElementById('filter').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    this.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    var f = b.dataset.f;
+    document.querySelectorAll('#agents tr.click').forEach(function (r) {
+      r.hidden = f === 'all' ? r.classList.contains('arch') && document.getElementById('arch-caret').textContent === '▸' : r.dataset.state !== f;
+    });
+  });
+  show('lead', 'active');
+</script>
+</body>
+</html>

@@ -1,0 +1,431 @@
+//! Machine-wide app state in `%APPDATA%\AgentMonitor\app.json` (plan.md sections 2.4 and 3.8):
+//! open tabs in order, the active tab, recently closed tabs and recent folders.
+//!
+//! Other owners keep their own keys in the same file (provider settings, window state). Unknown
+//! keys are kept word for word when this module saves.
+
+use crate::error::{Error, Result};
+use crate::fsutil::{atomic_write_json, read_json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::path::{Path, PathBuf};
+
+pub const DEFAULT_MAX_TABS: usize = 8;
+pub const RECENTLY_CLOSED_KEEP: usize = 10;
+pub const RECENT_FOLDERS_KEEP: usize = 20;
+
+fn default_max_tabs() -> usize {
+    DEFAULT_MAX_TABS
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppState {
+    /// Folders of the open tabs, left to right.
+    #[serde(default)]
+    pub tabs: Vec<String>,
+    /// Folder of the tab in front (one of `tabs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active: Option<String>,
+    /// Most recent first.
+    #[serde(default)]
+    pub recently_closed: Vec<String>,
+    /// Most recent first.
+    #[serde(default)]
+    pub recent_folders: Vec<String>,
+    #[serde(default = "default_max_tabs")]
+    pub max_tabs: usize,
+    /// Per folder: may the orchestrator add automations on its own (milestone 8)? A missing
+    /// entry means `Ask`. Outside the floor on purpose, so no agent can switch it.
+    #[serde(default, rename = "automationApproval")]
+    pub automation_approval: std::collections::BTreeMap<String, ApprovalSetting>,
+    /// Port of the webhook listener (127.0.0.1 only).
+    #[serde(default = "default_webhook_port", rename = "webhookPort")]
+    pub webhook_port: u16,
+    /// Names of saved secrets; never the values.
+    #[serde(default, rename = "secretNames")]
+    pub secret_names: Vec<String>,
+    /// A mission due more than this many seconds ago becomes pending.
+    #[serde(default = "default_late_grace", rename = "lateGraceSecs")]
+    pub late_grace_secs: u64,
+    /// M16: when true, a failed queue delivery stays marked Failed without pausing or blocking
+    /// subsequent queued items. Default false (preserves Feature 12 pause-on-failure).
+    #[serde(default, rename = "queueContinueOnFailure")]
+    pub queue_continue_on_failure: bool,
+    /// Keys owned by other parts of the app; kept as they are.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The "Ask me first" / "No approval" setting of one folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ApprovalSetting {
+    #[default]
+    Ask,
+    None,
+}
+
+fn default_webhook_port() -> u16 {
+    crate::automation::DEFAULT_WEBHOOK_PORT
+}
+
+fn default_late_grace() -> u64 {
+    crate::automation::DEFAULT_LATE_GRACE_SECS
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            tabs: vec![],
+            active: None,
+            recently_closed: vec![],
+            recent_folders: vec![],
+            max_tabs: DEFAULT_MAX_TABS,
+            automation_approval: Default::default(),
+            webhook_port: default_webhook_port(),
+            secret_names: vec![],
+            late_grace_secs: default_late_grace(),
+            queue_continue_on_failure: false,
+            extra: Map::new(),
+        }
+    }
+}
+
+/// Two spellings of one folder: separators, trailing slash, `\\?\` prefix and (on Windows) case.
+pub fn same_folder(a: &str, b: &str) -> bool {
+    norm(a) == norm(b)
+}
+
+fn norm(p: &str) -> String {
+    let mut s = p.replace('/', "\\");
+    if let Some(rest) = s.strip_prefix("\\\\?\\") {
+        s = rest.to_owned();
+    }
+    while s.len() > 3 && s.ends_with('\\') {
+        s.pop();
+    }
+    if cfg!(windows) {
+        s = s.to_lowercase();
+    }
+    s
+}
+
+/// The `AM_DATA_DIR` override (M20: Docker mounts one persistent data volume). `None` when unset or empty.
+pub fn data_dir_override() -> Option<PathBuf> {
+    std::env::var_os("AM_DATA_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The folder that holds `app.json`, `limits.json`, `automations/`, `logs/`, `secrets.enc`:
+/// `$AM_DATA_DIR`, else `%APPDATA%\AgentMonitor`, else `$XDG_CONFIG_HOME/AgentMonitor` or
+/// `$HOME/.config/AgentMonitor`.
+pub fn data_dir() -> PathBuf {
+    if let Some(d) = data_dir_override() {
+        return d;
+    }
+    let base = std::env::var_os("APPDATA")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("XDG_CONFIG_HOME")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("AgentMonitor")
+}
+
+/// `<data dir>/app.json` (`%APPDATA%\AgentMonitor\app.json` on Windows).
+pub fn default_path() -> PathBuf {
+    data_dir().join("app.json")
+}
+
+impl AppState {
+    /// A missing file is an empty state; an unreadable one is an error (never silently reset).
+    pub fn load(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        read_json(path)
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        atomic_write_json(path, self)
+    }
+
+    /// The approval setting of a folder (spelling of the path does not matter).
+    pub fn approval_for(&self, folder: &str) -> ApprovalSetting {
+        self.automation_approval
+            .iter()
+            .find(|(k, _)| same_folder(k, folder))
+            .map(|(_, v)| *v)
+            .unwrap_or_default()
+    }
+
+    pub fn set_approval(&mut self, folder: &str, setting: ApprovalSetting) {
+        self.automation_approval
+            .retain(|k, _| !same_folder(k, folder));
+        if setting != ApprovalSetting::Ask {
+            self.automation_approval.insert(folder.to_owned(), setting);
+        }
+    }
+
+    pub fn is_open(&self, folder: &str) -> bool {
+        self.tabs.iter().any(|t| same_folder(t, folder))
+    }
+
+    /// Add a tab at the end and make it active. A folder already open is refused (the caller
+    /// brings that tab to the front).
+    pub fn open_tab(&mut self, folder: &str) -> Result<()> {
+        if self.is_open(folder) {
+            return Err(Error::Exists(format!("folder {folder} is already open")));
+        }
+        if self.tabs.len() >= self.max_tabs {
+            return Err(Error::Invalid(format!(
+                "at most {} tabs can be open",
+                self.max_tabs
+            )));
+        }
+        self.tabs.push(folder.to_owned());
+        self.active = Some(folder.to_owned());
+        self.recently_closed.retain(|c| !same_folder(c, folder));
+        self.recent_folders.retain(|c| !same_folder(c, folder));
+        self.recent_folders.insert(0, folder.to_owned());
+        self.recent_folders.truncate(RECENT_FOLDERS_KEEP);
+        Ok(())
+    }
+
+    /// Close a tab: it moves to `recently_closed` and the neighbour becomes active.
+    pub fn close_tab(&mut self, folder: &str) -> Result<()> {
+        let pos = self
+            .tabs
+            .iter()
+            .position(|t| same_folder(t, folder))
+            .ok_or_else(|| Error::NotFound(format!("tab {folder}")))?;
+        let closed = self.tabs.remove(pos);
+        if self
+            .active
+            .as_deref()
+            .is_some_and(|a| same_folder(a, &closed))
+        {
+            self.active = self.tabs.get(pos).or_else(|| self.tabs.last()).cloned();
+        }
+        self.recently_closed.insert(0, closed);
+        self.recently_closed.truncate(RECENTLY_CLOSED_KEEP);
+        Ok(())
+    }
+
+    /// The most recently closed tab, removed from the list (the caller then opens it).
+    pub fn take_reopen(&mut self) -> Option<String> {
+        if self.recently_closed.is_empty() {
+            None
+        } else {
+            Some(self.recently_closed.remove(0))
+        }
+    }
+
+    pub fn set_active(&mut self, folder: &str) -> Result<()> {
+        let t = self
+            .tabs
+            .iter()
+            .find(|t| same_folder(t, folder))
+            .cloned()
+            .ok_or_else(|| Error::NotFound(format!("tab {folder}")))?;
+        self.active = Some(t);
+        Ok(())
+    }
+
+    /// Drag a tab from index `from` to index `to`.
+    pub fn move_tab(&mut self, from: usize, to: usize) -> Result<()> {
+        if from >= self.tabs.len() || to >= self.tabs.len() {
+            return Err(Error::Invalid("tab position out of range".into()));
+        }
+        let t = self.tabs.remove(from);
+        self.tabs.insert(to, t);
+        Ok(())
+    }
+
+    /// Fix a loaded state: duplicates dropped, active must be an open tab, count within the limit.
+    pub fn normalize(&mut self) {
+        let mut seen: Vec<String> = vec![];
+        self.tabs.retain(|t| {
+            if seen.iter().any(|s| same_folder(s, t)) {
+                false
+            } else {
+                seen.push(t.clone());
+                true
+            }
+        });
+        self.tabs.truncate(self.max_tabs.max(1));
+        if !self
+            .active
+            .as_deref()
+            .is_some_and(|a| self.tabs.iter().any(|t| same_folder(t, a)))
+        {
+            self.active = self.tabs.first().cloned();
+        }
+        self.recently_closed.truncate(RECENTLY_CLOSED_KEEP);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::tempdir;
+
+    #[test]
+    fn open_close_reopen_and_active() {
+        let mut s = AppState::default();
+        s.open_tab("D:\\a").unwrap();
+        s.open_tab("D:\\b").unwrap();
+        s.open_tab("D:\\c").unwrap();
+        assert_eq!(s.active.as_deref(), Some("D:\\c"));
+        s.close_tab("D:\\c").unwrap();
+        assert_eq!(
+            s.active.as_deref(),
+            Some("D:\\b"),
+            "falls back to the neighbour"
+        );
+        s.close_tab("D:\\a").unwrap();
+        assert_eq!(s.tabs, ["D:\\b"]);
+        assert_eq!(s.recently_closed, ["D:\\a", "D:\\c"]);
+        assert_eq!(s.take_reopen().as_deref(), Some("D:\\a"));
+        s.open_tab("D:\\a").unwrap();
+        assert_eq!(s.recently_closed, ["D:\\c"]);
+        assert!(s.close_tab("D:\\nope").is_err());
+    }
+
+    #[test]
+    fn same_folder_twice_is_refused_in_any_spelling() {
+        let mut s = AppState::default();
+        s.open_tab("D:\\Proj\\x").unwrap();
+        assert!(s.open_tab("D:\\Proj\\x\\").is_err());
+        if cfg!(windows) {
+            assert!(s.open_tab("d:/proj/X").is_err());
+            assert!(s.open_tab("\\\\?\\D:\\Proj\\x").is_err());
+        }
+    }
+
+    #[test]
+    fn limit_and_reorder() {
+        let mut s = AppState {
+            max_tabs: 3,
+            ..Default::default()
+        };
+        for f in ["a", "b", "c"] {
+            s.open_tab(f).unwrap();
+        }
+        assert!(s.open_tab("d").is_err());
+        s.move_tab(2, 0).unwrap();
+        assert_eq!(s.tabs, ["c", "a", "b"]);
+        assert!(s.move_tab(0, 3).is_err());
+        s.set_active("a").unwrap();
+        assert_eq!(s.active.as_deref(), Some("a"));
+        assert!(s.set_active("zzz").is_err());
+    }
+
+    #[test]
+    fn recently_closed_keeps_ten() {
+        let mut s = AppState {
+            max_tabs: 50,
+            ..Default::default()
+        };
+        for i in 0..15 {
+            s.open_tab(&format!("f{i}")).unwrap();
+        }
+        for i in 0..15 {
+            s.close_tab(&format!("f{i}")).unwrap();
+        }
+        assert_eq!(s.recently_closed.len(), RECENTLY_CLOSED_KEEP);
+        assert_eq!(s.recently_closed[0], "f14");
+    }
+
+    #[test]
+    fn round_trip_keeps_other_owners_keys() {
+        let d = tempdir();
+        let p = d.join("AgentMonitor").join("app.json");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(
+            &p,
+            r#"{"providers":{"claude":{"command":"claude"}},"window":{"w":1200},"tabs":["x"]}"#,
+        )
+        .unwrap();
+        let mut s = AppState::load(&p).unwrap();
+        s.open_tab("y").unwrap();
+        s.save(&p).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(v["providers"]["claude"]["command"], "claude");
+        assert_eq!(v["window"]["w"], 1200);
+        assert_eq!(v["tabs"], serde_json::json!(["x", "y"]));
+        assert_eq!(
+            AppState::load(&d.join("none.json")).unwrap(),
+            AppState::default()
+        );
+    }
+
+    #[test]
+    fn normalize_repairs_a_hand_edited_file() {
+        let mut s = AppState {
+            tabs: vec!["a".into(), "A".into(), "b".into()],
+            active: Some("gone".into()),
+            ..Default::default()
+        };
+        s.normalize();
+        if cfg!(windows) {
+            assert_eq!(s.tabs, ["a", "b"]);
+        }
+        assert_eq!(s.active, s.tabs.first().cloned());
+    }
+
+    #[test]
+    fn automation_keys_default_and_roundtrip() {
+        // an app.json from before milestone 8 loads, with the defaults
+        let old: AppState =
+            serde_json::from_str(r#"{"tabs":["a"],"windowState":{"w":1}}"#).unwrap();
+        assert_eq!(old.webhook_port, 4319);
+        assert_eq!(old.late_grace_secs, 300);
+        assert!(old.secret_names.is_empty());
+        assert_eq!(old.approval_for(r"D:\x"), ApprovalSetting::Ask);
+        assert_eq!(old.extra["windowState"]["w"], 1);
+
+        let mut s = old;
+        s.set_approval(r"D:\Proj\X", ApprovalSetting::None);
+        s.secret_names = vec!["GITHUB_TOKEN".into()];
+        s.webhook_port = 5000;
+        if cfg!(windows) {
+            assert_eq!(s.approval_for("d:/proj/x/"), ApprovalSetting::None);
+        } else {
+            assert_eq!(s.approval_for(r"D:\Proj\X"), ApprovalSetting::None);
+        }
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["automationApproval"][r"D:\Proj\X"], "none");
+        assert_eq!(json["webhookPort"], 5000);
+        assert_eq!(json["secretNames"][0], "GITHUB_TOKEN");
+        assert_eq!(json["lateGraceSecs"], 300);
+        let back: AppState = serde_json::from_value(json).unwrap();
+        assert_eq!(back, s);
+        // back to Ask removes the entry
+        let reset_key = if cfg!(windows) {
+            r"D:\proj\x"
+        } else {
+            r"D:\Proj\X"
+        };
+        s.set_approval(reset_key, ApprovalSetting::Ask);
+        assert!(s.automation_approval.is_empty());
+    }
+
+    #[test]
+    fn queue_continue_on_failure_defaults_false_and_roundtrips() {
+        let old: AppState = serde_json::from_str(r#"{"tabs":["a"]}"#).unwrap();
+        assert!(!old.queue_continue_on_failure);
+
+        let mut s = old;
+        s.queue_continue_on_failure = true;
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["queueContinueOnFailure"], true);
+        let back: AppState = serde_json::from_value(json).unwrap();
+        assert!(back.queue_continue_on_failure);
+    }
+}

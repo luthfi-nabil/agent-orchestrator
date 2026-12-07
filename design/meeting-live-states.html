@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meeting assist · every state — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m10.css">
+<link rel="stylesheet" href="m11.css">
+<style>
+  .page-body { gap: var(--sp-8); }
+  .page-body > section { display: flex; flex-direction: column; gap: var(--sp-3); scroll-margin-top: var(--sp-4); }
+  .page-body > section > h2 { margin: 0; }
+  .page-body > section > p { margin: 0; color: var(--text-muted); font-size: var(--ts-sm); max-width: 900px; }
+  .mt-frame > .panel, .mt-frame .as-panel > .panel { border-radius: 0; }
+  .mt-frame > .panel { border: 0; }
+  .mt-frame .as-panel { padding: var(--sp-4); }
+  .mt-frame .as-scroll { overflow: visible; min-height: 0; }
+  .mt-frame .as-state { border-bottom: 0; }
+  .mt-frame .as-state + .as-state { border-top: 1px solid var(--border); }
+  .mt-frame .as-sug:last-child { border-bottom: 0; }
+  .mt-frame.pad .field { margin: 0; }
+  .mt-rules td { white-space: normal; }
+  .mt-decisions { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+  .lbl-row { display: flex; align-items: center; gap: var(--sp-2); }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span><span class="grow"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+  <nav class="sidebar">
+    <div class="nav-label">Milestone 11</div>
+    <a class="nav-item" href="meeting-live.html"><span class="glyph">◉</span><span class="grow">Meeting, Realtime</span></a>
+    <a class="nav-item" href="overlay.html"><span class="glyph">▣</span><span class="grow">Suggestions window</span></a>
+    <a class="nav-item active" href="meeting-live-states.html"><span class="glyph">▤</span><span class="grow">Every state</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#panel"><span class="grow">1 · The panel</span></a>
+    <a class="nav-item" href="#topic"><span class="grow">2 · The topic line</span></a>
+    <a class="nav-item" href="#kinds"><span class="grow">3 · Kinds of suggestion</span></a>
+    <a class="nav-item" href="#states"><span class="grow">4 · Assistant states</span></a>
+    <a class="nav-item" href="#notes"><span class="grow">5 · Notes in the live text</span></a>
+    <a class="nav-item" href="#ask"><span class="grow">6 · Ask the assistant</span></a>
+    <a class="nav-item" href="#local"><span class="grow">7 · Transcript only, empty</span></a>
+    <a class="nav-item" href="#bar"><span class="grow">8 · Recording bar</span></a>
+    <a class="nav-item" href="#dialog"><span class="grow">9 · Start dialog</span></a>
+    <a class="nav-item" href="#past"><span class="grow">10 · A past meeting</span></a>
+    <a class="nav-item" href="#settings"><span class="grow">11 · Settings</span></a>
+    <a class="nav-item" href="#rules"><span class="grow">12 · Rules</span></a>
+    <a class="nav-item" href="#defaults"><span class="grow">13 · Defaults chosen</span></a>
+    <div class="sidebar-foot">Still pictures. The working screens: <a href="meeting-live.html">meeting-live.html</a>, <a href="overlay.html">overlay.html</a></div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Meeting assist (Realtime) · every state</h1>
+        <span class="muted small">Still pictures for Feature 19. Sections 9 to 11 are changes to milestone 10's screens, drawn here so those files stay as they are.</span>
+      </div>
+    </div>
+    <div class="page-body">
+      <div class="mt-review">
+        <h4>What to look at on this page (reviewer note, not part of the app)</h4>
+        <ul>
+          <li>Nothing here is clickable; it is a catalogue. Start with <a href="meeting-live.html">meeting-live.html</a> if you have not seen the screen working.</li>
+          <li><b>Section 9, the start dialog:</b> you pick the assistant AI for each meeting, and the default is already selected. The last entry of that list is "None: live transcript only". Is the sentence about what leaves your PC clear enough?</li>
+          <li><b>Section 4:</b> the 14 things the page can say about the assistant. Are the words plain? In every one of them the recording goes on.</li>
+          <li><b>Section 3:</b> the five kinds of suggestion and their names. Would you name them differently?</li>
+          <li><b>Section 11:</b> the new settings. "Hide from screen sharing" starts off, by your decision.</li>
+          <li><b>Section 13</b> lists the 20 choices made for you. Say which to change.</li>
+        </ul>
+      </div>
+
+      <section id="panel"><h2>1 · The panel</h2>
+        <p>The page of a meeting while it records in Realtime. Left: the live text, newest at the bottom. Right: the topic, the assistant's state, the suggestions newest on top, and the question box.</p>
+        <div class="mt-frame still" id="s-panel"></div>
+      </section>
+
+      <section id="topic"><h2>2 · The topic line</h2>
+        <p>One line, written by the assistant with each answer, that says what the meeting is about right now. A new one replaces the old one. It is the same line in the panel and in the small window.</p>
+        <div class="mt-frame still" id="s-topic"></div>
+      </section>
+
+      <section id="kinds"><h2>3 · Kinds of suggestion</h2>
+        <p>Each row: the kind, the meeting time, the text (240 characters at most), what was heard, and Pin, Copy, Dismiss. A card key is a link only when that card is on the board.</p>
+        <div class="mt-gallery still" id="s-kinds"></div>
+      </section>
+
+      <section id="states"><h2>4 · Assistant states</h2>
+        <p>The line under the topic. The recording, the red bar and the live text go on in every one of them.</p>
+        <div class="mt-gallery still" id="s-states"></div>
+      </section>
+
+      <section id="notes"><h2>5 · Notes in the live text</h2>
+        <div class="mt-gallery still" id="s-notes"></div>
+      </section>
+
+      <section id="ask"><h2>6 · Ask the assistant</h2>
+        <p>A question you type goes to the assistant like any message. The answer comes back as a suggestion of the kind "Answer". Text only.</p>
+        <div class="mt-gallery still" id="s-ask"></div>
+      </section>
+
+      <section id="local"><h2>7 · Live transcript only, and empty states</h2>
+        <div class="mt-gallery still" id="s-local"></div>
+      </section>
+
+      <section id="bar"><h2>8 · The recording bar on other screens</h2>
+        <p>Milestone 10's red bar gains a chip with the count of suggestions since you last looked, and "Detach". A click on the chip opens the meeting's page.</p>
+        <div class="mt-gallery still" id="s-bar" style="grid-template-columns:minmax(0,1fr)"></div>
+      </section>
+
+      <section id="dialog"><h2>9 · Start dialog <span class="tag ms">change to milestone 10's meetings.html</span></h2>
+        <p>"Realtime" can now be chosen, in both recording modes. Under it you pick the assistant AI for this meeting; the default is preselected. This replaces the greyed-out "Realtime · milestone 11" card of the milestone 10 mockup.</p>
+        <div class="mt-gallery still" id="s-dialog"></div>
+      </section>
+
+      <section id="past"><h2>10 · A past meeting <span class="tag ms">change to milestone 10's meetings.html</span></h2>
+        <p>A fourth tab "Suggestions" lists every suggestion of the meeting with its time. The Summary tab gains the block "Kept from the live suggestions" with the ones you pinned.</p>
+        <div class="mt-gallery still" id="s-past"></div>
+      </section>
+
+      <section id="settings"><h2>11 · Settings: the "Meeting assistant" group <span class="tag ms">change to milestone 10's media-settings.html</span></h2>
+        <p>A new group on the "Recording and speech" screen, after "Notes". There is no setting for a turn cap, a budget or a cost limit.</p>
+        <div class="panel still"><div class="panel-head"><h3>Meeting assistant</h3><span class="tag f19">Feature 19</span><span class="grow"></span><span class="faint xs">used by Realtime meetings</span></div>
+          <div class="panel-body"><div class="mt-set">
+            <div class="k">At the start of a recording, propose<span class="hint">Your last choice is remembered.</span></div>
+            <div class="v"><div class="seg"><button class="on">After finished</button><button>Realtime</button></div></div>
+
+            <div class="k">Default assistant<span class="hint">Preselected in the start dialog. You can pick another one for each meeting.</span></div>
+            <div class="v"><select class="select"><option>This folder's orchestrator (now: Claude Code · Fable 5.2)</option></select>
+              <div class="as-ailist" style="max-width:420px"><div class="it on">● This folder's orchestrator <span class="faint xs">default</span></div><div class="it">○ Claude Code · Sonnet 5.5</div><div class="it">○ Antigravity · Claude Sonnet 4.6</div><div class="it">○ Gemini CLI · Gemini Pro</div><div class="it sep">○ None: live transcript only <span class="faint xs">nothing leaves this PC</span></div></div>
+              <span class="hint">The list, shown open. The meeting's text (not the sound) goes to the provider of the assistant you pick.</span></div>
+
+            <div class="k">Backup assistant<span class="hint">Takes over once, by itself, when the first one reaches its usage limit in the middle of a meeting.</span></div>
+            <div class="v"><select class="select"><option>None</option></select></div>
+
+            <div class="k">Pace</div>
+            <div class="v"><div class="seg"><button class="on">Fast</button><button>Calm</button></div><span class="hint">Fast: the assistant reads along at every pause in the talk. Calm: once a minute.</span></div>
+
+            <div class="k">Kinds shown</div>
+            <div class="v"><div class="row" style="gap:var(--sp-4);flex-wrap:wrap"><span class="lbl-row"><span class="check on">✓</span>From the floor</span><span class="lbl-row"><span class="check on">✓</span>Say or ask</span><span class="lbl-row"><span class="check on">✓</span>Does not match</span><span class="lbl-row"><span class="check on">✓</span>Follow-up</span></div>
+              <span class="hint">Answers to your own questions are always shown.</span></div>
+
+            <div class="k">Hide the suggestions window from screen sharing and recordings</div>
+            <div class="v"><div class="row"><button class="switch"></button><span class="small">Off</span></div>
+              <span class="hint"><b>Off (your choice):</b> people you share your whole screen with see the suggestions window. <b>On:</b> Windows leaves that window out of screen sharing and out of recordings, also this app's own video. It does not hide the main Agent Monitor window, and it does not stop a photo of your screen. If Windows cannot hide a see-through window on this PC, the window gets a solid background while this is on.</span></div>
+
+            <div class="k">Hide the whole Agent Monitor window from screen sharing while a Realtime meeting runs</div>
+            <div class="v"><div class="row"><button class="switch"></button><span class="small">Off</span></div><span class="hint">On: the others see a black area where the app is. You cannot show your board on purpose then.</span></div>
+
+            <div class="k">Suggestions window: see-through level</div>
+            <div class="v"><div class="row"><input type="range" min="40" max="100" value="85" style="width:220px"><span class="mono small">85 %</span></div><span class="hint">100 % is solid. 40 % shows the most of the screen behind. Also on the window itself.</span></div>
+
+            <div class="k">Suggestions window: how many suggestions it shows</div>
+            <div class="v"><select class="select" style="max-width:90px"><option>4</option></select><span class="hint">1 to 8, the newest first.</span></div>
+
+            <div class="k">Suggestions window: also show the last line of live text</div>
+            <div class="v"><div class="row"><button class="switch"></button><span class="small">Off</span></div></div>
+
+            <div class="k">Suggestions window: open by itself when a Realtime recording starts</div>
+            <div class="v"><div class="row"><button class="switch"></button><span class="small">Off</span></div><span class="hint">Off: you press "Detach".</span></div>
+          </div></div>
+        </div>
+      </section>
+
+      <section id="rules"><h2>12 · Rules</h2>
+        <div class="panel"><table class="table mt-rules">
+          <tr><td>Suggest only</td><td>The assistant changes no card, messages no agent and writes no project file. Nothing in the panel or the small window does that either. Cards are still proposed in the notes after the meeting and created by your click (milestone 10).</td></tr>
+          <tr><td>The recording comes first</td><td>If the assistant cannot start, stalls or is paused, the recording and the live text go on and the panel says why.</td></tr>
+          <tr><td>What leaves the PC</td><td>With an assistant: the meeting's text, a few sentences at a time, goes to the provider you picked. The sound and the video never leave the PC. With "None: live transcript only": nothing.</td></tr>
+          <tr><td>No numbers</td><td>The panel, the small window, the start dialog and the settings show no tokens, no cost and no count of turns. The provider's own usage limit is shown only when it matters: the 80 % note in the dialog, and "reached its usage limit, resets at …" in the panel.</td></tr>
+          <tr><td>Doubles</td><td>The same suggestion within 5 minutes is shown once. At most 5 suggestions are taken from one answer.</td></tr>
+          <tr><td>Language</td><td>Suggestions are written in the language the meeting is speaking at that moment.</td></tr>
+          <tr><td>Live text</td><td>A whole sentence at a time, a few seconds late. The exact transcript is made after the meeting and replaces it; the suggestions keep their time and their quote.</td></tr>
+          <tr><td>One at a time</td><td>One Realtime meeting for the whole app, as one recording runs at a time.</td></tr>
+        </table></div>
+      </section>
+
+      <section id="defaults"><h2>13 · Defaults chosen</h2><p>Your decisions of 16 November are applied (1 to 4). The rest are the Planner's and the Designer's defaults; say which to change.</p>
+        <div class="panel panel-body"><ol class="mt-decisions small">
+          <li><b>You pick the assistant AI per meeting</b> in the start dialog (your decision). The default, this folder's orchestrator, is preselected and can be changed in the settings.</li>
+          <li><b>Suggest only</b> (your decision). No button anywhere moves a card or messages an agent.</li>
+          <li><b>Hiding the small window from screen sharing is a switch, off by default</b> (your decision). The window always shows a mark that says whether the others can see it. See-through stays.</li>
+          <li><b>"Live transcript only" keeps everything on the PC</b> (your decision). It is the last entry of the assistant list, not a third big choice next to After finished and Realtime.</li>
+          <li><b>The backup assistant is set only in the settings</b> (default: none). The start dialog does not ask for it.</li>
+          <li><b>On a usage limit the panel offers "Pick another AI…"</b> next to "Start again", so you can go on with another assistant in the same meeting. This button is the Designer's addition to the plan.</li>
+          <li><b>The panel replaces the "recording" view of the meeting's page:</b> live text left, suggestions right (430 px wide).</li>
+          <li><b>Order:</b> live text newest at the bottom; suggestions newest on top, in the panel and in the small window.</li>
+          <li><b>Kind names in plain words:</b> From the floor (info), Say or ask (suggest), Does not match (warn), Follow-up (action), Answer.</li>
+          <li><b>Every suggestion shows what was heard</b> ("heard: …") in small italic text, so you can judge it.</li>
+          <li><b>Pinned:</b> a blue edge and "★ pinned". "Clear all" keeps the pinned ones.</li>
+          <li><b>Pause:</b> the button is in the head of the Suggestions column; while paused, the state line turns yellow and carries "Resume".</li>
+          <li><b>The chip on the red bar</b> reads "3 new suggestions"; grey "no new suggestions" at zero; not shown with live transcript only.</li>
+          <li><b>See-through level:</b> 100 % means solid, 40 % the most see-through; default 85 %. The slider is on the window and in the settings.</li>
+          <li><b>The small window is dark in both themes,</b> because it sits over other apps. Each row has its own dark backing.</li>
+          <li><b>Locked look:</b> a dashed outline and "🔒 locked", no buttons. "Unlock" is on the red bar and on the meeting's page.</li>
+          <li><b>While detached, the panel keeps the full list</b> and its "Detach" button reads "Attach back".</li>
+          <li><b>A past meeting gets a fourth tab "Suggestions"</b> and the Summary gets "Kept from the live suggestions" above "Proposed cards".</li>
+          <li><b>The settings group "Meeting assistant"</b> sits after "Notes" on Recording and speech.</li>
+          <li><b>Realtime that cannot be chosen</b> stays visible, greyed, with its reason in one line.</li>
+        </ol></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-meetings.js"></script>
+<script src="mock-assist.js"></script>
+<script>
+(function () {
+  var M = amMeet, A = amAssist, $ = function (id) { return document.getElementById(id); };
+  function shot(cap, sub, html, wide, cls) { return '<div class="mt-shot' + (wide ? ' wide' : '') + '"><div class="cap"><b>' + cap + '</b><span class="muted">' + (sub || '') + '</span></div><div class="mt-frame ' + (cls || '') + '">' + html + '</div></div>'; }
+  var sugs = JSON.parse(JSON.stringify(A.SUGS)); sugs[0].pinned = true;
+  var bar = { title: 'Weekly sync', mode: 'video', source: 'Window: Meet · Weekly sync', secs: 806 };
+  function withBar(o) { var b = {}; for (var k in bar) b[k] = bar[k]; for (k in o) b[k] = o[k]; return A.recbar(b); }
+
+  // 1
+  $('s-panel').innerHTML = withBar({ news: 0 }) + A.panel({ lines: A.LIVE, sugs: sugs, topic: A.TOPICS[2], state: 'listening', fresh: 1 });
+
+  // 2
+  $('s-topic').innerHTML = A.TOPICS.map(function (t, i) {
+    return '<div class="as-topic"><span class="k">Now</span><span class="v">' + M.esc(t) + '</span></div><div class="as-foot" style="border-top:0;border-bottom:1px solid var(--border)">' + ['00:00:40 · the first answer', '00:12:21', '00:13:01', '00:13:26'][i] + '</div>';
+  }).join('') + '<div class="as-topic"><span class="k">Now</span><span class="v none">The assistant has not named a topic yet.</span></div>';
+
+  // 3
+  var noCard = { id: 'n', t: 790, kind: 'info', text: 'INV-99 was named, but no card with that key is on the board. The nearest is INV-19 (invoice numbering).', cards: ['INV-19'], quote: 'what about INV-99' };
+  $('s-kinds').innerHTML =
+    shot('From the floor', 'kind "info": a fact that answers what was said', A.sug(A.SUGS[0])) +
+    shot('Say or ask', 'kind "suggest": something to say in the meeting', A.sug(A.SUGS[3])) +
+    shot('Does not match', 'kind "warn": what was said and the board disagree · here in Indonesian, the language being spoken', A.sug(A.SUGS[2])) +
+    shot('Follow-up', 'kind "action": kept for the notes', A.sug(A.SUGS[4])) +
+    shot('Answer', 'the reply to your own question', A.sug(A.ANSWER)) +
+    shot('Pinned', 'kept for the summary; "Clear all" leaves it', A.sug(sugs[0])) +
+    shot('A card key that is not on the board', 'INV-99 stays plain text; INV-19 is a link', A.sug(noCard), true);
+
+  // 4
+  var st = [['starting', null, 'from the start until the assistant has its instructions'], ['listening', null, 'idle, waiting for speech'], ['reading', null, 'it is working on the new lines'],
+    ['catching-up', null, 'in a long meeting, now and then'], ['paused', null, 'after "Pause suggestions"'],
+    ['stalled', 'login', ''], ['stalled', 'brief', ''], ['stalled', 'ended', ''], ['stalled', 'prompt', ''], ['stalled', 'silent', ''], ['stalled', 'storm', ''],
+    ['stalled', 'limit', 'no backup assistant set'], ['stalled', 'backup', 'a backup assistant is set'], ['off', null, 'live transcript only']];
+  $('s-states').innerHTML = st.map(function (s) { return shot(s[1] ? 'Stalled · ' + { login: 'not logged in', brief: 'brief unconfirmed', ended: 'stopped', prompt: 'permission prompt', silent: 'no answer', storm: 'guardrails', limit: 'usage limit', backup: 'usage limit, backup takes over' }[s[1]] : s[0].charAt(0).toUpperCase() + s[0].slice(1).replace('-', ' '), s[2], A.stateLine(s[0], s[1])); }).join('');
+
+  // 5
+  var three = A.LIVE.slice(0, 4);
+  $('s-notes').innerHTML =
+    shot('The live text is behind', 'the speech model is busy; shown from 20 seconds', A.live({ lines: three, behind: 25 })) +
+    shot('A part was skipped', 'above 120 seconds behind, the oldest part is left for the final transcript', A.live({ lines: three, skip: [745, 750] })) +
+    shot('Microphone muted', 'your side is silent; the others are still transcribed', A.live({ lines: three, mutedSince: 755 }), true);
+
+  // 6
+  function sideOnly(o) { return A.side(o); }
+  $('s-ask').innerHTML =
+    shot('The box', 'at the bottom of the Suggestions column; Enter sends', sideOnly({ sugs: [A.SUGS[0]], topic: A.TOPICS[1], state: 'listening' })) +
+    shot('A question on its way', 'the assistant is reading it', sideOnly({ sugs: [A.SUGS[0]], topic: A.TOPICS[1], state: 'reading', asked: 'is the login page done?' })) +
+    shot('The answer', 'a row of the kind "Answer", newest on top', sideOnly({ sugs: [A.SUGS[0], A.ANSWER], topic: A.TOPICS[1], state: 'listening' }), true);
+
+  // 7
+  $('s-local').innerHTML =
+    shot('Live transcript only', 'no assistant; the right side says so; no chip and no Detach on the bar', withBar({ noassist: true }) + A.panel({ lines: A.LIVE.slice(0, 5), state: 'off', ai: 4 }), true) +
+    shot('Nothing said yet', 'the first seconds', A.live({ lines: [] })) +
+    shot('No suggestion yet', 'the assistant is ready and has nothing to say', sideOnly({ sugs: [], topic: '', state: 'listening' }));
+
+  // 8
+  $('s-bar').innerHTML =
+    shot('3 new suggestions', 'on the Board, Chat, Agents…', withBar({ news: 3 })) +
+    shot('Nothing new', 'the chip is grey', withBar({ news: 0 })) +
+    shot('The small window is open', '"Detach" reads "Attach back"', withBar({ news: 1, detached: true })) +
+    shot('The small window is locked', '"Unlock window" appears', withBar({ news: 0, detached: true, locked: true, mode: 'audio' })) +
+    shot('Live transcript only', 'the bar of milestone 10, unchanged', withBar({ noassist: true }));
+
+  // 9
+  function fld(o) { return '<div class="field">' + A.rtField(o) + '</div>'; }
+  var open = '<div class="as-ailist">' + A.AIS.map(function (a, i) { return '<div class="it' + (i === 0 ? ' on' : '') + (a.id === 'none' ? ' sep' : '') + '">' + (i === 0 ? '● ' : '○ ') + M.esc(a.name) + (a.def ? ' <span class="faint xs">default: this folder\'s orchestrator</span>' : '') + (a.id === 'none' ? ' <span class="faint xs">nothing leaves this PC</span>' : '') + '</div>'; }).join('') + '</div>';
+  $('s-dialog').innerHTML =
+    shot('Realtime chosen', 'the default assistant is preselected; the line says what leaves the PC', fld({ assist: 'realtime' }), false, 'pad') +
+    shot('The assistant list, open', 'pick one for this meeting', '<div class="field"><label>Assistant for this meeting</label>' + open + '</div>', false, 'pad') +
+    shot('Another assistant picked', 'the provider named in the line changes with it', fld({ assist: 'realtime', ai: 2 }), false, 'pad') +
+    shot('None: live transcript only', 'nothing leaves the PC', fld({ assist: 'realtime', ai: 4 }), false, 'pad') +
+    shot('The provider is near its usage limit', 'shown at 80 % or more of its 5-hour or weekly window; you can still start', fld({ assist: 'realtime', near: true }), false, 'pad') +
+    shot('After finished chosen', 'as in milestone 10; no assistant, nothing live', fld({ assist: 'after' }), false, 'pad') +
+    shot('Cannot be chosen · no graphics card', '', fld({ cannot: 'nogpu' }), false, 'pad') +
+    shot('Cannot be chosen · speech model missing', '', fld({ cannot: 'nomodel' }), false, 'pad') +
+    shot('Cannot be chosen · built without recording', 'in that copy of the app the whole dialog is not offered; drawn for completeness', fld({ cannot: 'nobuild' }), false, 'pad') +
+    shot('The whole dialog with Realtime chosen', 'audio only, to show that Realtime works in both recording modes', A.dialog({ mode: 'audio', assist: 'realtime' }), true);
+
+  // 10
+  var tabs = '<div class="tabs"><button class="tab">Summary</button><button class="tab">Transcript</button><button class="tab">Notes</button><button class="tab active">Suggestions <span class="faint xs">' + (sugs.length + 1) + '</span></button></div>';
+  $('s-past').innerHTML =
+    shot('The "Suggestions" tab', 'every suggestion with its time; dismissed ones are listed too', tabs + A.past(sugs.concat([A.ANSWER])), true) +
+    shot('Summary tab: "Kept from the live suggestions"', 'in the right column, above "Proposed cards"', A.kept(sugs)) +
+    shot('Nothing pinned', '', A.kept([])) +
+    shot('A meeting without suggestions', 'After finished, live transcript only, or recorded before milestone 11', tabs + A.past([]), true);
+})();
+</script>
+</body>
+</html>

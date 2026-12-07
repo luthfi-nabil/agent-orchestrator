@@ -1,0 +1,1119 @@
+//! One floor: owns the registry, the agent sessions and the per-agent runtime state.
+//! Driven by the engine thread (see `engine.rs`): commands in, `tick()` on a timer.
+
+use crate::api::*;
+use crate::index::MessageIndex;
+use crate::protocol;
+use crate::provider::Provider;
+use crate::provider_login::{LoginCache, LoginState};
+use crate::provider_registry::ProviderRegistry;
+pub(crate) use crate::runtime::{read_new_lines, InFlight, LoginPending, Runtime};
+pub(crate) use crate::session::open_login_terminal;
+use am_core::eventlog::{self, EventKind, LogEvent};
+use am_core::floorlock::FloorLock;
+use am_core::registry::{AgentPatch, AgentRecord, AgentState, NewAgent, PermissionMode, Registry};
+use am_core::{fsutil, FloorLayout, FloorSettings};
+use am_term::PtySession;
+use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+mod agent_memory;
+
+/// Where a floor sends its events (the engine's channel, or a test's).
+pub type EventSink = Arc<dyn Fn(FloorEvent) + Send + Sync>;
+
+pub type Terminals = Arc<Mutex<HashMap<String, Arc<PtySession>>>>;
+
+pub struct Floor {
+    pub(crate) floor_id: FloorId,
+    pub(crate) layout: FloorLayout,
+    pub(crate) cfg: EngineConfig,
+    pub(crate) settings: FloorSettings,
+    pub(crate) registry: Registry,
+    pub(crate) rts: HashMap<String, Runtime>,
+    pub(crate) events: EventSink,
+    pub(crate) terminals: Terminals,
+    pub(crate) index: MessageIndex,
+    pub(crate) providers: ProviderRegistry,
+    pub(crate) login: Arc<LoginCache>,
+    pub(crate) login_pending: Vec<LoginPending>,
+    pub(crate) login_tests: Vec<(String, Receiver<LoginState>)>,
+    /// Running brief tests: (throwaway agent id, provider, started).
+    pub(crate) brief_tests: Vec<(String, String, Instant)>,
+    pub(crate) held: Vec<HeldRequest>,
+    /// Agents whose queue changed and must be saved and sent to the UI.
+    pub(crate) qdirty: BTreeSet<String>,
+    /// Composer state: attachment copy jobs and Steer holds (milestone 6).
+    pub(crate) composer: crate::composer::Composer,
+    /// Task board and plan board state (milestone 3).
+    pub(crate) board: crate::board::BoardState,
+    /// The shared chat (milestone 7).
+    pub(crate) chat: crate::chat::Chat,
+    /// Token budgets, usage limits, circuit breaker and orchestrator banner (milestone 5).
+    pub(crate) budgets: crate::budget::BudgetState,
+    pub(crate) limits: crate::limits::LimitsState,
+    pub(crate) breaker: am_core::breaker::BreakerTracker,
+    pub(crate) orch_banner: Option<OrchBannerView>,
+    pub(crate) orch_banner_card: Option<(String, am_core::queue::PauseKind)>,
+    pub(crate) last_guard: Option<GuardView>,
+    pub(crate) last_fleet_write: Option<Instant>,
+    /// Sessions have been started (a floor opened in the background starts later).
+    pub(crate) started: bool,
+    pub(crate) last_view: Option<FloorView>,
+    /// Missions and the floor copy of the automations (milestone 8).
+    pub(crate) automations: crate::automations::Automations,
+    /// Per-agent activity logs (milestone 12).
+    pub(crate) activity: crate::activity::Activity,
+    /// Recordings and their final pass (milestone 10).
+    pub(crate) meetings: crate::meeting::Meetings,
+    pub(crate) tick_n: u64,
+    /// When memory and handoff files were last trimmed (`None`: not yet since open).
+    pub(crate) last_memory_check: Option<Instant>,
+    pub(crate) _lock: Option<FloorLock>,
+}
+
+pub(crate) use am_core::fsutil::now_iso;
+
+impl Floor {
+    /// Open a floor on a project folder: take the floor lock, create the floor folder, load
+    /// state, make sure the orchestrator exists and, when `start` is set, start the sessions of
+    /// all non-archived agents. A floor opened with `start = false` (a background tab) starts
+    /// later with [`Floor::start_all`].
+    pub fn open(
+        floor_id: FloorId,
+        project: PathBuf,
+        cfg: EngineConfig,
+        events: EventSink,
+        terminals: Terminals,
+        index: MessageIndex,
+        start: bool,
+    ) -> Result<Self, OpenError> {
+        let layout = FloorLayout::new(&project);
+        std::fs::create_dir_all(layout.floor()).map_err(|e| {
+            OpenError::Failed(format!("cannot create {}: {e}", layout.floor().display()))
+        })?;
+        let lock = FloorLock::acquire(&layout).map_err(|e| match e {
+            am_core::Error::Exists(m) => OpenError::Locked(m),
+            other => OpenError::Failed(other.to_string()),
+        })?;
+        for d in [
+            layout.floor(),
+            layout.agents(),
+            layout.spawn_requests(),
+            layout.spawn_requests_done(),
+            layout.spawn_requests_failed(),
+        ] {
+            std::fs::create_dir_all(&d)
+                .map_err(|e| OpenError::Failed(format!("cannot create {}: {e}", d.display())))?;
+        }
+        // Recovery after a crash or a kill (milestone 9): files that do not parse are kept as
+        // `.corrupt-<time>` before anything is loaded; leftovers are swept.
+        let mut recovery = crate::recovery::quarantine_corrupt(&layout);
+        recovery
+            .steps
+            .extend(crate::recovery::sweep_leftovers(&layout).steps);
+        let settings =
+            FloorSettings::load(&layout).map_err(|e| OpenError::Failed(e.to_string()))?;
+        let mut registry = Registry::load(&layout).map_err(|e| OpenError::Failed(e.to_string()))?;
+        recovery
+            .steps
+            .extend(crate::recovery::prove_interrupted(&layout, &registry).steps);
+        recovery
+            .steps
+            .extend(crate::recovery::count_interrupted(&layout, &registry).steps);
+        recovery
+            .steps
+            .extend(crate::recovery::repair_temps(&layout, &mut registry).steps);
+        recovery
+            .steps
+            .extend(crate::recovery::sweep_orphan_copies(&layout, &registry).steps);
+        let providers = ProviderRegistry::new(cfg.provider_settings.clone());
+        let budgets = crate::budget::BudgetState::load(&layout);
+        let limits = crate::limits::LimitsState::load(cfg.limits_path.clone());
+        let mut breaker = am_core::breaker::BreakerTracker::default();
+        breaker.rules = settings.breaker_rules;
+        let automations = crate::automations::Automations::open(&layout, &cfg);
+        let chat = crate::chat::Chat::load(&layout);
+        let settings_activity_on = settings.activity_on;
+        let mut f = Floor {
+            floor_id,
+            layout,
+            cfg,
+            settings,
+            registry,
+            rts: HashMap::new(),
+            events,
+            terminals,
+            index,
+            providers,
+            login: Arc::new(LoginCache::new()),
+            login_pending: vec![],
+            login_tests: vec![],
+            brief_tests: vec![],
+            held: vec![],
+            qdirty: BTreeSet::new(),
+            activity: crate::activity::Activity::new(settings_activity_on),
+            composer: Default::default(),
+            board: Default::default(),
+            chat,
+            budgets,
+            limits,
+            breaker,
+            orch_banner: None,
+            orch_banner_card: None,
+            last_guard: None,
+            last_fleet_write: None,
+            started: false,
+            last_view: None,
+            automations,
+            meetings: Default::default(),
+            tick_n: 0,
+            last_memory_check: None,
+            _lock: Some(lock),
+        };
+        // M8-2: masks are lost at exit; every saved secret and webhook secret is masked again
+        {
+            let secrets = f.secrets();
+            secrets.register_all();
+            let ids: Vec<String> = f
+                .automations
+                .store()
+                .webhooks
+                .iter()
+                .map(|w| w.id.clone())
+                .collect();
+            secrets.register_webhooks(ids.iter().map(String::as_str));
+        }
+        f.settings
+            .save(&f.layout)
+            .map_err(|e| OpenError::Failed(e.to_string()))?;
+        fsutil::atomic_write(
+            &f.layout.protocol_md(),
+            protocol::protocol_md(&f.layout).as_bytes(),
+        )
+        .map_err(|e| OpenError::Failed(e.to_string()))?;
+        if !f.layout.board_md().exists() {
+            {
+                let res = fsutil::atomic_write(
+                    &f.layout.board_md(),
+                    b"# Plan board\n\n(only the orchestrator writes here)\n",
+                );
+                f.note_err("floor.file_write", None, "write the floor note", res)
+            };
+        }
+        // L2: keep the floor out of the user's `git add -A`.
+        {
+            let res = crate::git::exclude_floor_dir(&project);
+            f.note_err(
+                "floor.file_write",
+                None,
+                "exclude the floor folder from git",
+                res,
+            )
+        };
+        f.report_recovery(recovery);
+        if let Some(m) = crate::helper::missing_helper_message() {
+            f.fault("provider.helper_missing", None, m);
+        }
+        f.log(
+            EventKind::AppStart,
+            None,
+            json!({ "project": project, "version": crate::version::VERSION, "commit": crate::version::COMMIT, "buildDate": crate::version::BUILD_DATE }),
+        );
+        f.log(
+            EventKind::FloorOpen,
+            None,
+            json!({ "floor": f.floor_id, "project": project, "background": !start }),
+        );
+        // F21.2d: an old registry was migrated once at load; the log says how many agents.
+        if f.registry.migrated_skip > 0 {
+            f.log(
+                EventKind::Settings,
+                None,
+                json!({ "event": "skip_migrated", "count": f.registry.migrated_skip }),
+            );
+            f.registry.migrated_skip = 0;
+        }
+        f.ensure_lead().map_err(OpenError::Failed)?;
+        f.index_load_all();
+        f.chat_rebuild();
+        f.chat_warn_reserved();
+        f.scan_board();
+        f.meetings_open();
+        let ids: Vec<String> = f.registry.agents.iter().map(|a| a.id.clone()).collect();
+        for id in ids {
+            f.ensure_runtime(&id);
+            f.qdirty.insert(id);
+        }
+        if start {
+            f.start_all();
+        }
+        f.flush_queues();
+        f.sync_orch_banner();
+        f.emit_view(true);
+        f.emit_guard(true);
+        f.flush_fleet(true);
+        Ok(f)
+    }
+
+    /// Start the sessions of every non-archived agent (once).
+    pub fn start_all(&mut self) {
+        if self.started {
+            return;
+        }
+        self.started = true;
+        let ids: Vec<String> = self
+            .registry
+            .agents
+            .iter()
+            .filter(|a| !a.archived)
+            .map(|a| a.id.clone())
+            .collect();
+        for id in ids {
+            self.ensure_runtime(&id);
+            self.start_session(&id, None);
+        }
+        self.emit_view(true);
+    }
+
+    /// Stop every agent process, save the queues, release the floor lock. Sessions stay
+    /// resumable (the saved session ids are kept).
+    pub fn close(&mut self) {
+        self.meetings_close();
+        let ids: Vec<String> = self.rts.keys().cloned().collect();
+        for id in &ids {
+            self.stop_session(id);
+            self.qdirty.insert(id.clone());
+        }
+        self.flush_queues();
+        self.flush_budgets(true);
+        self.flush_fleet(true);
+        self.log(
+            EventKind::FloorClose,
+            None,
+            json!({ "floor": self.floor_id }),
+        );
+        self._lock = None;
+        self.started = false;
+    }
+
+    /// Log each recovery step, show the files kept as corrupt as errors, and tell the UI once.
+    fn report_recovery(&self, report: crate::recovery::RecoveryReport) {
+        if report.is_empty() {
+            return;
+        }
+        crate::recovery::log_steps(&self.layout, &report);
+        for s in report.steps.iter().filter(|s| s.rule == 8) {
+            self.fault("floor.file_corrupt", s.agent.as_deref(), s.what.clone());
+        }
+        self.emit(EngineEvent::Recovered(report));
+    }
+
+    pub fn floor_id(&self) -> &str {
+        &self.floor_id
+    }
+
+    fn ensure_lead(&mut self) -> Result<(), String> {
+        if self.registry.get(am_core::layout::LEAD_ID).is_some() {
+            return Ok(());
+        }
+        let new = NewAgent {
+            name: "Orchestrator".into(),
+            cwd: self.layout.project().to_path_buf(),
+            provider: self.settings.lead_provider.clone(),
+            model: self.settings.lead_model.clone(),
+            role: "Orchestrator".into(),
+            goal: "Supervise this floor: plan on board.md, message agents, and start temps with spawn requests.".into(),
+            permission_mode: PermissionMode::Ask,
+            fixed_id: Some(am_core::layout::LEAD_ID.into()),
+            ..Default::default()
+        };
+        self.registry
+            .add(&self.layout, new)
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    // ---- logging and events ----------------------------------------------------------------
+
+    pub(crate) fn log(&self, kind: EventKind, agent: Option<&str>, data: Value) {
+        // Masked once, so the live stream and the file agree (M5-R1).
+        let ev = eventlog::masked(&LogEvent::new(kind, agent, data));
+        if let Err(e) = eventlog::append(&self.layout, &ev) {
+            tracing::warn!("log.jsonl append failed: {e}");
+        }
+        self.activity.push_log(&ev);
+        self.emit(EngineEvent::Log(ev));
+    }
+
+    pub(crate) fn emit(&self, event: EngineEvent) {
+        (self.events)(FloorEvent {
+            floor: self.floor_id.clone(),
+            event,
+        });
+    }
+
+    /// Report an engine error: one `error` line in `log.jsonl`, one [`EngineEvent::Fault`] with
+    /// the code, and the old text-only event for UIs that have not moved yet. `code` must be in
+    /// `am_core::errcode::CODES`.
+    pub(crate) fn fault(&self, code: &'static str, agent: Option<&str>, text: impl Into<String>) {
+        let text = text.into();
+        debug_assert!(am_core::errcode::known(code), "unknown error code {code}");
+        let severity = am_core::errcode::severity(code);
+        let time = now_iso();
+        self.log(
+            EventKind::Error,
+            agent,
+            json!({ "code": code, "severity": severity.name(), "text": text }),
+        );
+        tracing::warn!(code, agent = agent.unwrap_or("-"), "{text}");
+        self.emit(EngineEvent::Fault(ErrorView {
+            code: code.to_owned(),
+            severity,
+            agent: agent.map(str::to_owned),
+            text: text.clone(),
+            time,
+        }));
+        if severity == am_core::errcode::Severity::Error {
+            self.emit(EngineEvent::Error(text));
+        }
+    }
+
+    /// Run a write of floor data that may fail; a failure is reported as a warning with `code`
+    /// instead of being dropped. Returns whether it worked.
+    pub(crate) fn note_err<T, E: std::fmt::Display>(
+        &self,
+        code: &'static str,
+        agent: Option<&str>,
+        what: &str,
+        r: Result<T, E>,
+    ) -> bool {
+        match r {
+            Ok(_) => true,
+            Err(e) => {
+                self.fault(code, agent, format!("{what}: {e}"));
+                false
+            }
+        }
+    }
+
+    pub fn view(&self) -> FloorView {
+        let agents = self
+            .registry
+            .agents
+            .iter()
+            .map(|rec| {
+                let rt = self.rts.get(&rec.id);
+                let running = rt.is_some_and(|r| r.alive());
+                let state = if rec.archived {
+                    AgentState::Archived
+                } else if !running {
+                    AgentState::Idle
+                } else {
+                    rt.map(|r| r.state).unwrap_or(AgentState::Idle)
+                };
+                let (skip_effective, src) = self.skip_for(rec);
+                AgentView {
+                    skip_effective,
+                    skip_from_agent: src == crate::skip::SkipSource::Agent,
+                    skip_launched: if running {
+                        rt.and_then(|r| r.launched_skip)
+                    } else {
+                        None
+                    },
+                    record: rec.clone(),
+                    state,
+                    running,
+                    last_tool: rt.and_then(|r| r.last_tool.clone()),
+                    tokens: rt.and_then(|r| r.tokens),
+                    cost_usd: rt.and_then(|r| r.cost_usd),
+                    context_pct: rt.and_then(|r| r.context_pct),
+                    model_seen: rt.and_then(|r| r.model_seen.clone()),
+                    model_differs: rt
+                        .and_then(|r| r.model_detected.as_deref())
+                        .is_some_and(|d| !am_core::models::same_model(&rec.model, d)),
+                    model_detected: rt.and_then(|r| r.model_detected.clone()),
+                    model_source: rt.map(|r| r.model_source).unwrap_or_default(),
+                    last_active: rt.and_then(|r| r.last_active.clone()),
+                    inbox_backlog: self.index_backlog(&rec.id),
+                    start_error: rt.and_then(|r| r.start_error.clone()),
+                    brief_unconfirmed: rt.is_some_and(|r| r.brief_unconfirmed),
+                    not_logged_in: rt.and_then(|r| r.not_logged_in.clone()),
+                    login_checking: rt.is_some_and(|r| r.login_checking),
+                    queue_len: rt.map(|r| r.queue.open_count()).unwrap_or(0),
+                    queue_failed: rt.map(|r| r.queue.failed_count()).unwrap_or(0),
+                    queue_paused: rt.is_some_and(|r| r.queue.is_paused()),
+                    pause_reasons: rt
+                        .map(|r| r.queue.pause_reasons.clone())
+                        .unwrap_or_default(),
+                }
+            })
+            .collect();
+        FloorView {
+            project: self.layout.project().to_path_buf(),
+            agents,
+            held: self.held.clone(),
+            settings: self.settings.clone(),
+            running_temps: self.registry.active_temps().count(),
+            chat_unread: self.chat.unread(),
+            meeting: self.meetings.view(),
+        }
+    }
+
+    /// Delete an archived, non-lead agent for good (M18). Every refusal leaves record and
+    /// folder untouched. `tasks.json` cards keep their assignee.
+    pub(crate) fn remove_agent(&mut self, id: &str) {
+        let refuse = if id == am_core::layout::LEAD_ID {
+            Some("the orchestrator cannot be removed")
+        } else {
+            match self.registry.get(id) {
+                None => Some("no such agent"),
+                Some(r) if !r.archived => Some("only an archived agent can be removed"),
+                Some(_) => None,
+            }
+        };
+        if let Some(why) = refuse {
+            self.fault(
+                "floor.agent_remove",
+                Some(id),
+                format!("cannot remove {id}: {why}"),
+            );
+            return;
+        }
+        self.stop_session(id);
+        if let Err(e) = self.registry.remove(&self.layout, id) {
+            self.fault(
+                "floor.agent_remove",
+                Some(id),
+                format!("cannot remove {id}: {e}"),
+            );
+            return;
+        }
+        if let Some(rt) = self.rts.remove(id) {
+            let open = rt.queue.open_count();
+            if open > 0 {
+                self.log(
+                    EventKind::QueueCancel,
+                    Some(id),
+                    json!({ "dropped": open, "why": "agent removed" }),
+                );
+            }
+        }
+        self.qdirty.remove(id);
+        self.index_drop_agent(id);
+        self.terminals.lock().unwrap().remove(id);
+        self.activity.watched.remove(id);
+        self.breaker.reset_agent(id);
+        self.limits.refused.remove(id);
+        self.budgets.file.agent_limits.remove(id);
+        self.budgets.file.resume_overrides.remove(id);
+        self.budgets.dirty = true;
+        self.flush_budgets(true);
+        self.board.forget_telemetry_offset(id);
+        let dir = self.layout.agent(id).dir().to_path_buf();
+        if let Err(e) = std::fs::remove_dir_all(&dir) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                self.fault(
+                    "floor.agent_remove",
+                    Some(id),
+                    format!("removed {id} from the floor but its folder could not be deleted: {e}"),
+                );
+            }
+        }
+        self.log(EventKind::Remove, Some(id), json!({}));
+        self.emit_view(true);
+    }
+
+    pub(crate) fn emit_view(&mut self, force: bool) {
+        let v = self.view();
+        if force || self.last_view.as_ref() != Some(&v) {
+            self.last_view = Some(v.clone());
+            self.emit(EngineEvent::Floor(Box::new(v)));
+        }
+    }
+
+    // ---- providers --------------------------------------------------------------------------
+
+    /// New provider settings from the user: used by the next start, login check and queue item.
+    pub(crate) fn set_provider_settings(
+        &mut self,
+        m: std::collections::BTreeMap<String, crate::provider_registry::ProviderSetting>,
+    ) {
+        self.cfg.provider_settings = m.clone();
+        self.providers = ProviderRegistry::new(m);
+    }
+
+    /// New skip-permissions setting: used by the next start or resume of each agent (F21.3).
+    pub(crate) fn set_skip_permissions(&mut self, m: am_core::skipperm::SkipPermissions) {
+        self.cfg.skip_permissions = m;
+    }
+
+    pub(crate) fn provider_for(&self, name: &str) -> Arc<dyn Provider> {
+        let key = name.trim().to_ascii_lowercase();
+        if let Some(p) = self
+            .cfg
+            .providers
+            .iter()
+            .find(|p| p.name().eq_ignore_ascii_case(&key))
+        {
+            return p.clone();
+        }
+        self.providers.get(&key)
+    }
+
+    /// The model an agent gets when none is named: the provider's default setting, or empty for
+    /// the CLI's own default (L9; never the temp model).
+    pub(crate) fn default_model_for(&self, provider: &str) -> String {
+        let key = crate::provider_screen::canonical(provider);
+        self.providers
+            .infos()
+            .into_iter()
+            .find(|i| i.name == key)
+            .map(|i| i.default_model)
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or_default()
+    }
+
+    /// The skip-permissions value of an agent now, and where it comes from (F21.3).
+    pub(crate) fn skip_for(&self, rec: &AgentRecord) -> (bool, crate::skip::SkipSource) {
+        crate::skip::resolve(
+            rec,
+            &self.cfg.skip_permissions,
+            &self.default_model_for(&rec.provider),
+        )
+    }
+
+    pub(crate) fn command_for(&self, rec: &AgentRecord) -> Option<String> {
+        rec.command
+            .clone()
+            .filter(|c| !c.trim().is_empty())
+            .or_else(|| {
+                self.settings
+                    .provider_commands
+                    .get(&rec.provider.to_ascii_lowercase())
+                    .cloned()
+            })
+            .filter(|c| !c.trim().is_empty())
+    }
+
+    // ---- commands ---------------------------------------------------------------------------
+
+    pub fn handle(&mut self, cmd: EngineCommand) {
+        self.limits.refresh();
+        match cmd {
+            EngineCommand::CreateAgent(new) => match self.registry.add(&self.layout, new) {
+                Ok(rec) => {
+                    self.ensure_runtime(&rec.id);
+                    self.start_session(&rec.id, None);
+                }
+                Err(e) => self.fault(
+                    "floor.agent_create",
+                    None,
+                    format!("cannot create agent: {e}"),
+                ),
+            },
+            c @ (EngineCommand::MeetingStart { .. }
+            | EngineCommand::MeetingStop
+            | EngineCommand::MeetingMute { .. }
+            | EngineCommand::MeetingList
+            | EngineCommand::MeetingOpen { .. }
+            | EngineCommand::MeetingMore { .. }
+            | EngineCommand::MeetingTranscribe { .. }
+            | EngineCommand::MeetingStopStep { .. }
+            | EngineCommand::MeetingNotes { .. }
+            | EngineCommand::MeetingCreateCard { .. }
+            | EngineCommand::MeetingRepair { .. }
+            | EngineCommand::MeetingDelete { .. }
+            | EngineCommand::MediaSources
+            | EngineCommand::MediaSet(_)
+            | EngineCommand::ModelDownload { .. }
+            | EngineCommand::ModelCancel
+            | EngineCommand::ModelDelete { .. }
+            | EngineCommand::ModelUseFile { .. }
+            | EngineCommand::VoiceStart { .. }
+            | EngineCommand::VoiceStop
+            | EngineCommand::VoiceCancel
+            | EngineCommand::MediaTest { .. }) => self.meeting_command(c),
+            EngineCommand::EditAgent { id, patch } => {
+                // A model the user sets in the edit dialog is newer than the default: a restart
+                // keeps it.
+                // The flag is cleared only when the edit really changed the record (N-5).
+                let pair = |f: &Self| {
+                    f.registry
+                        .get(&id)
+                        .map(|r| (r.provider.clone(), r.model.clone()))
+                };
+                let before = (id == am_core::layout::LEAD_ID
+                    && self.settings.lead_defaults_pending)
+                    .then(|| pair(self))
+                    .flatten();
+                self.edit_agent(&id, patch);
+                if let Some(b) = before {
+                    if pair(self).is_some_and(|n| n != b) {
+                        self.settings.lead_defaults_pending = false;
+                        self.save_lead_flag();
+                    }
+                }
+            }
+            EngineCommand::ArchiveAgent(id) => {
+                self.stop_session(&id);
+                match self.registry.archive(&self.layout, &id) {
+                    Ok(()) => self.log(EventKind::Archive, Some(&id), json!({})),
+                    Err(e) => self.fault(
+                        "floor.agent_archive",
+                        Some(&id),
+                        format!("cannot archive {id}: {e}"),
+                    ),
+                }
+            }
+            EngineCommand::RemoveAgent(id) => self.remove_agent(&id),
+            EngineCommand::RestoreAgent(id) => match self.registry.restore(&self.layout, &id) {
+                Ok(()) => {
+                    self.log(EventKind::Restore, Some(&id), json!({}));
+                    self.ensure_runtime(&id);
+                    self.start_session(&id, None);
+                }
+                Err(e) => self.fault(
+                    "floor.agent_restore",
+                    Some(&id),
+                    format!("cannot restore {id}: {e}"),
+                ),
+            },
+            EngineCommand::RestartAgent(id) => {
+                if self.registry.get(&id).is_some_and(|r| !r.archived) {
+                    self.stop_session(&id);
+                    if id == am_core::layout::LEAD_ID {
+                        self.apply_lead_defaults();
+                    }
+                    self.pause_remove(&id, am_core::queue::PauseKind::BreakerStop);
+                    self.reset_budget_counter(&id);
+                    self.start_session(&id, None);
+                }
+            }
+            EngineCommand::ClearAgent(id) => self.clear_agent(&id),
+            EngineCommand::ReadMemory(id) => {
+                if self.registry.get(&id).is_some() {
+                    self.emit_memory(&id);
+                }
+            }
+            EngineCommand::CompactMemory(id) => {
+                if self.registry.get(&id).is_some() && self.compact_memory(&id).is_empty() {
+                    self.emit_memory(&id);
+                }
+            }
+            EngineCommand::ActivityLoad {
+                agent,
+                before,
+                limit,
+            } => self.activity_load(&agent, before, limit),
+            EngineCommand::ActivityUnwatch(agent) => {
+                self.activity.watched.remove(&agent);
+            }
+            EngineCommand::ActivitySearch {
+                agent,
+                text,
+                kinds,
+                failed_only,
+                limit,
+            } => self.activity_search(&agent, text, kinds, failed_only, limit),
+            EngineCommand::SetActivity(on) => self.set_activity(on),
+            EngineCommand::ReadArchive { agent, file } => {
+                if self.registry.get(&agent).is_none() {
+                    self.fault("floor.unknown_agent", None, format!("no agent {agent}"));
+                    return;
+                }
+                match am_core::memory::read_archive_file(&self.layout.agent(&agent), &file) {
+                    Ok(text) => {
+                        self.emit(EngineEvent::ArchiveText(ArchiveText { agent, file, text }))
+                    }
+                    Err(e) => self.fault(
+                        "memory.archive_read",
+                        Some(&agent),
+                        format!("cannot read archive: {e}"),
+                    ),
+                }
+            }
+            EngineCommand::SetChatConfirmFloor(on) => {
+                self.settings.chat_confirm_floor_post = on;
+                if let Err(e) = self.settings.save(&self.layout) {
+                    self.fault(
+                        "floor.settings_save",
+                        None,
+                        format!("cannot save settings: {e}"),
+                    );
+                }
+                self.log(
+                    EventKind::Settings,
+                    None,
+                    json!({ "key": "chatConfirmFloorPost", "value": on }),
+                );
+            }
+            EngineCommand::SetMemoryCap(bytes) => {
+                self.settings.memory_cap_bytes = bytes.max(2048);
+                if let Err(e) = self.settings.save(&self.layout) {
+                    self.fault(
+                        "floor.settings_save",
+                        None,
+                        format!("cannot save settings: {e}"),
+                    );
+                }
+                self.log(
+                    EventKind::Settings,
+                    None,
+                    json!({ "key": "memoryCapBytes", "value": self.settings.memory_cap_bytes }),
+                );
+                for id in self
+                    .registry
+                    .agents
+                    .iter()
+                    .map(|a| a.id.clone())
+                    .collect::<Vec<_>>()
+                {
+                    if self.compact_memory(&id).is_empty() {
+                        self.emit_memory(&id);
+                    }
+                }
+            }
+            EngineCommand::ListSkills(id) => {
+                if self.registry.get(&id).is_some() {
+                    self.emit_skills(&id);
+                }
+            }
+            EngineCommand::InstallSkill { agent, .. } if self.registry.get(&agent).is_none() => {
+                self.fault(
+                    "floor.unknown_agent",
+                    None,
+                    format!("cannot install a skill: no agent {agent}"),
+                );
+            }
+            EngineCommand::InstallSkill {
+                agent,
+                source,
+                replace,
+            } => {
+                let (plan, root) = self.skills_root(&agent);
+                if !plan.install_allowed() {
+                    self.fault(
+                        "skills.install",
+                        Some(&agent),
+                        format!("skills are not installed for {agent}: {}", plan.note),
+                    );
+                    return;
+                }
+                match am_core::skills::install_in(&root, &source, replace) {
+                    Ok(s) => {
+                        self.log(
+                            EventKind::Skill,
+                            Some(&agent),
+                            json!({ "action": "install", "skill": s.name }),
+                        );
+                        self.emit_skills(&agent);
+                    }
+                    Err(e) => self.fault(
+                        "skills.install",
+                        Some(&agent),
+                        format!("cannot install skill for {agent}: {e}"),
+                    ),
+                }
+            }
+            EngineCommand::RemoveSkill { agent, .. } if self.registry.get(&agent).is_none() => {
+                self.fault(
+                    "floor.unknown_agent",
+                    None,
+                    format!("cannot remove a skill: no agent {agent}"),
+                );
+            }
+            EngineCommand::RemoveSkill { agent, name } => {
+                let (_, root) = self.skills_root(&agent);
+                match am_core::skills::remove_in(&root, &name) {
+                    Ok(()) => {
+                        self.log(
+                            EventKind::Skill,
+                            Some(&agent),
+                            json!({ "action": "remove", "skill": name }),
+                        );
+                        self.emit_skills(&agent);
+                    }
+                    Err(e) => self.fault(
+                        "skills.remove",
+                        Some(&agent),
+                        format!("cannot remove skill {name} of {agent}: {e}"),
+                    ),
+                }
+            }
+            EngineCommand::StopTemp(id) => self.stop_temp(&id),
+            EngineCommand::SetTemps { enabled, max } => {
+                self.settings.temps_enabled = enabled;
+                self.settings.max_temps = max;
+                if let Err(e) = self.settings.save(&self.layout) {
+                    self.fault(
+                        "floor.settings_save",
+                        None,
+                        format!("cannot save settings: {e}"),
+                    );
+                }
+                self.log(
+                    EventKind::Settings,
+                    None,
+                    json!({ "key": "temps", "enabled": enabled, "max": max }),
+                );
+                self.scan_spawn_requests();
+            }
+            EngineCommand::SetLeadModel { provider, model } => {
+                self.set_lead_model(&provider, &model)
+            }
+            EngineCommand::StartHeld(key) => self.start_held(&key),
+            EngineCommand::DiscardHeld(key) => self.discard_held(&key),
+            EngineCommand::ChatPost {
+                to,
+                text,
+                attachments,
+                in_reply_to,
+                chosen,
+            } => self.chat_post(to, text, attachments, in_reply_to, chosen),
+            EngineCommand::ChatClose { post } => self.chat_close(&post),
+            EngineCommand::ChatMarkRead { box_, upto } => self.chat_mark_read(box_, &upto),
+            EngineCommand::ChatLoad {
+                box_,
+                before,
+                limit,
+            } => self.chat_load(box_, before, limit),
+            EngineCommand::ChatLoadThread { thread } => self.chat_load_thread(&thread),
+            EngineCommand::QueueAdd {
+                agent,
+                text,
+                attachments,
+                delivery,
+                top,
+            } => self.composer_send(&agent, &text, attachments, delivery, top),
+            EngineCommand::QueueEdit {
+                agent,
+                item,
+                text,
+                attachments,
+            } => self.composer_edit(&agent, &item, &text, attachments),
+            EngineCommand::QueueCancel { agent, item } => self.queue_cancel(&agent, &item),
+            EngineCommand::QueueMove { agent, item, to } => self.queue_move(&agent, &item, to),
+            EngineCommand::TestLogin(provider) => self.test_login(&provider),
+            EngineCommand::TestBrief(provider) => self.test_brief(&provider),
+            EngineCommand::LoginInTerminal { provider, command } => {
+                match open_login_terminal(&command) {
+                    Ok(()) => self.log(
+                        EventKind::LoginCheck,
+                        None,
+                        json!({ "provider": provider, "login_terminal": command }),
+                    ),
+                    Err(e) => self.fault(
+                        "provider.terminal",
+                        None,
+                        format!("cannot open a terminal for {provider}: {e}"),
+                    ),
+                }
+            }
+            EngineCommand::BoardCreate {
+                title,
+                status,
+                assignee,
+                priority,
+                deps,
+            } => self.board_create(am_core::board::NewCard {
+                title,
+                status,
+                assignee,
+                priority,
+                deps,
+            }),
+            EngineCommand::BoardMove { card, to } => self.board_move(&card, to),
+            EngineCommand::MissionSave(m) => self.mission_save(m),
+            EngineCommand::MissionRemove(id) => self.mission_remove(&id),
+            EngineCommand::MissionRunNow(id) => self.mission_run_now(&id),
+            EngineCommand::MissionSkip(id) => self.mission_skip(&id),
+            EngineCommand::SecretSave { name, value } => self.secret_save(&name, &value.0),
+            EngineCommand::SecretDelete(name) => self.secret_delete(&name),
+            EngineCommand::WebhookSave(w) => self.webhook_save(w),
+            EngineCommand::WebhookRemove(id) => self.webhook_remove(&id),
+            EngineCommand::WebhookRotate(id) => self.webhook_rotate_secret(&id),
+            EngineCommand::WebhookReveal(id) => {
+                if let Some(v) = self.webhook_reveal_secret(&id) {
+                    self.emit(EngineEvent::WebhookSecret {
+                        id,
+                        value: crate::api::Redacted(v),
+                    });
+                }
+            }
+            EngineCommand::SetAutomationApproval(s) => self.set_automation_approval(s),
+            EngineCommand::ReadAutomations => self.emit_automations(true),
+            EngineCommand::Retry(target) => self.retry(target),
+            EngineCommand::BoardEdit { card, patch } => self.board_edit(&card, patch),
+            EngineCommand::SetKeyPrefix(p) => self.set_key_prefix(&p),
+            EngineCommand::AnswerAsk {
+                card,
+                index,
+                text,
+                chosen,
+            } => {
+                self.answer_ask_full(&card, index, &text, &chosen);
+            }
+            EngineCommand::AnswerAskChecked {
+                card,
+                index,
+                text,
+                chosen,
+                asked_at,
+            } => {
+                self.answer_ask_checked_full(&card, index, &text, &chosen, Some(&asked_at));
+            }
+            EngineCommand::ResendAnswer { card, index } => self.resend_answer(&card, index),
+            EngineCommand::QueuePause(agent) => self.queue_pause(&agent),
+            EngineCommand::QueueSteer { agent, text } => self.queue_steer(&agent, &text),
+            EngineCommand::PromptHistoryLoad(target) => self.prompt_history_load(&target),
+            EngineCommand::QueueResume(agent) => self.queue_resume(&agent),
+            EngineCommand::QueueRetry { agent, item } => self.queue_retry(&agent, &item),
+            EngineCommand::Guard(cmd) => self.handle_guard(cmd),
+            EngineCommand::Refresh => {
+                for id in self.rts.keys().cloned().collect::<Vec<_>>() {
+                    self.qdirty.insert(id);
+                }
+                self.emit_board();
+                self.emit_view(true);
+                self.emit_guard(true);
+                self.flush_fleet(true);
+            }
+            EngineCommand::Shutdown => {}
+        }
+        self.reconcile_all();
+        self.flush_queues();
+        self.sync_orch_banner();
+        self.emit_view(false);
+        self.emit_guard(false);
+        self.flush_fleet(false);
+    }
+
+    /// The one path of a card answer, from Ask me or from the chat thread: save it on the card,
+    /// tell the asking agent, settle an approval or the orchestrator banner when the card is one.
+    pub(crate) fn answer_ask_full(
+        &mut self,
+        card: &str,
+        index: usize,
+        text: &str,
+        chosen: &[usize],
+    ) {
+        self.answer_ask_checked_full(card, index, text, chosen, None);
+    }
+
+    pub(crate) fn answer_ask_checked_full(
+        &mut self,
+        card: &str,
+        index: usize,
+        text: &str,
+        chosen: &[usize],
+        asked_at: Option<&str>,
+    ) {
+        let is_banner_card = self
+            .orch_banner_card
+            .as_ref()
+            .is_some_and(|(cid, _)| cid == card);
+        if self.automations.approvals.by_card(card).is_some() {
+            self.answer_approval_card(card, index, text, chosen, asked_at);
+            return;
+        }
+        self.answer_ask_checked(card, index, text, chosen, asked_at);
+        if is_banner_card {
+            if let Some(&opt) = chosen.first() {
+                self.handle_orch_banner_answer(opt, false);
+            }
+        }
+    }
+
+    // ---- the tick ---------------------------------------------------------------------------
+
+    pub fn tick(&mut self) {
+        if !self.started {
+            return;
+        }
+        self.tick_n += 1;
+        self.limits.refresh();
+        self.poll_login();
+        self.poll_brief_tests();
+        self.poll_copies();
+        self.chat_sweep();
+        self.meetings_tick();
+        let ids: Vec<String> = self.rts.keys().cloned().collect();
+        for id in &ids {
+            self.update_runtime(id);
+            self.advance_clear(id);
+        }
+        if self
+            .last_memory_check
+            .is_none_or(|t| t.elapsed() >= self.cfg.memory_check_every)
+        {
+            self.last_memory_check = Some(Instant::now());
+            for id in self
+                .registry
+                .agents
+                .iter()
+                .map(|a| a.id.clone())
+                .collect::<Vec<_>>()
+            {
+                // An agent that is writing is left alone; the next check trims (M4-R5).
+                if self
+                    .rts
+                    .get(&id)
+                    .is_some_and(|r| r.alive() && r.state == AgentState::Active)
+                {
+                    continue;
+                }
+                self.compact_memory(&id);
+            }
+        }
+        let scan = self.tick_n % u64::from(self.cfg.scan_every.max(1)) == 0;
+        if scan {
+            self.route_outboxes();
+            self.scan_spawn_requests();
+            self.scan_agent_requests();
+            self.scan_board();
+            self.reconcile_approval_cards();
+            self.reconcile_all();
+            self.refresh_board_delivery();
+            self.scan_automations();
+            self.scan_connections();
+        }
+        self.tick_automations();
+        self.emit_automations(false);
+        for id in &ids {
+            self.try_deliver(id);
+            self.composer_note_hold(id);
+        }
+        // Coalesced terminal redraw events.
+        for (id, rt) in &self.rts {
+            if rt.dirty.swap(false, Ordering::AcqRel) {
+                self.emit(EngineEvent::Terminal { agent: id.clone() });
+            }
+        }
+        self.flush_queues();
+        self.tick_limits();
+        self.tick_breaker();
+        self.flush_activity();
+        self.poll_activity_search();
+        self.flush_budgets(false);
+        self.sync_orch_banner();
+        self.emit_view(false);
+        self.emit_guard(false);
+        self.flush_fleet(false);
+    }
+
+    // ---- accessors --------------------------------------------------------------------------
+
+    pub fn layout(&self) -> &FloorLayout {
+        &self.layout
+    }
+
+    pub(crate) fn running_temp_count(&self) -> usize {
+        self.registry.active_temps().count()
+    }
+}

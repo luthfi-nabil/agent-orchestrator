@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meetings states — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m10.css">
+<style>
+  .page-body { gap: var(--sp-8); }
+  .page-body > section { display: flex; flex-direction: column; gap: var(--sp-3); scroll-margin-top: var(--sp-4); }
+  .page-body > section > h2 { margin: 0; }
+  .page-body > section > p { margin: 0; color: var(--text-muted); font-size: var(--ts-sm); max-width: 900px; }
+  .mt-frame .empty { padding: var(--sp-6) var(--sp-4); }
+  .mt-frame .mt-sum { padding: var(--sp-4); }
+  .mt-frame > .panel { border: 0; border-radius: 0; }
+  .mt-frame .mt-state { border-radius: 0; border-width: 0 0 0 3px; }
+  #g-voice { grid-template-columns: minmax(0, 1fr); } /* a composer is as wide as the terminal above it */
+  #g-voice .mt-shot.wide { grid-column: auto; }
+  .chatrow { display: flex; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--border); font-size: var(--ts-sm); align-items: baseline; }
+  .chatrow:first-child { border-top: 0; }
+  .chatrow .who { font-weight: var(--fw-semibold); white-space: nowrap; }
+  .evrow { display: grid; grid-template-columns: 70px 150px minmax(0, 1fr); gap: var(--sp-3); padding: 6px var(--sp-4); border-top: 1px solid var(--border); font-size: var(--ts-sm); }
+  .evrow:first-child { border-top: 0; }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span><span class="grow"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+
+  <nav class="sidebar">
+    <div class="nav-label">Floor</div>
+    <a class="nav-item" href="floor.html"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">7</span></a>
+    <a class="nav-item active" href="meetings.html"><span class="glyph">◉</span><span class="grow">Meetings</span><span class="faint xs">5</span></a>
+    <a class="nav-item" href="media-settings.html"><span class="glyph">♪</span><span class="grow">Recording and speech</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#list"><span class="grow">1 · Meetings list</span></a>
+    <a class="nav-item" href="#dialog"><span class="grow">2 · Start dialog</span></a>
+    <a class="nav-item" href="#bar"><span class="grow">3 · Recording bar</span></a>
+    <a class="nav-item" href="#states"><span class="grow">4 · One meeting, each state</span></a>
+    <a class="nav-item" href="#summary"><span class="grow">5 · Summary</span></a>
+    <a class="nav-item" href="#transcript"><span class="grow">6 · Transcript</span></a>
+    <a class="nav-item" href="#notes"><span class="grow">7 · Notes and cards</span></a>
+    <a class="nav-item" href="#questions"><span class="grow">8 · Delete and close</span></a>
+    <a class="nav-item" href="#voice"><span class="grow">9 · Voice in the composer</span></a>
+    <a class="nav-item" href="#others"><span class="grow">10 · Other screens</span></a>
+    <a class="nav-item" href="#rules"><span class="grow">11 · Rules</span></a>
+    <a class="nav-item" href="#defaults"><span class="grow">12 · Defaults chosen</span></a>
+    <div class="sidebar-foot">Still pictures. The working screens: <a href="meetings.html">meetings.html</a>, <a href="media-settings.html">media-settings.html</a></div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Meetings and voice input · every state</h1>
+        <span class="muted small">Milestone 10 (Feature 18 and the voice part of Feature 16). Still pictures: nothing here can be clicked, except links.</span>
+      </div>
+    </div>
+    <div class="page-body">
+
+      <div class="mt-review">
+        <h4>What to look at on this page (reviewer note, not part of the app)</h4>
+        <ul>
+          <li>This page shows every state side by side, so nothing has to be clicked. Use the list on the left to jump. To try the flow by hand, open <a href="meetings.html">meetings.html</a>.</li>
+          <li><b>Section 2:</b> is the start dialog clear about what is recorded and what leaves this PC? <b>Section 3:</b> is the red bar visible enough, and are the warnings understandable?</li>
+          <li><b>Section 9 is the voice input</b> (push-to-talk) in the message box: hold Ctrl+Alt+Space, speak, release, and the text is put in the box for you to check and send.</li>
+          <li><b>Section 10</b> shows the small changes to screens that already exist (tab bar, sidebar, Chat, Event log). <b>Section 12</b> lists the defaults I chose; tell us which to change.</li>
+          <li>All names, meetings and numbers are invented samples. Sizes and speeds are estimates until the first technical test has run.</li>
+        </ul>
+      </div>
+
+      <section id="list"><h2>1 · Meetings list</h2><p>One row per meeting of this folder. A click opens the meeting. Criteria F18.5b, F18.10a, F18.10c.</p><div class="mt-gallery" id="g-list"></div></section>
+      <section id="dialog"><h2>2 · Start dialog</h2><p>Opened by "● Start recording". Both devices are opened as a test and the free space is checked before the start. Criteria F18.1a, F18.1e, F18.3, F18.8b, F18.9b, F18.9d.</p><div class="mt-gallery" id="g-dialog"></div></section>
+      <section id="bar"><h2>3 · Recording bar</h2><p>One row between the tab bar and the screen, on every screen and every tab, for as long as a recording runs. The dot blinks once a second. Criteria F18.9a, F18.3c, F18.9e.</p><div class="mt-gallery" id="g-bar"></div></section>
+      <section id="states"><h2>4 · One meeting, one panel per state</h2><p>The top of a meeting's page. The four steps show where it is. Whatever was written so far is always kept. Criteria F18.6a, F18.7a, F18.7d, F18.9c.</p><div class="mt-gallery" id="g-states"></div></section>
+      <section id="summary"><h2>5 · Summary ("After finished")</h2><p>What the meeting's page opens on when it is done, without opening a file. Criteria F18.8a, F18.7c, F18.7e.</p><div class="mt-gallery" id="g-summary"></div></section>
+      <section id="transcript"><h2>6 · Transcript</h2><p>You (your microphone) and Others (the sound of the PC) in two colours, in time order. The language mark shows only when the language changes. Search inside the transcript is not in version 1. Criteria F18.1c, F18.6b.</p><div class="mt-gallery" id="g-transcript"></div></section>
+      <section id="notes"><h2>7 · Notes and proposed cards</h2><p>notes.md as the agent wrote it, with its fixed sections. A proposed card becomes a real card only by the click; then it shows its key and is listed under "Cards created". Criteria F18.6d, F18.7c.</p><div class="mt-gallery" id="g-notes"></div></section>
+      <section id="questions"><h2>8 · Delete, and closing while recording</h2><p>Delete always asks twice. Closing the recording tab or the app asks first. Criteria F18.9a (plan 2.2), plan 2.13.</p><div class="mt-gallery" id="g-questions"></div></section>
+      <section id="voice"><h2>9 · Voice input in the composer (push-to-talk)</h2><p>The "◉ Voice" button sits in every message box: under an agent's terminal, the orchestrator's, and the Chat. Hold Ctrl+Alt+Space (or hold the button), speak, release. A single click starts, a second click stops. Criteria F16.8a to F16.8h.</p><div class="mt-gallery" id="g-voice"></div></section>
+
+      <section id="others"><h2>10 · Changes to other screens</h2><p>Drawn here as stills, because other Designers are changing those files at the same time.</p>
+        <div class="mt-gallery">
+          <div class="mt-shot wide"><div class="cap"><b>Tab bar (folder-tabs.html)</b><span class="muted">The tab that is recording carries a red mark with the running time, before its other badges. It goes away within 2 seconds of the stop.</span></div>
+            <div class="mt-tabs-sample">
+              <div class="ftab active"><span class="fname">invoice-service</span><span class="tb rec">● 00:12:41</span><span class="tb run">● 3</span><span class="tb ask">? 3</span><span class="tb fail">! 1</span><span class="ftab-x">✕</span></div>
+              <div class="ftab"><span class="fname">mobile-app</span><span class="tb run">● 1</span><span class="ftab-x">✕</span></div>
+              <div class="ftab"><span class="fname">data-pipeline</span><span class="tb run">● 2</span><span class="tb ask">? 2</span><span class="ftab-x">✕</span></div>
+              <button class="ftab-add">＋</button>
+            </div></div>
+          <div class="mt-shot"><div class="cap"><b>Sidebar (floor.html and every screen)</b><span class="muted">Two new entries: "Meetings" under Floor, "Recording and speech" under Settings.</span></div>
+            <div class="row gap-4" style="align-items:flex-start;flex-wrap:wrap">
+              <div class="mt-side-sample">
+                <div class="nav-label">Floor</div>
+                <a class="nav-item"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">7</span></a>
+                <a class="nav-item"><span class="glyph">?</span><span class="grow">Ask me</span><span class="tb ask">? 4</span></a>
+                <a class="nav-item active"><span class="glyph">◉</span><span class="grow">Meetings</span><span class="faint xs">5</span></a>
+                <div class="nav-label">Settings</div>
+                <a class="nav-item"><span class="glyph">⚙</span><span class="grow">Providers</span></a>
+                <a class="nav-item"><span class="glyph">♪</span><span class="grow">Recording and speech</span></a>
+              </div>
+              <div class="col gap-1"><span class="faint xs">while a recording runs</span>
+                <div class="mt-side-sample"><a class="nav-item"><span class="glyph">◉</span><span class="grow">Meetings</span><span class="tb rec">● rec</span></a></div></div>
+            </div></div>
+          <div class="mt-shot"><div class="cap"><b>Chat (chat.html)</b><span class="muted">When the notes are ready: one post from the app in the You box, and the temp's report in Done reports.</span></div>
+            <div class="mt-frame">
+              <div class="chatrow"><span class="faint xs">You box</span><span class="who"><span class="src app">app</span></span><span class="grow">Notes for <b>Weekly sync</b> are ready: 2 decisions, 3 action items, 3 proposed cards. <a href="meetings.html">Open the meeting</a></span><span class="faint xs">11:07</span></div>
+              <div class="chatrow"><span class="faint xs">Done reports</span><span class="who"><span class="tag temp">temp</span> Meeting notes</span><span class="grow"><span class="act done">done</span> notes.md written for "Weekly sync" (9 420 words read). The board was not changed.</span><span class="faint xs">11:07</span></div>
+            </div></div>
+          <div class="mt-shot wide"><div class="cap"><b>Event log (event-log.html)</b><span class="muted">A new group "meeting" with eight kinds. The words spoken are never written to the log.</span></div>
+            <div class="mt-frame">
+              <div class="evrow"><span class="mono faint">10:00:02</span><span><span class="ek app">meeting-start</span></span><span>"Weekly sync" · video + audio · Window: Meet · Weekly sync · notes on</span></div>
+              <div class="evrow"><span class="mono faint">11:00:13</span><span><span class="ek app">meeting-stop</span></span><span>"Weekly sync" · 1 h 00 min · 7 video pieces · stopped by you</span></div>
+              <div class="evrow"><span class="mono faint">11:05:25</span><span><span class="ek app">meeting-transcribed</span></span><span>large-v3-turbo · graphics card · 312 s · 1 482 lines · 14 dropped</span></div>
+              <div class="evrow"><span class="mono faint">11:07:40</span><span><span class="ek temp">meeting-notes</span></span><span>temp "Meeting notes" done · 3 proposed cards</span></div>
+              <div class="evrow"><span class="mono faint">11:09:02</span><span><span class="ek msg">meeting-card</span></span><span>INV-21 created from proposal 1 of "Weekly sync"</span></div>
+              <div class="evrow"><span class="mono faint">09:15:44</span><span><span class="ek err">meeting-failed</span></span><span>"Sprint planning" · step notes · no done within 20 minutes</span></div>
+              <div class="evrow"><span class="mono faint">09:58:10</span><span><span class="ek app">model-download</span></span><span>large-v3-turbo · 1.5 GB · checked</span></div>
+              <div class="evrow"><span class="mono faint">11:12:31</span><span><span class="ek msg">voice-input</span></span><span>7 s · 84 characters · id, en · 1 240 ms to transcribe · to api-dev's composer</span></div>
+            </div></div>
+        </div>
+      </section>
+
+      <section id="rules"><h2>11 · Rules the screens follow</h2>
+        <div class="panel"><table class="table mt-rules"><tbody>
+          <tr><td>One recording at a time</td><td>For the whole app, across all tabs: there is one microphone and one graphics card. A second start is refused and names the tab that is recording.</td></tr>
+          <tr><td>Where it is saved</td><td>In the folder of the tab where the recording was started. Switching tabs does not stop it.</td></tr>
+          <tr><td>What leaves this PC</td><td>The sound and the video: never. The transcript text: only when "Write notes with an agent" is ticked, to that agent's provider.</td></tr>
+          <tr><td>No pause</td><td>Version 1 has no pause. "Mute microphone" writes silence on your track and is marked in the transcript.</td></tr>
+          <tr><td>Disk guard</td><td>Under 2 hours of room: a warning. Under 500 MB: the start is refused. Under 300 MB while recording, or after 4 hours: the recording stops by itself, cleanly.</td></tr>
+          <tr><td>Crash</td><td>Sound is written every 2 seconds and video in 10 minute pieces, so a cut-off recording can be repaired with at most 2 seconds of sound lost.</td></tr>
+          <tr><td>Cards</td><td>The notes agent may read the board and never changes it. A card exists only after your click; a proposal can be created once.</td></tr>
+          <tr><td>Voice input: focus</td><td>The shortcut works only while Agent Monitor is the window in front. If the window loses focus during a hold, the recording stops and what was said is transcribed.</td></tr>
+          <tr><td>Voice input: limits</td><td>Shorter than 0.3 seconds: ignored. At 2 minutes: stops and transcribes. No speech found: "nothing heard", no text, no file.</td></tr>
+          <tr><td>Voice input: sending</td><td>Nothing is sent by itself. The text goes into the box at the cursor; you check it and press Send or Steer.</td></tr>
+          <tr><td>Voice input: the sound file</td><td>Kept with the message as a chip, for you only. The agent gets the text and is not told about the file. Removing the chip deletes the file and keeps the text. Esc during a hold keeps nothing.</td></tr>
+          <tr><td>Voice during a meeting</td><td>Off while a meeting is recording: the microphone is in use.</td></tr>
+        </tbody></table></div>
+      </section>
+
+      <section id="defaults"><h2>12 · Defaults chosen</h2><p>Your decisions of 16 November are applied (1 to 3). The rest are the Planner's and the Designer's defaults; say which to change.</p>
+        <div class="panel panel-body"><ol class="mt-decisions small">
+          <li><b>Notes by an AI agent: yes, with a tick box per meeting</b> (your decision). Ticked by default; the dialog states that the transcript text goes to the agent's provider.</li>
+          <li><b>Default speech model: large-v3-turbo</b>, the fast one (your decision). The most exact model stays one click away, and a meeting can be transcribed again with it.</li>
+          <li><b>Realtime is shown but switched off</b> in the start dialog ("milestone 11"); milestone 10 records with "After finished".</li>
+          <li><b>Meetings is its own screen</b> in the sidebar under Floor; one meeting opens as a page with tabs Summary, Transcript, Notes.</li>
+          <li><b>Recording and speech is app-wide</b> (one setting for this PC), under Settings in the sidebar.</li>
+          <li><b>The recording bar is a full-width red row</b> under the tab bar, on every screen, with Mute and Stop. In another tab it also shows "Go to the meeting".</li>
+          <li><b>The tab mark</b> shows the running time, before the other badges.</li>
+          <li><b>The first-use notice</b> is shown inside the first start dialog (not as a separate step) and can be read again in the settings.</li>
+          <li><b>Which screen or app</b> is asked at every start, with the last choice first; it is not a fixed setting.</li>
+          <li><b>Video: same size as the source, 15 pictures per second, normal quality.</b> 1080p and 720p are drawn but depend on the first technical test.</li>
+          <li><b>Language: "Auto: Indonesian or English".</b> "Any language" is one setting away.</li>
+          <li><b>Stop transcribing throws away the partial transcript</b> (the recording is kept), and "Transcribe again" can use another model.</li>
+          <li><b>Delete offers two choices and asks twice:</b> "Delete the recording, keep the notes" or "Delete everything". Nothing is ever deleted by itself.</li>
+          <li><b>notes.md is read only in the app</b>, with "Open in editor". The proposed cards are drawn as rows with a button, not as the raw block the agent writes.</li>
+          <li><b>"said at 00:14:21"</b> on a proposed card jumps to that place in the transcript.</li>
+          <li><b>Dropped lines are counted, not hidden:</b> the transcript head shows "14 dropped" with the reasons.</li>
+          <li><b>Voice button label "◉ Voice"</b> with the shortcut beside it; while held it turns red with a timer and a meter, and the two add buttons are off.</li>
+          <li><b>Push-to-talk shortcut: hold Ctrl+Alt+Space</b>, changeable. A shortcut needs Ctrl, Alt or Shift, so typing never starts a recording.</li>
+          <li><b>The voice sound file is kept</b> with the message as a chip "voice 0:07" and counts as one of the 10 attachments.</li>
+          <li><b>Longest recording 4 hours, longest voice input 2 minutes</b>, both settings.</li>
+        </ol></div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-meetings.js"></script>
+<script>
+(function () {
+  var M = amMeet;
+  function shot(cap, why, html, o) {
+    o = o || {};
+    return '<div class="mt-shot' + (o.wide ? ' wide' : '') + '"><div class="cap"><b>' + cap + '</b><span class="muted">' + (why || '') + '</span></div><div class="mt-frame still' + (o.pad ? ' pad' : '') + '">' + html + '</div></div>';
+  }
+  function put(id, a) { document.getElementById(id).innerHTML = a.join(''); }
+  function m(id, over) { var x = JSON.parse(JSON.stringify(M.MEETINGS.filter(function (y) { return y.id === id; })[0])); for (var k in over || {}) x[k] = over[k]; return x; }
+
+  // 1 · list
+  var rows = [m('weekly', { state: 'recording', title: 'Release check', time: '11:30', notes: 'none', cards: null }), m('weekly', { state: 'transcribing', title: 'Client demo', date: '2026-11-15', time: '15:00', notes: 'none', cards: null })].concat(M.MEETINGS).map(function (x) {
+    var made = x.cards ? x.cards[0] : 0, all = x.cards ? x.cards[1] : 0;
+    return '<tr><td class="mono small">' + x.date + ' ' + x.time + '</td><td class="ttl">' + M.esc(x.title) + '</td><td class="small">' + (x.state === 'recording' ? '00:12:41' : M.dur(x.secs)) + '</td>' +
+      '<td class="small muted">' + (x.deleted ? '<span class="faint">recording deleted</span>' : x.mode === 'video' ? '▣ video + audio' : '♪ audio only') + '</td><td>' + M.st(x) + '</td>' +
+      '<td>' + (x.notes === 'done' ? '<span class="mt-mark on">notes</span>' : x.notes === 'off' ? '<span class="mt-mark none">no notes</span>' : x.notes === 'failed' ? '<span class="mt-mark none">notes failed</span>' : '<span class="faint xs">–</span>') + '</td>' +
+      '<td>' + (all ? '<span class="mt-mark' + (made ? ' on' : '') + '">cards ' + made + ' of ' + all + '</span>' : '<span class="faint xs">–</span>') + '</td></tr>';
+  }).join('');
+  put('g-list', [
+    shot('The list', 'Every state a row can have: recording, transcribing, done (with notes, without, cards created), failed, interrupted, recording deleted.',
+      '<table class="table mt-table"><thead><tr><th>Date</th><th>Title</th><th>Length</th><th>Recorded</th><th>State</th><th>Notes</th><th>Proposed cards</th></tr></thead><tbody>' + rows + '</tbody></table>', { wide: true }),
+    shot('Empty', 'A folder with no meetings yet.', '<div class="empty"><span class="big">◉</span><b style="color:var(--text)">No meetings yet</b><span style="max-width:420px">Record a meeting: your screen or one app window, the sound of this PC and your microphone. It is saved in <span class="mono">invoice-service\\meetings\\</span>.</span><span style="max-width:420px">When you stop, it is transcribed on this PC and an agent can write notes and propose cards for the board.</span><button class="btn primary mt-stop">● Start recording</button></div>'),
+    shot('Built without recording', 'A build with the recording feature switched off.', '<div class="empty"><span class="big">◉</span><b style="color:var(--text)">Recording is not part of this build</b><span style="max-width:420px">This copy of Agent Monitor was built without the recording feature. Every other screen works as usual.</span></div>')
+  ]);
+
+  // 2 · start dialog
+  put('g-dialog', [
+    shot('Video + audio', 'The normal case. The source list shows displays and open app windows; the last choice is first.', M.dialog({})),
+    shot('Audio only', 'The source list is gone: the screen is never captured.', M.dialog({ mode: 'audio' })),
+    shot('First use', 'The notice about telling the others, shown once at the top.', M.dialog({ first: true, src: 2 })),
+    shot('Notes switched off', 'Without the tick, nothing leaves this PC.', M.dialog({ mode: 'audio', notes: false, title: 'Vendor call: payment gateway' })),
+    shot('Little space · warning', 'Less than 2 hours of room. The start is allowed.', M.dialog({ variant: 'low' })),
+    shot('No space · refused', 'Less than 500 MB free.', M.dialog({ variant: 'nospace', mode: 'audio' })),
+    shot('No microphone · refused', 'The microphone could not be opened in the test.', M.dialog({ variant: 'nomic', mode: 'audio' })),
+    shot('Another tab is recording · refused', 'Names the tab and the meeting.', M.dialog({ variant: 'busy', mode: 'audio' })),
+    shot('Speech model not downloaded', 'Recording is still possible; the transcript waits for the model.', M.dialog({ variant: 'nomodel', mode: 'audio' }))
+  ]);
+
+  // 3 · recording bar
+  var b = { title: 'Weekly sync', mode: 'video', source: 'Window: Meet · Weekly sync', secs: 761 };
+  function bar(o) { var x = {}; for (var k in b) x[k] = b[k]; for (k in o) x[k] = o[k]; return M.recbar(x); }
+  put('g-bar', [
+    shot('Recording', 'Red mark, title, what is recorded, time, the two sound levels, Mute, Stop.', bar({}) + bar({ mode: 'audio', title: 'Vendor call: payment gateway', secs: 2527, you: 12, others: 88 }), { wide: true }),
+    shot('Microphone muted', 'Silence is written on your track; the transcript marks the stretch.', bar({ muted: true }), { wide: true }),
+    shot('Hints', 'One at a time, at the right. From top: no microphone sound, no PC sound, the recorded window was closed, headset unplugged, 4 hour limit near, disk almost full.',
+      bar({ hint: 'nomic', you: 0 }) + bar({ hint: 'nosys', others: 0 }) + bar({ hint: 'video' }) + bar({ hint: 'device' }) + bar({ hint: 'max', secs: 13800 }) + bar({ hint: 'disk' }), { wide: true }),
+    shot('Seen from another tab', 'The bar is on every tab. Here the recording belongs to the tab mobile-app.', bar({ elsewhere: 'mobile-app', title: 'Release check', mode: 'audio', secs: 1267 }), { wide: true }),
+    shot('Where it sits', 'Title bar, tab bar, then the recording bar, then the sidebar and the screen.',
+      '<div style="display:grid;grid-template-columns:120px 1fr;font-size:var(--ts-xs);color:var(--text-faint)"><div style="grid-column:1/3;padding:8px 12px;border-bottom:1px solid var(--border)">title bar</div><div style="grid-column:1/3;padding:6px 12px;border-bottom:1px solid var(--border)">tab bar · <span class="tb rec">● 00:12:41</span></div>' +
+      '<div style="grid-column:1/3">' + bar({}) + '</div><div style="padding:28px 12px;border-right:1px solid var(--border)">sidebar</div><div style="padding:28px 12px">any screen (Agents, Board, Chat, …)</div></div>', { wide: true })
+  ]);
+
+  // 4 · states
+  var s = function (st, o) { return M.statePanel(m('weekly', Object.assign({ state: st, notes: 'none' }, o || {}))); };
+  put('g-states', [
+    shot('Recording', '', s('recording')),
+    shot('Saving', 'A few seconds after Stop.', s('finishing')),
+    shot('Transcribing', 'Percent and time left (estimate). Can be stopped.', s('transcribing')),
+    shot('Transcribing · waiting for the model', 'The model is still downloading.', s('transcribing', { wait: 'model' })),
+    shot('Writing notes', 'With a link to the temp agent\'s terminal.', s('writing-notes')),
+    shot('Writing notes · waiting', 'The floor is paused by a budget.', s('writing-notes', { wait: 'paused' })),
+    shot('Done · notes switched off', 'The step "Write notes" is struck through.', s('done', { notes: 'off' })),
+    shot('Interrupted', 'Found at the next start after a crash.', M.statePanel(m('design'))),
+    shot('Failed · recording', 'Stopped early; what was recorded is kept.', s('failed', { failedStep: 'record' })),
+    shot('Failed · transcript', 'Try again, also with another model.', s('failed', { failedStep: 'transcribe' })),
+    shot('Failed · notes', 'The transcript is kept; a new temp is started.', s('failed', { failedStep: 'notes' }))
+  ]);
+
+  // 5 · summary
+  put('g-summary', [
+    shot('Done, with notes', 'Summary, decisions and action items on the left; proposed cards and the facts on the right. One card is already created.', M.summary(m('weekly')), { wide: true }),
+    shot('Done, notes switched off', 'The first lines of the transcript, and "Write notes" to start the agent later.', M.summary(m('vendor')), { wide: true }),
+    shot('Recording deleted, notes kept', '"Play recording" is off.', M.summary(m('standup'), []), { wide: true })
+  ]);
+
+  // 6 · transcript, 7 · notes
+  put('g-transcript', [shot('Transcript', 'Indonesian and English lines, the muted stretch, "Load more".', M.transcript(m('weekly')), { wide: true })]);
+  var none = JSON.parse(JSON.stringify(M.PROPS)); none.forEach(function (p) { p.card = null; });
+  put('g-notes', [
+    shot('notes.md', 'Fixed sections: Summary, Decisions, Action items, Proposed cards, Links to cards and work, Open questions, then Cards created.', M.notes(m('weekly')), { wide: true }),
+    shot('Proposed cards · none created yet', 'Title, detail, assignee, priority, the time in the meeting, and the button.', '<div style="padding:var(--sp-4)">' + M.props(none) + '</div>'),
+    shot('Proposed cards · all created', 'Each shows its card key as a link to the board. A second click is not possible.', '<div style="padding:var(--sp-4)">' + M.props(M.PROPS.map(function (p, i) { var c = JSON.parse(JSON.stringify(p)); c.card = 'INV-' + (21 + i); return c; })) + '</div>'),
+    shot('Notes without a readable card list', 'The notes are shown; a hint says why there are no proposals.', '<div style="padding:var(--sp-4)" class="col"><div class="callout warn"><span>▲</span><div>The notes hold no readable list of proposed cards, so none can be created from here. "Write notes again" asks a new agent.</div></div></div>')
+  ]);
+
+  // 8 · questions
+  put('g-questions', [
+    shot('Delete · step 1', 'Choose what to delete.', M.confirm('delete')),
+    shot('Delete · step 2, the recording', '', M.confirm('delete2rec')),
+    shot('Delete · step 2, everything', '', M.confirm('delete2')),
+    shot('Closing the tab while recording', '', M.confirm('close-tab')),
+    shot('Closing the app while recording', '', M.confirm('close-app'))
+  ]);
+
+  // 9 · voice
+  put('g-voice', [
+    shot('1 · Idle', 'The Voice button with its shortcut, next to the two add buttons.', M.voice({ v: 'idle' })),
+    shot('2 · Held: listening', 'Red button with a timer and a level meter; the box has a red edge. Release to finish, Esc cancels.', M.voice({ v: 'held' })),
+    shot('3 · Loading the speech model', 'Only on first use after 10 idle minutes.', M.voice({ v: 'loading' })),
+    shot('4 · Transcribing', 'On this PC; usually under 3 seconds for 10 seconds of speech (target).', M.voice({ v: 'busy' })),
+    shot('5 · Text arrived', 'The text is in the box to check and edit; the sound file is a chip. Nothing is sent yet.', M.voice({ v: 'text' })),
+    shot('6 · Nothing heard', 'Silence gives no text and no file.', M.voice({ v: 'nothing' })),
+    shot('7 · Failed', 'With the reason and a way out.', M.voice({ v: 'failed' })),
+    shot('8 · No speech model yet', 'The button opens the settings to download it.', M.voice({ v: 'nomodel' })),
+    shot('9 · Off: recording a meeting', 'The microphone is in use by the recording.', M.voice({ v: 'meeting' })),
+    shot('10 · In the Chat composer', 'The same button; the Chat has no Send and Steer switch.', M.voice({ v: 'text', chat: true, secs: 4, text: 'Siapa yang pegang INV-13 sekarang?' })),
+    shot('11 · Typed text plus voice', 'The spoken text is put in at the cursor; what was typed stays.', M.voice({ v: 'text', text: 'For INV-13: ' + M.SAID }), { wide: true })
+  ]);
+})();
+</script>
+</body>
+</html>

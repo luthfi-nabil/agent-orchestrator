@@ -1,0 +1,207 @@
+//! Terminal placement (milestone 14): the dock side in the agent view (Bottom or Right, saved in
+//! `ui.json`) and the terminal in its own window. The PTY stays owned by the engine; the window
+//! shows the screen the adapter streams (`Backend::watch_terminal_extra`) and sends keys through
+//! `Backend::term_input`. Nothing here talks to the engine except through the backend.
+
+use crate::app::*;
+use crate::term;
+use crate::uiprefs;
+use iced::window;
+use iced::Task;
+
+impl App {
+    pub(crate) fn update_popout(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::WindowResizedIn(id, size) => {
+                if self.main_win.is_none_or(|m| m == id) {
+                    return self.update_main(Message::WindowResized(size));
+                }
+            }
+            Message::WindowFocusIn(id, on) => {
+                if self.main_win.is_none_or(|m| m == id) {
+                    return self.update_main(Message::WindowFocus(on));
+                }
+            }
+            Message::UsageOpen => return self.usage_open(),
+            Message::UsageClose => return self.usage_close(),
+            Message::UsageOpened => {}
+            Message::ComposerResizeStart => {
+                let start = self.composer_h.unwrap_or_else(|| self.composer_auto_h());
+                self.composer_drag = Some((None, start));
+            }
+            Message::ComposerResizeMove(y) => self.composer_resize_move(y),
+            Message::ComposerResizeReset => {
+                self.composer_drag = None;
+                self.composer_h = None;
+                self.save_composer_h();
+            }
+            Message::CloseRequested(id) => {
+                if self.usage_win == Some(id) {
+                    return self.usage_close();
+                }
+                if self.popout.as_ref().is_some_and(|p| p.win == id) {
+                    return self.dock_back();
+                }
+                return self.update_main(Message::Media(crate::media::MediaMsg::QuitRequested));
+            }
+            Message::TermDockSet(dock) => {
+                if dock != self.term_dock {
+                    self.term_dock = dock;
+                    self.panes = build_panes(dock);
+                    // Tests and the demo never write the user's real preferences file.
+                    if self.win_save && !cfg!(test) {
+                        if let Err(e) = uiprefs::save_dock(&uiprefs::default_path(), dock) {
+                            eprintln!("cannot save the terminal dock: {e}");
+                        }
+                    }
+                }
+            }
+            Message::TermPopOut(agent) => return self.pop_out(agent),
+            Message::TermDockBack => return self.dock_back(),
+            Message::PopKey(bytes) => {
+                if let Some(p) = self.popout.as_ref().map(|p| p.agent.clone()) {
+                    self.term_input(p, bytes);
+                }
+            }
+            Message::PopFocus(f) => {
+                if let Some(p) = &mut self.popout {
+                    p.focused = f;
+                }
+            }
+            Message::PopResized { cols, rows } => {
+                if let Some(p) = &mut self.popout {
+                    p.grid = (cols, rows);
+                    let agent = p.agent.clone();
+                    self.term_resize(agent, cols, rows);
+                }
+            }
+            Message::PopPaste => return iced::clipboard::read().map(Message::PopPasteText),
+            Message::PopPasteText(Some(s)) => {
+                if let Some(p) = self.popout.as_ref().map(|p| p.agent.clone()) {
+                    self.term_input(p, term::paste_bytes(&s));
+                }
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
+    /// Open the usage window, or bring the open one forward.
+    fn usage_open(&mut self) -> Task<Message> {
+        if let Some(w) = self.usage_win {
+            return window::gain_focus(w);
+        }
+        let (win, open) = window::open(window::Settings {
+            size: iced::Size::new(820.0, 640.0),
+            min_size: Some(iced::Size::new(560.0, 360.0)),
+            exit_on_close_request: false,
+            ..Default::default()
+        });
+        self.usage_win = Some(win);
+        open.map(|_| Message::UsageOpened)
+    }
+
+    fn usage_close(&mut self) -> Task<Message> {
+        match self.usage_win.take() {
+            Some(w) => window::close(w),
+            None => Task::none(),
+        }
+    }
+
+    /// Height of the composer box now when the user has not set one: what the text asks for.
+    fn composer_auto_h(&self) -> f32 {
+        let lines = self
+            .selected
+            .as_ref()
+            .and_then(|id| self.composer.drafts.get(&(self.tab_key(), id.clone())))
+            .map_or(1, |d| d.text.line_count());
+        crate::screens::composer::auto_height(lines)
+    }
+
+    /// The pointer moved to `y` while the grip is held: up grows the box, down shrinks it.
+    pub(crate) fn composer_resize_move(&mut self, y: f32) {
+        let Some((start_y, start_h)) = self.composer_drag else {
+            return;
+        };
+        match start_y {
+            None => self.composer_drag = Some((Some(y), start_h)),
+            Some(y0) => {
+                self.composer_h = Some(crate::screens::composer::clamp_height(
+                    start_h + (y0 - y),
+                    self.win_size.height,
+                ));
+            }
+        }
+    }
+
+    /// The button came up: the drag ends and the height is remembered.
+    pub(crate) fn composer_drag_end(&mut self) {
+        if self.composer_drag.take().is_some() && self.composer_h.is_some() {
+            self.save_composer_h();
+        }
+    }
+
+    fn save_composer_h(&self) {
+        // Tests and the demo never write the user's real preferences file.
+        if self.win_save && !cfg!(test) {
+            if let Err(e) = uiprefs::save_composer_h(&uiprefs::default_path(), self.composer_h) {
+                eprintln!("cannot save the composer height: {e}");
+            }
+        }
+    }
+
+    /// Open the terminal window for `agent` (or switch the open one to it).
+    fn pop_out(&mut self, agent: String) -> Task<Message> {
+        let Some(floor) = self.active_floor_id() else {
+            return Task::none();
+        };
+        if self.drawer.as_deref() == Some(agent.as_str()) {
+            self.drawer = None;
+        }
+        self.term_focused = false;
+        self.backend
+            .watch_terminal_extra(floor, Some(agent.clone()));
+        if let Some(p) = &mut self.popout {
+            // Already open: show this agent in it.
+            p.agent = agent;
+            p.floor = floor;
+            return Task::none();
+        }
+        let (win, open) = window::open(window::Settings {
+            size: iced::Size::new(960.0, 640.0),
+            min_size: Some(iced::Size::new(520.0, 360.0)),
+            exit_on_close_request: false,
+            ..Default::default()
+        });
+        self.popout = Some(PopOut {
+            win,
+            floor,
+            agent,
+            grid: self.term_grid,
+            focused: true,
+        });
+        open.map(|_| Message::PopOpened)
+    }
+
+    /// Close the terminal window; the terminal shows in the agent view again.
+    fn dock_back(&mut self) -> Task<Message> {
+        let Some(p) = self.popout.take() else {
+            return Task::none();
+        };
+        self.backend.watch_terminal_extra(p.floor, None);
+        if Some(p.floor) == self.active_floor_id() && self.selected.as_deref() == Some(&p.agent) {
+            let (cols, rows) = self.term_grid;
+            self.backend.term_resize(p.floor, &p.agent, cols, rows);
+        }
+        window::close(p.win)
+    }
+
+    /// After every update: the window follows its floor. Another tab in front, or an agent that
+    /// is gone, docks the terminal back.
+    pub(crate) fn popout_sync(&mut self) -> Option<Task<Message>> {
+        let p = self.popout.as_ref()?;
+        let gone = self.active_floor_id() != Some(p.floor)
+            || (self.floor.is_some() && self.agent(&p.agent).is_none());
+        gone.then(|| self.dock_back())
+    }
+}

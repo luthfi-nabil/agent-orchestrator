@@ -1,0 +1,198 @@
+# Agent Monitor: architecture and pattern guide
+
+For humans and agents who change the code under `app\crates\`. It describes the code as it is on 2026-11-15 (milestones 1 to 4 done, 5 in progress). Where this guide and `plan.md` section 2 differ, this guide is right about the code. Evidence and known debt: `architecture-review.md`.
+
+## 1. Crate map
+
+| Crate | Job | May depend on | Must not hold |
+|-------|-----|---------------|---------------|
+| `am-core` | Data types, file formats and rules of a floor: registry, messages, queue, board, memory, skills, settings, event log records, paths, atomic writes. Pure and synchronous. | nothing in the workspace | processes, threads, network, UI |
+| `am-term` | Pseudo-terminal (PTY) sessions and the screen grid (`vt100`). Spawn, read, write, resize, kill, paste-then-Enter injection. | nothing in the workspace | floor logic, UI |
+| `am-engine` | The running floor: sessions, providers, router, queue delivery, temps, board watching, clear flow. One thread, polling. | `am-core`, `am-term`, `am-media` (feature `media`) | Iced types, view formatting |
+| `am-media` | Sound, picture and speech of the meeting recorder and voice input (milestone 10): devices, WAV, mixing, screen capture and MP4, the speech worker (`Speech`), the model store and download, the chunker. Feature `whisper`/`vulkan`/`cuda` brings whisper.cpp. No floor logic. | nothing in the workspace | floors, files of a floor, UI |
+| `am-app` | The Iced window (binary `agent-monitor`) and the `hook` helper mode. | all three | business rules, floor file access |
+
+Dependency rule: arrows point down this table only. Never add `am-app` or `am-engine` to `am-core` or `am-term`.
+
+Inside `am-app` there is a second boundary:
+
+```
+screens\*.rs, app.rs, ui.rs, theme.rs   use only  model.rs + bridge.rs
+engine_backend.rs, cmd.rs               the only files that build or read am_engine types
+fake.rs, fake_mem.rs                    demo data behind the same Backend trait (AM_DEMO=1)
+```
+
+Commands: `bridge.rs` re-exports `am_engine::EngineCommand` (milestone 7, M7-B01); there is one command type, so the UI sends the engine's own commands. `cmd.rs` builds an engine command from UI types. Commands that only the adapter answers (terminal input, resize, watching, reading the log and the fleet file) are `Backend` methods, not commands. Provider PATH and login checks are done by `am_engine::provider_login` (M7-B02).
+
+## 2. How state flows
+
+```
+ user click
+    |
+ screens\*.rs  --Message-->  app.rs App::update
+                                |  am_engine::EngineCommand (+ floor id), re-exported by bridge.rs
+                                v
+                         Backend trait (bridge.rs)
+                          |                 |
+              engine_backend.rs          fake.rs (demo)
+                          |  am_engine::EngineCommand
+                          v
+                 Engine (engine.rs)  one thread, all open floors
+                          |
+                 Floor::handle(cmd)        Floor::tick() every cfg.tick
+                          |                    |
+                          |     each tick:  update_runtime (telemetry, state, proof)
+                          |                 advance_clear
+                          |     each scan:  route_outboxes -> reconcile inboxes -> queue
+                          |                 scan_spawn_requests, scan_agent_requests, scan_board
+                          |                 try_deliver (type the next queue item if idle)
+                          v
+            am-core (rules + files)      am-term (PTY)
+                          |
+                 Floor::emit(EngineEvent)  -> FloorEvent { floor, event }
+                          v
+        engine_backend.rs poll(): map to model types -> bridge::EngineEvent
+                          v
+        app.rs Message::Tick (every 66 ms) applies events -> view() redraws
+```
+
+Rules that follow from this:
+
+- The UI changes nothing itself. It sends a command and waits for the event that shows the new state.
+- The engine sends the whole floor (`EngineEvent::Floor`) when anything changes, plus narrow events (`Queue`, `Board`, `Memory`, `Clear`, ...) for parts that are large or asked for on demand.
+- Terminals are the one shortcut: the UI holds `Arc<PtySession>` and reads snapshots and writes keys with no round trip.
+- Agents never call the app. They write files; the engine notices on the next scan.
+
+## 3. The file protocol
+
+Everything on disk is under `<project>\.agentmonitor\`. `am-core\src\layout.rs` names every path; `plan.md` 2.4 lists them.
+
+- **One writer per file.** The app alone writes `registry.json`, `queue.json`, `inbox\`, `log.jsonl`, `identity.md`. An agent writes only inside its own folder, plus `tasks.json`. The orchestrator also writes `board.md`.
+- **A message's life:** agent writes `agents\<id>\outbox\x.json` -> router validates, stamps id, sender, time and hops -> copy to the receiver's `inbox\`, original to `outbox\.sent\` (or `.failed\` with a reason) -> the receiver's queue gains or extends a `messages` item -> typed when idle -> filed in `inbox\.done\` when the turn ends.
+- **The inbox is the truth, the queue is the order.** `reconcile_inbox` rebuilds queue items from inbox files every scan, so a crash loses nothing.
+- **Files with several writers** (`tasks.json`, `~\.claude.json`): take the lock, re-read, apply only your change, write back. Never write a copy you read earlier.
+
+## 4. Where each kind of change goes
+
+| You want to | Put it in |
+|-------------|-----------|
+| Add a field to a file format, or a rule about it | `am-core\src\<format>.rs`, with `#[serde(default)]` and a unit test beside it |
+| Add a new file or folder to the floor | a method on `FloorLayout` or `AgentLayout` in `am-core\src\layout.rs` |
+| Add an event log kind | `EventKind` in `am-core\src\eventlog.rs` |
+| React to something agents write | a `scan_*` method in its own engine module, called from `Floor::tick` |
+| Add something the user can do | a variant of `EngineCommand` in `am-engine\src\api.rs`, one arm in `Floor::handle` that calls a method in the feature's module |
+| Tell the UI something new | a variant of `EngineEvent` plus a plain view struct in `api.rs` |
+| Support a new CLI | an adapter in `am-engine\src\provider_registry.rs` behind the `Provider` trait; facts go in `docs\spike-providers.md` |
+| Change how text is typed into a terminal | `am-term\src\session.rs` (mechanics) or `am-engine\src\queue.rs` (when and what) |
+| Change wording sent to agents | `am-engine\src\protocol.rs` |
+| Add a screen | `am-app\src\screens\<name>.rs` + `Screen` variant + mockup in `design\` |
+| Add a reusable widget or a colour | `am-app\src\ui.rs` or `theme.rs` |
+| Record, transcribe or dictate (milestone 10) | `am-media` for the mechanics; `am-engine\src\media.rs` (app wide service: one recording slot, settings, models, speech worker), `voice.rs` (child of `media.rs`: voice input), `meeting.rs` (one per floor: recording and the final pass), `meeting_pass.rs`, `meeting_files.rs`, `meeting_notes.rs` (notes temp, proposals, cards); off build: `meeting_off.rs` |
+| Convert engine data for display | a `map_*` function in `am-app\src\engine_backend.rs` |
+
+## 5. Patterns to follow
+
+### Commands
+- A command is a plain enum variant with owned data. It never returns a value. The answer is an event.
+- `Floor::handle` arms are one line: call a method. The method lives in the feature's module (`queue.rs`, `board.rs`), not in `floor.rs`.
+- A command that fails calls `self.error("cannot <do what> <for whom>: {e}")` and changes nothing.
+- A command that changes state logs one event: `self.log(EventKind::X, Some(agent), json!({...}))`.
+
+### Events and views
+- View structs in `api.rs` are plain data, cloneable, with no handles or paths to open.
+- Mark a part dirty (`qdirty.insert(agent)`) and let `flush_queues` or `emit_view(false)` send it once per tick. Do not emit from inside a loop.
+
+### Files
+- Write with `fsutil::atomic_write` or `atomic_write_json`. Read with `fsutil::read_json`. Append to the log with `append_line`. No direct `fs::write` outside tests.
+- Build paths from `FloorLayout`. No `join("agents")` in feature code.
+- Every type saved to disk derives `Serialize, Deserialize`, uses `#[serde(default)]` on new fields and keeps unknown keys where the file is shared (`app.json` does).
+
+### Queue
+- Everything typed into an agent's terminal is first a `QueueItem`: user prompt, message batch, start brief, clear. Never call `inject_begin` from a feature.
+- One item per turn. Delivery needs: session alive, agent ready and idle, nothing in flight, brief proven, user not typing, no permission prompt on screen (`can_deliver`).
+- An item is `delivered` only after proof: hook, acknowledgement file or screen. No proof: retry once, then fail and pause the queue with the reason.
+
+### Providers
+- Ask the `Provider` trait; do not test `provider == "claude"` in floor code.
+- Two levels: hooks (Claude Code: telemetry file) and screen (everyone else: quiet time and bottom rows). New behaviour needs an answer for both.
+- No API key variables reach an agent (`env_to_remove`). Tokens and cost come from the CLI or show "n/a".
+
+### Time and loops
+- The engine is one thread. No blocking call in `handle` or `tick`: start slow work (login check, brief test) on a helper thread and poll its channel (`poll_login` is the model).
+- Every timeout is a field of `EngineConfig`, so tests can shorten it.
+
+### UI
+- A screen is a function `view(app: &App) -> Element<Message>` plus small helpers. State for the screen is one struct on `App` or `Tab` (`QueueUi`, `BoardUi`).
+- Per-tab state lives on `Tab` and is saved and restored on switch (`save_view`, `restore_view`).
+- Sizes, spacing and colours come from `theme.rs` tokens (`SP_1`, `TS_XS`, `t.accent`).
+
+### Errors
+- `am-core`: return `am_core::Result`; build I/O errors with `Error::io(path, e)` so the path is in the message.
+- `am-term`: `TermError`. `am-engine` internals: `Result<_, String>` is tolerated for now; the user-facing text goes through `self.error(...)`.
+- `let _ =` is allowed only where failing is harmless and a comment says why (a kill on an exited process). Never on a write of user data.
+
+### Tests
+- A rule with no process: unit test in the same file (`#[cfg(test)] mod tests`).
+- A flow through the engine: integration test in `am-engine\tests\<feature>_flow.rs`, driving a real shell in a PTY with a short `EngineConfig`.
+- Adapter mapping: test in `engine_backend.rs`. UI state logic: test with `FakeBackend`.
+- PTY suites are slow and flaky in parallel: run them with `--test-threads=1` before calling a failure real. Use a private `CARGO_TARGET_DIR`.
+- Test names are sentences: `nothing_is_typed_while_the_agent_is_busy`.
+
+## 6. Naming and size rules
+
+- Crates `am-*`. Modules are one lowercase word named after the feature (`queue`, `router`). The same word is used in core and engine: `am-core\queue.rs` is the data and rules, `am-engine\queue.rs` is the behaviour.
+- Commands are verb first (`QueueAdd`, `BoardMove`, `SetTemps`). Events are nouns (`Queue`, `Board`, `Clear`). View structs end in `View`.
+- Methods: `scan_*` reads what agents wrote, `emit_*` sends an event, `poll_*` checks a helper thread, `try_*` may do nothing, `map_*` converts engine data to UI data.
+- Agent ids are `String`; the orchestrator's id is `lead`.
+- Every file starts with `//!`: what it does, the plan section, the acceptance codes (`F12.3`) or review item it answers.
+- Comments explain why, not what.
+- **Size:** a file stays under 1,000 lines, a function under 100. When a file would pass 1,000, split it by job before adding the feature. Four files are over 1,500 today (`floor.rs`, `app.rs`, `engine_backend.rs`, `fake.rs`) and `model.rs` is over 1,000: do not add to them; put new code in a new module and call it.
+- New engine features own their state: a struct with its own fields, held by `Floor`, not new fields on `Floor` or `Runtime`.
+
+## 7. How to add a feature
+
+Example: "pause an agent when it passes a token budget" (milestone 5).
+
+1. **Format and rule (am-core).** Add `budget.rs`: the settings fields, `usage.json` type, and a pure function `over_budget(usage, limit) -> bool`. Unit test it. Add `FloorLayout::usage()`. Add `EventKind::Budget` data shape.
+2. **Behaviour (am-engine).** Add `budget.rs` with `struct Budgets` and `fn tick(&mut self, agents: &[AgentView]) -> Vec<BudgetAction>`. `Floor` holds one `Budgets`, calls it from `tick`, and applies the actions (pause the queue with a reason). Do not write this inside `update_runtime`.
+3. **API (am-engine `api.rs`).** `EngineCommand::SetBudget { .. }`, a `BudgetView` on `FloorView` or an `EngineEvent::Budget`. One arm in `Floor::handle`.
+4. **Flow test.** `am-engine\tests\budget_flow.rs`: set a small budget, feed telemetry, expect the pause, the log line and the event.
+5. **Bridge (am-app).** The command already exists (one command type); add the view type to `model.rs` (or use the engine's view type straight, as the chat does), the mapping to `engine_backend.rs` (`poll`), and a minimal answer in `fake.rs` that matches on the engine's command.
+6. **UI.** `Message` variants, a small `update_*` function, and the screen in `screens\guardrails.rs`, matching the mockup in `design\`.
+7. **Docs.** `//!` header on each new file; a line in this guide's table if a new kind of change appeared; criteria in the test report.
+
+Order matters: steps 1 to 4 can be built and tested with no UI; steps 5 to 6 can be built against `fake.rs` with no engine. That is what lets the Backend and Frontend Developers work in parallel.
+
+## 8. Do and do not
+
+Do:
+- Keep `am-core` pure: a function that takes data and paths and returns `Result`.
+- Send a command and wait for the event.
+- Put everything typed into a terminal through the queue.
+- Write files atomically, through `fsutil`, at paths from `layout`.
+- Add a `serde(default)` to every new saved field and a test that an old file still loads.
+- Log one event per state change.
+- Start a new module when a feature has its own state.
+- Cite functions by name in reviews and notes; line numbers move.
+
+Do not:
+- Import `am_engine` or `am_core` in a screen.
+- Read or write a floor file from `am-app`.
+- Put a rule in `engine_backend.rs` or `fake.rs` (detection, ordering, validation belong in the engine or core).
+- Block the engine thread (no `sleep`, no waiting on a process in `handle` or `tick`).
+- Write a whole file from a copy read earlier when the file has other writers.
+- Branch on a provider's name outside `provider*.rs`.
+- Pass or keep an API key in an agent's environment.
+- Add to `floor.rs`, `app.rs`, `engine_backend.rs` or `fake.rs` when a new module would do.
+- Discard an error on a write with `let _ =`.
+- Commit (workspace `CLAUDE.md`).
+
+## 9. Known debt (do not copy these)
+
+Listed with fixes in `architecture-review.md` section 4:
+
+- The view types of `model.rs` still mirror the engine's views (`map_*` in `engine_backend.rs`); the chat uses the engine's types directly. Removing the mirrors is hardening (review item 7).
+- `Floor` state is shared by seven `impl Floor` blocks; `update_runtime` is 367 lines; `App::update` is 692.
+- `fake.rs` re-implements engine behaviour.
+- Engine errors are plain strings; `tracing` is unused.
+- Test helpers (`tmp`, `cfg`, `project`) are copied across `am-engine\tests\`.

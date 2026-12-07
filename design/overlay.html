@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Suggestions window (overlay) — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m10.css">
+<link rel="stylesheet" href="m11.css">
+<style>
+  .page-body { gap: var(--sp-8); }
+  .page-body > section { display: flex; flex-direction: column; gap: var(--sp-3); scroll-margin-top: var(--sp-4); }
+  .page-body > section > h2 { margin: 0; }
+  .page-body > section > p { margin: 0; color: var(--text-muted); font-size: var(--ts-sm); max-width: 900px; }
+  .still .as-ov, .still .as-desk { pointer-events: none; }
+  .mt-rules td { white-space: normal; }
+  .lv { display: flex; flex-direction: column; gap: 6px; }
+  .lv .cap { font-size: var(--ts-xs); color: #fff; } .as-ovbed.white .lv .cap { color: #1c2430; }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span><span class="grow"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+  <nav class="sidebar">
+    <div class="nav-label">Milestone 11</div>
+    <a class="nav-item" href="meeting-live.html"><span class="glyph">◉</span><span class="grow">Meeting, Realtime</span></a>
+    <a class="nav-item active" href="overlay.html"><span class="glyph">▣</span><span class="grow">Suggestions window</span></a>
+    <a class="nav-item" href="meeting-live-states.html"><span class="glyph">▤</span><span class="grow">Every state</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#live"><span class="grow">1 · Try it</span></a>
+    <a class="nav-item" href="#parts"><span class="grow">2 · Its parts</span></a>
+    <a class="nav-item" href="#levels"><span class="grow">3 · See-through levels</span></a>
+    <a class="nav-item" href="#lock"><span class="grow">4 · Locked</span></a>
+    <a class="nav-item" href="#variants"><span class="grow">5 · Sizes and variants</span></a>
+    <a class="nav-item" href="#share"><span class="grow">6 · What the others see</span></a>
+    <a class="nav-item" href="#rules"><span class="grow">7 · Rules</span></a>
+    <div class="sidebar-foot">The blue desktop and the slide are a picture for this review, not part of the app.</div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Suggestions window (overlay)</h1>
+        <span class="muted small">A small window that stays above all other apps during a Realtime meeting. It opens with "Detach". Feature 19, criteria F19.4 and F19.7.</span>
+      </div>
+    </div>
+    <div class="page-body">
+      <div class="mt-review">
+        <h4>What to look at on this page (reviewer note, not part of the app)</h4>
+        <ul>
+          <li>Section 1 works: <b>drag</b> the dark window over the slide, pull its <b>corner</b> to size it, move the <b>slider</b>, press <b>Lock</b>, pin or dismiss a row.</li>
+          <li>Can you read it over the white slide at every see-through level (section 3)? Is 85 % a good start?</li>
+          <li><b>Your decision:</b> hiding this window from screen sharing is a switch that starts <b>off</b>. So when you share your whole screen, the others <b>see</b> this window until you switch hiding on (section 6). Is that what you want?</li>
+          <li>The window has no text box and no card buttons. It only shows; "Ask the assistant" stays in the main window.</li>
+          <li>Not tested yet on your PC: whether Windows can make a window see-through <i>and</i> hidden from sharing at once. If it cannot, the window gets a solid background while hiding is on (section 5).</li>
+        </ul>
+      </div>
+
+      <section id="live">
+        <h2>1 · Try it</h2>
+        <p>You are presenting a slide. The suggestions window floats above it. It never takes the keyboard and makes no sound when a suggestion arrives.</p>
+        <div id="deskslot"></div>
+        <div class="as-mainstrip">
+          <b>In the main window</b><span class="faint xs">(recording bar and the meeting's page)</span>
+          <button class="btn sm" id="unlock" disabled>🔒 Unlock window</button><button class="btn sm" id="reopen">Detach ↗</button>
+          <span class="vsep"></span>
+          <span class="row" style="gap:6px"><button class="switch" id="sw-hide"></button>Hide from screen sharing</span>
+          <span class="row" style="gap:6px"><button class="switch" id="sw-live"></button>Show the last line of live text</span>
+          <span class="row" style="gap:6px">Suggestions shown <select class="select" id="count" style="width:64px"><option>1</option><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>8</option></select></span>
+          <span class="row" style="gap:6px"><button class="switch" id="sw-dark"></button>Dark screen behind</span>
+          <button class="btn sm" id="newsug">+ A suggestion arrives</button><button class="btn sm" id="end">Stop the recording</button>
+        </div>
+      </section>
+
+      <section id="parts">
+        <h2>2 · Its parts</h2>
+        <div class="as-parts">
+          <div class="as-ovbed still" id="partsbed"></div>
+          <ol>
+            <li><b>Red dot and time:</b> the recording runs. The dot blinks once a second.</li>
+            <li><b>Sharing mark:</b> "◉ visible in sharing" (the default) or "⦸ hidden from sharing" in green. It always says which is true.</li>
+            <li><b>Slider:</b> the see-through level of the background, 40 to 100 %.</li>
+            <li><b>Lock:</b> clicks then pass through the window to the app below.</li>
+            <li><b>Attach back:</b> closes this window. The suggestions stay in the main window.</li>
+            <li><b>Now:</b> the assistant's one-line reading of the meeting.</li>
+            <li><b>Suggestions:</b> the newest on top, 4 by default. The coloured edge and the mark show the kind. <b>☆</b> pins it for the summary, <b>✕</b> dismisses it. Card keys are links that open the card in the main window.</li>
+            <li><b>Corner grip:</b> drag to size. The place and the size are remembered.</li>
+          </ol>
+        </div>
+        <p>No title bar, no border, not in the taskbar <span class="faint">(the taskbar part is not verified yet)</span>. Each row has its own dark backing, so the text stays readable when the background is very see-through.</p>
+      </section>
+
+      <section id="levels">
+        <h2>3 · See-through levels</h2>
+        <p>The level is the strength of the window's background: 100 % is solid, 40 % lets the screen behind show through the most. The rows keep their own dark backing at every level. Shown over a white, a blue and a black screen.</p>
+        <div class="still" id="levelslot" style="display:flex;flex-direction:column;gap:var(--sp-3)"></div>
+      </section>
+
+      <section id="lock">
+        <h2>4 · Locked: clicks pass through</h2>
+        <p>With Lock on you can click the slide under the window. The window shows a dashed outline and "🔒 locked", and has no buttons. It is unlocked from the main window: the recording bar and the meeting's page both show "Unlock".</p>
+        <div class="still" id="lockslot"></div>
+        <div class="mt-frame still" id="lockbar"></div>
+      </section>
+
+      <section id="variants">
+        <h2>5 · Sizes and variants</h2>
+        <div class="mt-gallery still" id="varslot"></div>
+      </section>
+
+      <section id="share">
+        <h2>6 · What the other people in the call see</h2>
+        <p>You share your whole screen in a video call. Left is your screen in both cases. Right is what the others get.</p>
+        <div class="mt-gallery still" id="shareslot"></div>
+        <p>Sharing one app window (for example only the slides) never shows the suggestions window, with the switch on or off. The app's own video recording of the whole screen follows the same switch.</p>
+      </section>
+
+      <section id="rules">
+        <h2>7 · Rules</h2>
+        <div class="panel"><table class="table mt-rules">
+          <tr><td>Opens</td><td>With "Detach" on the recording bar or on the meeting's page. A setting can open it by itself when a Realtime recording starts (off by default).</td></tr>
+          <tr><td>Stays on top</td><td>Above every other window, also when another app is the active one. Not above a game or video in exclusive full screen.</td></tr>
+          <tr><td>Keyboard and sound</td><td>A new suggestion never takes the keyboard from the app you type in, and makes no sound.</td></tr>
+          <tr><td>Move and size</td><td>Dragged by its body, sized by the corner. Remembered across restarts. A saved place that is on no screen any more goes back to the top right of the main window's screen.</td></tr>
+          <tr><td>How many</td><td>One window for the whole app (one recording runs at a time).</td></tr>
+          <tr><td>Closing</td><td>"Attach back" closes it. Closing the main window closes it. When the recording stops it says "Meeting ended" for 5 seconds and closes.</td></tr>
+          <tr><td>Suggest only</td><td>It shows suggestions. It has no text box and no button that changes a card or messages an agent.</td></tr>
+          <tr><td>No numbers</td><td>No tokens, no cost, no count of turns.</td></tr>
+        </table></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-meetings.js"></script>
+<script src="mock-assist.js"></script>
+<script>
+(function () {
+  var M = amMeet, A = amAssist, $ = function (id) { return document.getElementById(id); };
+  var newest = A.SUGS.slice().reverse();
+  var LONG = { id: 'L', t: 800, kind: 'warn', text: 'INV-21 (tax rounding per line) cannot ship on Friday as planned: it is blocked on your answer in Ask me, the Tester has not started, and api-dev is busy with INV-13 until Wednesday. Say Monday instead, or answer the question first.', cards: ['INV-21', 'INV-13'] };
+  var EXTRA = { id: 'x', t: 830, kind: 'suggest', text: 'Ask who sends the staging logs: nobody was named.', cards: [] };
+
+  // ---------- 1 · live ----------
+  var S = { open: true, sugs: JSON.parse(JSON.stringify(newest)), level: 85, locked: false, hidden: false, live: false, count: 4, dark: false, ended: false, secs: 806, x: null, y: null, w: null, n: 0 };
+  function drawLive() {
+    var ov = !S.open ? '' : A.overlay({ secs: S.secs, topic: A.TOPICS[2], sugs: S.sugs.slice(0, S.count), level: S.level, locked: S.locked, hidden: S.hidden, ended: S.ended,
+      liveLine: S.live ? A.LIVE[A.LIVE.length - 1] : null });
+    $('deskslot').innerHTML = A.desk({ id: 'desk', dark: S.dark, share: S.hidden ? '' : '', inner: ov });
+    var el = document.querySelector('#desk [data-ov]');
+    if (el) { if (S.x != null) { el.style.left = S.x + 'px'; el.style.top = S.y + 'px'; el.style.right = 'auto'; } if (S.w) el.style.width = S.w + 'px'; if (S.locked) el.style.pointerEvents = 'none'; }
+    $('unlock').disabled = !S.locked; $('reopen').textContent = S.open ? 'Attach back' : 'Detach ↗';
+  }
+  $('deskslot').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-ov-a]'), r = e.target.closest('[data-sa]');
+    if (e.target.closest('a')) e.preventDefault();
+    if (b) { if (b.getAttribute('data-ov-a') === 'lock') S.locked = true; else S.open = false; return drawLive(); }
+    if (r) {
+      var id = r.closest('[data-sug]').getAttribute('data-sug'), s = S.sugs.filter(function (x) { return x.id === id; })[0];
+      if (r.getAttribute('data-sa') === 'pin') s.pinned = !s.pinned; else S.sugs = S.sugs.filter(function (x) { return x !== s; });
+      drawLive();
+    }
+  });
+  $('deskslot').addEventListener('input', function (e) { if (e.target.matches('[data-ovlvl]')) { S.level = +e.target.value; e.target.closest('[data-ov]').style.setProperty('--ov-a', S.level / 100); } });
+  // drag by the body, size by the corner grip
+  $('deskslot').addEventListener('pointerdown', function (e) {
+    var ov = e.target.closest('[data-ov]'); if (!ov || e.target.closest('button, input, a')) return;
+    var desk = $('desk').getBoundingClientRect(), r = ov.getBoundingClientRect(), grip = !!e.target.closest('.as-ovgrip'), sx = e.clientX, sy = e.clientY;
+    e.preventDefault();
+    function move(ev) {
+      if (grip) { S.w = Math.max(240, Math.min(640, r.width + ev.clientX - sx)); ov.style.width = S.w + 'px'; return; }
+      S.x = Math.max(0, Math.min(desk.width - r.width, r.left - desk.left + ev.clientX - sx)); S.y = Math.max(0, Math.min(desk.height - 60, r.top - desk.top + ev.clientY - sy));
+      ov.style.left = S.x + 'px'; ov.style.top = S.y + 'px'; ov.style.right = 'auto';
+    }
+    function up() { document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); }
+    document.addEventListener('pointermove', move); document.addEventListener('pointerup', up);
+  });
+  $('unlock').onclick = function () { S.locked = false; drawLive(); };
+  $('reopen').onclick = function () { S.open = !S.open; S.locked = false; S.ended = false; drawLive(); };
+  $('newsug').onclick = function () { var s = JSON.parse(JSON.stringify(EXTRA)); s.id = 'x' + (S.n++); S.sugs.unshift(s); S.open = true; S.ended = false; drawLive(); };
+  $('end').onclick = function () { S.open = true; S.ended = true; S.locked = false; drawLive(); setTimeout(function () { if (S.ended) { S.open = false; S.ended = false; drawLive(); } }, 5000); };
+  $('count').onchange = function () { S.count = +this.value; drawLive(); };
+  [['sw-hide', 'hidden'], ['sw-live', 'live'], ['sw-dark', 'dark']].forEach(function (p) {
+    $(p[0]).addEventListener('click', function () { var b = this; setTimeout(function () { S[p[1]] = b.classList.contains('on'); drawLive(); }, 0); });
+  });
+  setInterval(function () { S.secs++; var t = document.querySelector('#desk [data-ovtime]'); if (t) t.textContent = M.clock(S.secs); }, 1000);
+  drawLive();
+
+  // ---------- stills ----------
+  function ov(o) { o.sugs = o.sugs || newest.slice(0, o.n || 4); o.topic = o.topic || A.TOPICS[2]; return A.overlay(o); }
+  $('partsbed').innerHTML = ov({ n: 3 });
+  $('levelslot').innerHTML = ['white', '', 'black'].map(function (bg) {
+    return '<div class="as-ovbed ' + bg + '">' + [40, 85, 100].map(function (l) { return '<div class="lv"><span class="cap">' + l + ' %' + (l === 85 ? ' · default' : l === 100 ? ' · solid' : ' · most see-through') + '</span>' + ov({ level: l, n: 2, size: 'sm' }) + '</div>'; }).join('') + '</div>';
+  }).join('');
+  $('lockslot').innerHTML = A.desk({ short: true, inner: ov({ locked: true, n: 2, size: 'sm' }) + '<span class="as-cursor" style="right:150px;top:120px"></span>' });
+  $('lockbar').innerHTML = A.recbar({ title: 'Weekly sync', mode: 'audio', secs: 806, news: 2, detached: true, locked: true });
+  function shot(cap, sub, html, wide) { return '<div class="mt-shot' + (wide ? ' wide' : '') + '"><div class="cap"><b>' + cap + '</b><span class="muted">' + sub + '</span></div>' + html + '</div>'; }
+  $('varslot').innerHTML =
+    shot('Default', '85 %, 4 suggestions', '<div class="as-ovbed">' + ov({}) + '</div>') +
+    shot('With the last line of live text', 'a setting, off by default', '<div class="as-ovbed">' + ov({ n: 2, liveLine: A.LIVE[A.LIVE.length - 2] }) + '</div>') +
+    shot('Small', 'the smallest size, 1 suggestion', '<div class="as-ovbed">' + ov({ n: 1, size: 'sm' }) + '</div>') +
+    shot('A long suggestion wraps', '240 characters at most', '<div class="as-ovbed">' + ov({ sugs: [LONG], size: 'sm' }) + '</div>') +
+    shot('Large', 'for a far screen; the text grows with the window', '<div class="as-ovbed">' + ov({ n: 3, size: 'lg' }) + '</div>', true) +
+    shot('Pinned row', '★ = kept for the summary', '<div class="as-ovbed">' + ov({ sugs: [Object.assign({}, newest[0], { pinned: true }), newest[1]] }) + '</div>') +
+    shot('No suggestion yet', 'right after Detach', '<div class="as-ovbed">' + ov({ sugs: [], topic: A.TOPICS[0] }) + '</div>') +
+    shot('Solid background (fallback)', 'only when hiding is on and Windows cannot do both; no slider', '<div class="as-ovbed white">' + ov({ n: 2, solid: true, hidden: true }) + '</div>') +
+    shot('Meeting ended', 'shown for 5 seconds, then the window closes', '<div class="as-ovbed">' + ov({ ended: true }) + '</div>');
+  $('shareslot').innerHTML =
+    shot('Switch off (default) · your screen', 'the mark says "visible in sharing"', A.desk({ short: true, share: '● sharing your screen', inner: ov({ n: 2, size: 'sm' }) })) +
+    shot('Switch off · what the others see', 'they see the suggestions', A.desk({ short: true, inner: ov({ n: 2, size: 'sm' }) })) +
+    shot('Switch on · your screen', 'the mark turns green: "hidden from sharing"', A.desk({ short: true, share: '● sharing your screen', inner: ov({ n: 2, size: 'sm', hidden: true }) })) +
+    shot('Switch on · what the others see', 'the window is not in the picture', A.desk({ short: true }));
+})();
+</script>
+</body>
+</html>

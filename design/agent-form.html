@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New agent — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  .bg-rows { padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-2); }
+  .bg-rows div { height: 40px; border-radius: var(--r-md); background: var(--bg-surface); border: 1px solid var(--border); }
+  .cmd { background: var(--bg-sunken); color: var(--term-fg); font-family: var(--font-mono); font-size: var(--ts-sm); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md); white-space: pre-wrap; word-break: break-all; }
+  details summary { cursor: pointer; color: var(--text-muted); font-size: var(--ts-sm); }
+  .input-with-btn { display: flex; gap: var(--sp-2); }
+  body:not(.edit) .edit-only { display: none !important; }
+  body.edit .new-only { display: none !important; }
+  .callout.edit-only { display: flex; }
+
+  .dialog { width: 680px; }
+  .prov-list { border: 1px solid var(--border-strong); border-radius: var(--r-md); overflow: hidden; }
+  .prov { display: grid; grid-template-columns: 18px 150px 1fr 120px; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-3); height: 40px;
+    border-bottom: 1px solid var(--border); cursor: pointer; background: var(--bg-raised); }
+  .prov:last-child { border-bottom: 0; }
+  .prov:hover { background: var(--bg-selected); }
+  .prov.checked { background: var(--accent-weak); box-shadow: inset 3px 0 0 var(--accent); }
+  .prov.checked .radio { border-color: var(--accent); background: radial-gradient(var(--accent) 45%, transparent 50%); }
+  .prov.unavailable { cursor: default; color: var(--text-faint); background: var(--bg-surface); }
+  .prov.unavailable:hover { background: var(--bg-surface); }
+  .prov .st { display: flex; gap: var(--sp-3); flex-wrap: nowrap; overflow: hidden; }
+  #prov-callout:empty { display: none; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="folder-chip"><span class="faint">▸</span><span>invoice-service</span></span>
+  </header>
+  <nav class="sidebar">
+    <div class="nav-label">Floor</div>
+    <a class="nav-item active"><span class="glyph">▦</span><span class="grow">Agents</span></a>
+  </nav>
+  <main class="content"><div class="bg-rows"><div></div><div></div><div></div><div></div><div></div><div></div></div></main>
+</div>
+
+<div class="modal-layer">
+  <div class="dialog" role="dialog" aria-labelledby="dlg-title">
+    <div class="dialog-head">
+      <h2 id="dlg-title"><span class="new-only">New agent</span><span class="edit-only" style="display:inline">Edit agent · ui-dev</span></h2>
+      <span class="grow"></span>
+      <a class="btn ghost sm" href="floor.html" title="Close (Esc)">✕</a>
+    </div>
+
+    <div class="dialog-body">
+      <div class="callout warn edit-only">
+        <span>⚠</span><span>ui-dev is running. Changes to provider, model, working folder or permission mode apply after a restart. Name, role and goal update <span class="mono">identity.md</span> at once.</span>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="name">Name</label>
+          <input class="input" id="name" value="UI Developer">
+        </div>
+        <div class="field">
+          <label for="aid">Agent id</label>
+          <input class="input mono" id="aid" value="ui-dev">
+          <span class="hint new-only" style="display:block">Its message address and folder name. Lowercase, digits, dashes.</span>
+          <span class="hint edit-only">Fixed after creation.</span>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="cwd">Working folder</label>
+        <div class="input-with-btn">
+          <input class="input mono" id="cwd" value="D:\Projects\invoice-service">
+          <button class="btn">Browse…</button>
+        </div>
+        <span class="hint">Where the CLI runs. Defaults to the project folder; its own files live in <span class="mono">.agentmonitor\agents\ui-dev\</span>.</span>
+      </div>
+
+      <div class="field">
+        <div class="row"><span class="label grow">Provider</span><span class="faint xs">checked 10:41 · </span><button class="btn ghost sm" id="prov-recheck">↻ Check again</button><a class="btn ghost sm" href="providers.html">Settings ↗</a></div>
+        <div class="prov-list" id="prov-list" role="radiogroup"></div>
+        <div id="prov-callout"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="model">Model</label>
+          <select class="select" id="model"></select>
+          <span class="hint" id="model-hint">Default from Providers settings.</span>
+        </div>
+        <div class="field">
+          <span class="label">Figures shown on the floor</span>
+          <span class="small" id="prov-hint" style="min-height:32px;display:flex;align-items:center"></span>
+          <span class="hint">Uses your signed-in subscription CLI. No API key is passed.</span>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="role">Role</label>
+        <input class="input" id="role" value="Frontend developer">
+        <span class="hint">One line. Shown under the name on the floor and written to <span class="mono">identity.md</span>.</span>
+      </div>
+
+      <div class="field">
+        <label for="goal">Goal</label>
+        <textarea class="textarea" id="goal">Build the invoice list and detail screens from the mockups in design\. Keep components small and covered by snapshot tests. Report each finished card to lead.</textarea>
+      </div>
+
+      <div class="field">
+        <span class="label">Permission mode</span>
+        <div class="radio-row">
+          <div class="radio-card checked"><div class="t"><span class="radio"></span>Ask</div><div class="d">You approve tool use in its terminal. Default. The queue holds while a prompt waits.</div></div>
+          <div class="radio-card"><div class="t"><span class="radio"></span>Accept edits</div><div class="d">File edits allowed; commands still ask.</div></div>
+          <div class="radio-card"><div class="t"><span class="radio"></span>Bypass</div><div class="d" style="color:var(--warn)">No prompts. Uses the provider's skip flag.</div></div>
+        </div>
+      </div>
+
+      <details>
+        <summary>Launch command preview</summary>
+        <div class="cmd" id="cmd-preview" style="margin-top:8px"></div>
+        <span class="hint">Generated from the provider setting. Edit commands and flags in <a href="providers.html">Providers</a>.</span>
+      </details>
+
+      <div class="row new-only" style="display:flex">
+        <span class="check on" id="start-now">✓</span><span id="start-label">Start the agent now</span>
+      </div>
+    </div>
+
+    <div class="dialog-foot">
+      <span class="faint xs new-only" style="display:inline">Saved to <span class="mono">registry.json</span>; the list survives a restart.</span>
+      <button class="btn danger edit-only">Archive agent</button>
+      <span class="grow"></span>
+      <a class="btn" href="floor.html">Cancel</a>
+      <button class="btn primary" id="save"><span class="new-only">Create agent</span><span class="edit-only" style="display:inline">Save</span></button>
+    </div>
+  </div>
+</div>
+
+<div class="mock-toolbar">
+  <button onclick="document.body.classList.remove('edit');syncEdit()">Mode: new</button>
+  <button onclick="document.body.classList.add('edit');syncEdit()">Mode: edit</button>
+  <button onclick="showErrors()">Show validation errors</button>
+  <button data-theme-toggle>Theme</button>
+</div>
+
+<div class="mock-note"><span class="close">✕</span><b>S3 New / edit agent — reviewer notes</b>
+  <ul>
+    <li>Modal over the floor (Iced <span class="mono">stack</span> + scrim). Esc or ✕ closes.</li>
+    <li>Agent id is derived from the name while untouched; fixed in edit mode.</li>
+    <li><b>M2 provider picker:</b> one row per provider with installed, login and adapter state from the last check. Not-installed providers cannot be picked.</li>
+    <li>Pick Gemini CLI to see "not logged in" (agent saved, not started); OpenCode for "login unverified".</li>
+    <li>Model list and launch preview follow the provider. API key variables are stripped.</li>
+    <li>Use the buttons bottom-left to see edit mode and validation errors.</li>
+  </ul>
+</div>
+
+<script src="mock.js"></script>
+<script>
+  var touched = false;
+  var nameEl = document.getElementById('name'), idEl = document.getElementById('aid');
+  idEl.addEventListener('input', function () { touched = true; });
+  nameEl.addEventListener('input', function () {
+    if (!touched && !document.body.classList.contains('edit'))
+      idEl.value = nameEl.value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  });
+  function syncEdit() { idEl.readOnly = document.body.classList.contains('edit'); }
+  function showErrors() {
+    nameEl.value = ''; nameEl.classList.add('invalid');
+    idEl.value = 'api-dev'; idEl.classList.add('invalid');
+    [[nameEl, 'Name is required.'], [idEl, 'An agent with id "api-dev" already exists on this floor.']].forEach(function (p) {
+      if (p[0].parentElement.querySelector('.error-text')) return;
+      var s = document.createElement('span'); s.className = 'error-text'; s.textContent = p[1];
+      p[0].insertAdjacentElement('afterend', s);
+    });
+    document.getElementById('save').disabled = true;
+  }
+</script>
+<script>
+  // status: installed (version or false), login: 'ok' | 'bad' | 'unverified' | 'none', verified: adapter verified on this PC
+  var P = [
+    { id: 'claude', name: 'Claude Code', cmd: 'claude', ver: '2.1.322', login: 'ok', verified: 'verified', models: ['opus-5.5', 'sonnet-5.5', 'haiku-5.5', 'fable-5.2'], def: 'sonnet-5.5',
+      tele: '<span class="pstat ok">tokens, cost (estimate), context %</span>', flag: '--permission-mode default', brief: 'typed after start, confirmed by hook' },
+    { id: 'antigravity', name: 'Antigravity', cmd: 'agy', ver: '1.5.6', login: 'ok', verified: 'partly', models: ['sonnet-5.5', 'gemini-3-pro', 'gpt-5.1'], def: 'sonnet-5.5',
+      tele: '<span class="pstat none">state only · tokens and cost n/a</span>', flag: '', brief: 'at launch with --prompt-interactive, confirmed by screen or .ack' },
+    { id: 'gemini', name: 'Gemini CLI', cmd: 'gemini', ver: '0.19.2', login: 'bad', verified: 'partly', models: ['gemini-3-pro', 'gemini-3-flash'], def: 'gemini-3-pro',
+      tele: '<span class="pstat none">state only · tokens and cost n/a</span>', flag: '', brief: 'at launch with -i, confirmed by screen or .ack' },
+    { id: 'opencode', name: 'OpenCode', cmd: 'opencode', ver: '1.0.88', login: 'unverified', verified: 'partly', models: ['provider default'], def: 'provider default',
+      tele: '<span class="pstat warn">state only · tokens unverified</span>', flag: '', brief: 'at launch with --prompt (unverified)' },
+    { id: 'codex', name: 'Codex', cmd: 'codex', ver: false, login: 'none', verified: 'no', models: ['gpt-5.1-codex'], def: 'gpt-5.1-codex', tele: '', flag: '', brief: '' },
+    { id: 'cursor', name: 'Cursor Agent', cmd: 'cursor-agent', ver: false, login: 'none', verified: 'no', models: ['auto'], def: 'auto', tele: '', flag: '', brief: '' },
+    { id: 'custom', name: 'Custom command', cmd: 'your command', ver: 'n/a', login: 'none', verified: 'custom', models: ['(set in the command)'], def: '(set in the command)',
+      tele: '<span class="pstat none">state from quiet time only · n/a</span>', flag: '', brief: 'first queue item, confirmed by .ack' }
+  ];
+  var sel = 'claude';
+  function loginCell(p) {
+    if (!p.ver) return '<span class="pstat none">not installed</span>';
+    if (p.id === 'custom') return '<span class="pstat none">no login check</span>';
+    return p.login === 'ok' ? '<span class="pstat ok">logged in</span>'
+      : p.login === 'bad' ? '<span class="pstat bad">not logged in</span>'
+      : '<span class="pstat warn">login unverified</span>';
+  }
+  function verCell(p) {
+    return p.verified === 'verified' ? '<span class="pstat ok">adapter verified</span>'
+      : p.verified === 'partly' ? '<span class="pstat warn" title="Some capabilities not yet verified on this PC (spike M2-B08)">partly verified</span>'
+      : p.verified === 'custom' ? '' : '<span class="pstat none">unverified</span>';
+  }
+  function renderProv() {
+    document.getElementById('prov-list').innerHTML = P.map(function (p) {
+      var un = !p.ver;
+      return '<div class="prov' + (p.id === sel ? ' checked' : '') + (un ? ' unavailable' : '') + '" data-id="' + p.id + '" role="radio" aria-checked="' + (p.id === sel) + '">' +
+        '<span class="radio"' + (un ? ' style="opacity:.4"' : '') + '></span>' +
+        '<span class="col" style="gap:0"><span' + (un ? '' : ' style="font-weight:600"') + '>' + p.name + '</span><span class="mono xs faint">' + p.cmd + (p.ver && p.ver !== 'n/a' ? ' ' + p.ver : '') + '</span></span>' +
+        '<span class="st">' + (p.ver && p.id !== 'custom' ? '<span class="pstat ok">installed</span>' : '') + loginCell(p) + '</span>' +
+        '<span>' + (un ? '<a class="xs" href="providers.html">How to install</a>' : verCell(p)) + '</span></div>';
+    }).join('');
+    var p = P.filter(function (x) { return x.id === sel; })[0];
+    document.getElementById('model').innerHTML = p.models.map(function (m) { return '<option' + (m === p.def ? ' selected' : '') + '>' + m + '</option>'; }).join('');
+    document.getElementById('model-hint').textContent = 'Default for ' + p.name + ' comes from Providers settings.';
+    document.getElementById('prov-hint').innerHTML = p.tele;
+    var c = document.getElementById('prov-callout');
+    c.innerHTML = p.login === 'bad'
+      ? '<div class="callout danger" style="margin-top:8px"><span>!</span><span class="grow"><b>gemini is not logged in.</b> The agent is saved but not started until the login check passes. "Log in" opens the CLI login in a terminal pane.</span><button class="btn sm">Log in…</button></div>'
+      : p.login === 'unverified'
+      ? '<div class="callout warn" style="margin-top:8px"><span>⚠</span><span>Login state of opencode could not be read. The app starts it and shows <b>brief unconfirmed</b> if the brief does not arrive.</span></div>'
+      : p.verified === 'partly'
+      ? '<div class="callout info" style="margin-top:8px"><span>ⓘ</span><span>Brief: ' + p.brief + '. The agent counts as ready only after that proof.</span></div>'
+      : '';
+    var start = document.getElementById('start-now');
+    start.classList.toggle('on', p.login !== 'bad'); start.textContent = p.login !== 'bad' ? '✓' : '';
+    document.getElementById('start-label').textContent = p.login === 'bad' ? 'Start the agent now (blocked: not logged in)' : 'Start the agent now';
+    var model = document.getElementById('model').value, cmd;
+    if (p.id === 'claude') cmd = 'claude --model ' + model + ' --permission-mode default --settings D:\\Projects\\invoice-service\\.agentmonitor\\agents\\ui-dev\\provider-settings.json';
+    else if (p.id === 'antigravity') cmd = 'agy --model ' + model + ' --prompt-interactive "Read .agentmonitor\\agents\\ui-dev\\brief.md (code 7Q4K)"';
+    else if (p.id === 'gemini') cmd = 'gemini --model ' + model + ' -i "Read .agentmonitor\\agents\\ui-dev\\brief.md (code 7Q4K)"';
+    else if (p.id === 'opencode') cmd = 'opencode --prompt "Read .agentmonitor\\agents\\ui-dev\\brief.md (code 7Q4K)"';
+    else cmd = '<your command> (brief goes in as the first queue item)';
+    document.getElementById('cmd-preview').textContent = cmd + '\n# removed from its environment: ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, OPENAI_API_KEY, GEMINI_API_KEY, GOOGLE_API_KEY';
+  }
+  document.getElementById('prov-list').addEventListener('click', function (e) {
+    var r = e.target.closest('.prov'); if (!r || r.classList.contains('unavailable')) return;
+    sel = r.dataset.id; renderProv();
+  });
+  document.getElementById('model').addEventListener('change', renderProv);
+  document.getElementById('prov-recheck').addEventListener('click', function () {
+    this.textContent = '↻ Checking…'; var b = this; setTimeout(function () { b.textContent = '↻ Check again'; }, 900);
+  });
+  renderProv();
+</script>
+</body>
+</html>

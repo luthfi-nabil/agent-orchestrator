@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Event log — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  .content { display: flex; flex-direction: column; }
+  .ev-list .table td:first-child { width: 80px; }
+  .ev-list tr.click { cursor: pointer; }
+  .kinds { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .kinds .sep { width: 1px; height: 16px; background: var(--border); margin: 0 4px; }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="grow"></span>
+    <span class="stat"><span style="color:var(--state-active)">●</span><b>3</b> active</span>
+    <span class="stat"><span style="color:var(--state-paused)">●</span><b>2</b> paused</span>
+    <span class="stat">tokens today <b>395k</b></span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+
+  <nav class="sidebar">
+    <div class="nav-label">Floor</div>
+    <a class="nav-item" href="floor.html"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">7</span></a>
+    <a class="nav-item" href="board.html"><span class="glyph">☰</span><span class="grow">Board</span><span class="faint xs">10</span></a>
+    <a class="nav-item" href="plan-board.html"><span class="glyph">¶</span><span class="grow">Plan</span></a>
+    <a class="nav-item" href="ask-me.html"><span class="glyph">?</span><span class="grow">Ask me</span><span class="tb ask" data-ask-count>? 3</span></a>
+    <div class="nav-label">Control</div>
+    <a class="nav-item" href="guardrails.html"><span class="glyph">⛨</span><span class="grow">Guardrails</span><span class="tb fail" title="2 agents tripped, 1 paused">! 3</span></a>
+    <a class="nav-item" href="fleet.html"><span class="glyph">◉</span><span class="grow">Fleet status</span></a>
+    <a class="nav-item active" href="event-log.html"><span class="glyph">≡</span><span class="grow">Event log</span></a>
+    <a class="nav-item disabled"><span class="glyph">⏱</span><span class="grow">Automations</span><span class="tag ms">M6</span></a>
+    <a class="nav-item disabled"><span class="glyph">⇄</span><span class="grow">Connections</span><span class="tag ms">M6</span></a>
+    <div class="nav-label">Settings</div>
+    <a class="nav-item" href="providers.html"><span class="glyph">⚙</span><span class="grow">Providers</span><span class="tb fail" title="1 provider not logged in">! 1</span></a>
+    <div class="sidebar-foot">Floor: <span class="mono">.agentmonitor\</span><br>Ticket prefix <span class="mono">INV</span></div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head" style="padding:var(--sp-3) var(--sp-4)">
+      <h1>Event log</h1><span class="faint mono xs">.agentmonitor\log.jsonl</span>
+      <span class="grow"></span>
+      <span class="small muted">Live tail</span><button class="switch on" id="tail" aria-label="Live tail"></button>
+      <button class="btn sm" title="Save the filtered events as .jsonl">Export…</button>
+    </div>
+    <div class="ev-layout">
+      <div class="ev-main">
+        <div class="ev-tools">
+          <input class="input" id="q" style="width:240px;height:28px" placeholder="Search text, agent, card, id…">
+          <select class="select" id="agent" style="width:150px;height:28px"><option value="">All agents</option></select>
+          <select class="select" id="range" style="width:130px;height:28px"><option>Today</option><option>Last hour</option><option>Last 7 days</option><option>All files</option></select>
+          <span class="grow"></span>
+          <button class="btn sm ghost" id="reset">Clear filters</button>
+        </div>
+        <div class="ev-tools" style="padding-top:var(--sp-2);padding-bottom:var(--sp-2)">
+          <div class="kinds" id="kinds"></div>
+        </div>
+        <div class="ev-list">
+          <table class="table"><thead><tr><th>Time</th><th>Kind</th><th>Agent</th><th>What happened</th></tr></thead><tbody id="rows"></tbody></table>
+          <div class="empty" id="empty" hidden style="padding:32px;text-align:center"><span class="muted">No events match these filters.</span></div>
+        </div>
+        <div class="ev-foot"><span id="count">—</span><span class="grow"></span><span>log.jsonl 2.4 MB of 10 MB · rotates to log.1.jsonl · 3 older files kept</span></div>
+      </div>
+      <aside class="ev-side" id="side">
+        <div class="panel-head"><h2 class="grow">Event</h2><button class="btn sm ghost" id="copy">Copy JSON</button></div>
+        <div class="panel-body col gap-3" id="detail"></div>
+      </aside>
+    </div>
+  </main>
+</div>
+
+<div class="mock-note"><span class="close">✕</span><b>S9 Event log (M5) — reviewer notes</b>
+  <ul>
+    <li>Newest on top. Live tail adds events as they are written (one every few seconds here); while you scroll or select, new ones queue under a "n new" bar instead of moving the list.</li>
+    <li>Kind chips filter by group or single kind (click a group name to toggle the group). Agent and time range lists; search matches summary, agent, card and raw JSON.</li>
+    <li>Right pane: fields, raw JSON line, and links: ▣ live terminal, agent detail, the card, related events.</li>
+    <li>Secret values never appear: the writer masks them before the line is written (M6).</li>
+  </ul>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-fleet.js"></script>
+<script>
+  var GROUPS = [
+    { name: 'app', cls: 'app', kinds: ['app-start', 'app-stop', 'settings'] },
+    { name: 'agents', cls: 'life', kinds: ['spawn', 'exit', 'archive', 'restore', 'clear', 'brief'] },
+    { name: 'temps', cls: 'temp', kinds: ['temp-start', 'temp-done', 'temp-held'] },
+    { name: 'messages', cls: 'msg', kinds: ['message', 'wake', 'queue-fail'] },
+    { name: 'guardrails', cls: 'guard', kinds: ['breaker', 'budget', 'pause', 'resume'] }
+  ];
+  var kindCls = {}; GROUPS.forEach(function (g) { g.kinds.forEach(function (k) { kindCls[k] = g.cls; }); });
+  kindCls['queue-fail'] = 'err';
+  var E = [
+    ['11:12:40', 'message', 'reviewer', 'reviewer → lead · query · INV-16 "Summary of 31 unwrap() sites, may I continue?"', { to: 'lead', act: 'query', work: 'INV-16' }],
+    ['11:07:02', 'breaker', 'reviewer', 'constrain · loop: Grep "unwrap\\(" ×6 in a row after steer', { level: 'constrain', rule: 'loop', count: 6 }],
+    ['11:06:15', 'budget', 'temp-7f3a', 'token cap crossed: 21.3k of 20.0k', { used: 21300, limit: 20000, source: 'tokenCap' }],
+    ['11:06:16', 'pause', 'temp-7f3a', 'paused after turn · reason budget · lead notified', { reason: 'budget' }],
+    ['11:04:51', 'breaker', 'api-dev', 'steer · storm: 8 tool errors in 10 min', { level: 'steer', rule: 'storm', count: 8, windowMin: 10 }],
+    ['11:02:10', 'breaker', 'reviewer', 'steer · loop: Grep "unwrap\\(" ×5 in a row', { level: 'steer', rule: 'loop', count: 5 }],
+    ['10:58:30', 'wake', 'ui-dev', 'not woken: queue paused by you (1 waiting)', { delivered: false, reason: 'queue paused' }],
+    ['10:57:02', 'queue-fail', 'reviewer', 'delivery failed: prompt not submitted (no hook, screen unchanged 20 s) · queue paused', { item: 3, reason: 'not submitted' }],
+    ['10:55:12', 'temp-held', 'lead', 'spawn request docs-refresh held: temps switched off', { request: 'docs-refresh.json' }],
+    ['10:47:40', 'message', 'lead', 'lead → ui-dev · inform · INV-15 "VAT column coming, wait for migration"', { to: 'ui-dev', act: 'inform', work: 'INV-15' }],
+    ['10:46:05', 'temp-start', 'temp-7f3a', 'temp started for lead · worktree temp/7f3a · tokenCap 20000', { from: 'lead', isolate: true, tokenCap: 20000 }],
+    ['10:46:01', 'spawn', 'temp-7f3a', 'process started · Claude Code sonnet-5.5 · pid 18977', { pid: 18977, provider: 'claude' }],
+    ['10:45:58', 'brief', 'temp-7f3a', 'brief confirmed by hook in 3.2 s', { proof: 'hook' }],
+    ['10:44:20', 'message', 'api-dev', 'api-dev → lead · done · INV-14 "Invoice totals endpoint, 42/42 tests"', { to: 'lead', act: 'done', work: 'INV-14' }],
+    ['10:12:00', 'brief', 'qa', 'brief unconfirmed after 60 s and one retry · reported to lead', { proof: null, retries: 1 }],
+    ['10:10:31', 'spawn', 'researcher', 'not started: gemini login check failed (exit 41)', { started: false, reason: 'not logged in' }],
+    ['10:10:30', 'spawn', 'qa', 'process started · Antigravity · pid 18402', { pid: 18402, provider: 'antigravity' }],
+    ['09:31:44', 'exit', 'temp-51c0', 'process ended by breaker (stop) · exit code 1', { by: 'breaker', code: 1 }],
+    ['09:31:43', 'breaker', 'temp-51c0', 'stop · spend: 96k tokens in 10 min while constrained', { level: 'stop', rule: 'spend', tokens: 96000 }],
+    ['09:40:02', 'temp-done', 'temp-41bc', 'done · report delivered to lead · 3 commits kept on temp/41bc', { result: 'done' }],
+    ['09:20:00', 'breaker', 'ui-dev', 'cleared · ping-pong steer dropped after 30 min without a trip', { level: 'none', rule: 'ping-pong' }],
+    ['08:50:12', 'breaker', 'ui-dev', 'steer · ping-pong with api-dev: 7 messages without in_reply_to', { level: 'steer', rule: 'ping-pong', peer: 'api-dev' }],
+    ['08:20:15', 'clear', 'lead', 'cleared · summary saved to handoff.md · context 92% → 4%', { summary: true }],
+    ['08:01:10', 'resume', 'api-dev', 'resumed by you · limit raised to 400k', { by: 'user' }],
+    ['08:00:05', 'settings', '', 'floor budget changed 1.5M → 2.0M by you', { key: 'floorBudget', from: 1500000, to: 2000000 }],
+    ['08:00:00', 'app-start', '', 'Agent Monitor 0.5.0 started · 3 tabs restored · invoice-service in front', { version: '0.5.0', tabs: 3 }]
+  ];
+  E = E.map(function (e, i) { return { id: 'ev-' + (900 - i), t: e[0], kind: e[1], agent: e[2], text: e[3], data: e[4] }; });
+  E.sort(function (a, b) { return a.t < b.t ? 1 : -1; });
+  var on = {}; Object.keys(kindCls).forEach(function (k) { on[k] = true; });
+  var sel = E[0].id;
+
+  // filters from the URL hash: #guard = guardrails kinds only, #<agent> = that agent
+  var h = location.hash.slice(1);
+  if (h === 'guard') Object.keys(on).forEach(function (k) { on[k] = kindCls[k] === 'guard'; });
+
+  var ag = document.getElementById('agent');
+  AM_FLEET.concat([{ id: 'temp-51c0' }, { id: 'temp-41bc' }]).forEach(function (a) { var o = document.createElement('option'); o.value = o.textContent = a.id; ag.appendChild(o); });
+  if (h && h !== 'guard') ag.value = h;
+
+  function chips() {
+    document.getElementById('kinds').innerHTML = GROUPS.map(function (g, i) {
+      var all = g.kinds.every(function (k) { return on[k]; });
+      return (i ? '<span class="sep"></span>' : '') + '<button class="ek ' + g.cls + (all ? ' on' : '') + '" data-group="' + i + '" style="font-family:var(--font-ui);font-weight:600">' + g.name + '</button>' +
+        g.kinds.map(function (k) { return '<button class="ek ' + kindCls[k] + (on[k] ? ' on' : '') + '" data-kind="' + k + '">' + k + '</button>'; }).join('');
+    }).join('');
+  }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+  function hi(s, q) { s = esc(s); if (!q) return s; var i = s.toLowerCase().indexOf(q.toLowerCase()); return i < 0 ? s : s.slice(0, i) + '<mark>' + s.slice(i, i + q.length) + '</mark>' + s.slice(i + q.length); }
+  function raw(e) { var o = { id: e.id, time: '2026-11-14T' + e.t + 'Z', kind: e.kind }; if (e.agent) o.agent = e.agent; for (var k in e.data) o[k] = e.data[k]; o.summary = e.text; return JSON.stringify(o); }
+  function list() {
+    var q = document.getElementById('q').value.trim(), a = ag.value;
+    var rows = E.filter(function (e) {
+      return on[e.kind] && (!a || e.agent === a || (e.data.to === a) || (e.data.peer === a)) && (!q || raw(e).toLowerCase().indexOf(q.toLowerCase()) >= 0);
+    });
+    document.getElementById('rows').innerHTML = rows.map(function (e) {
+      return '<tr class="click' + (e.id === sel ? ' selected' : '') + (e.fresh ? ' ev-new' : '') + '" data-id="' + e.id + '"><td class="mono small">' + e.t + '</td><td><span class="ek ' + kindCls[e.kind] + '">' + e.kind + '</span></td><td class="small">' + (e.agent ? hi(e.agent, q) : '<span class="faint">app</span>') + '</td><td class="small">' + hi(e.text, q) + '</td></tr>';
+    }).join('');
+    E.forEach(function (e) { delete e.fresh; });
+    document.getElementById('empty').hidden = rows.length > 0;
+    document.getElementById('count').textContent = rows.length + ' of ' + E.length + ' events today';
+    detail();
+  }
+  function detail() {
+    var e = E.filter(function (x) { return x.id === sel; })[0]; if (!e) return;
+    var a = AM_FLEET.filter(function (x) { return x.id === e.agent; })[0];
+    var card = e.data.work ? '<a class="btn sm ghost" href="board.html">Card ' + e.data.work + '</a>' : '';
+    document.getElementById('detail').innerHTML =
+      '<div class="row gap-2"><span class="ek ' + kindCls[e.kind] + '">' + e.kind + '</span><span class="mono small">' + e.t + '</span><span class="faint xs">' + e.id + '</span></div>' +
+      '<div>' + esc(e.text) + '</div>' +
+      (e.agent ? '<div class="row gap-2" style="flex-wrap:wrap">' + (a ? '<button class="btn sm term-btn" data-term="' + e.agent + '">▣ Terminal</button>' : '') +
+        '<a class="btn sm ghost" href="agent-detail.html">Agent ' + e.agent + '</a>' + card + '<button class="btn sm ghost" data-only="' + e.agent + '">Only this agent</button></div>' : '') +
+      (kindCls[e.kind] === 'guard' && e.kind === 'breaker' ? '<a class="small" href="guardrails.html#breaker">Breaker settings →</a>' : '') +
+      '<span class="label">Raw line</span><pre>' + esc(JSON.stringify(JSON.parse(raw(e)), null, 2)) + '</pre>';
+  }
+  document.getElementById('kinds').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button'); if (!b) return;
+    if (b.dataset.group) { var g = GROUPS[+b.dataset.group], all = g.kinds.every(function (k) { return on[k]; }); g.kinds.forEach(function (k) { on[k] = !all; }); }
+    else on[b.dataset.kind] = !on[b.dataset.kind];
+    chips(); list();
+  });
+  document.getElementById('q').addEventListener('input', list);
+  ag.addEventListener('change', list);
+  document.getElementById('reset').onclick = function () { Object.keys(on).forEach(function (k) { on[k] = true; }); ag.value = ''; document.getElementById('q').value = ''; chips(); list(); };
+  document.getElementById('rows').addEventListener('click', function (ev) { var tr = ev.target.closest('tr[data-id]'); if (tr) { sel = tr.dataset.id; list(); } });
+  document.getElementById('detail').addEventListener('click', function (ev) { var b = ev.target.closest('[data-only]'); if (b) { ag.value = b.dataset.only; list(); } });
+  var feed = [
+    ['message', 'lead', 'lead → reviewer · inform · INV-16 "Approved: continue read-only review, no more Grep loops"', { to: 'reviewer', act: 'inform', work: 'INV-16' }],
+    ['wake', 'reviewer', 'woken: 1 message typed in at idle · confirmed by hook', { delivered: true, proof: 'hook' }],
+    ['message', 'api-dev', 'api-dev → lead · inform · INV-17 "Rounding fixed, 42/42 green"', { to: 'lead', act: 'inform', work: 'INV-17' }],
+    ['breaker', 'api-dev', 'cleared · storm steer dropped after 30 min without a trip', { level: 'none', rule: 'storm' }]
+  ], fi = 0, clock = 11 * 3600 + 13 * 60;
+  setInterval(function () {
+    if (!document.getElementById('tail').classList.contains('on') || fi >= feed.length) return;
+    clock += 23; var f = feed[fi++], s = clock;
+    var t = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(function (n) { return (n < 10 ? '0' : '') + n; }).join(':');
+    E.unshift({ id: 'ev-' + (901 + fi), t: t, kind: f[0], agent: f[1], text: f[2], data: f[3], fresh: true });
+    list();
+  }, 5000);
+  document.getElementById('copy').onclick = function () { this.textContent = 'Copied'; var b = this; setTimeout(function () { b.textContent = 'Copy JSON'; }, 1200); };
+  chips(); list();
+</script>
+</body>
+</html>

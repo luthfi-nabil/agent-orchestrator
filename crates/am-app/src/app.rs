@@ -1,0 +1,997 @@
+//! Application state, messages, update loop and the window shell
+//! (title bar, tab bar, sidebar, modal layer). Screens live in `screens/`.
+
+#[cfg(test)]
+mod activity_tests;
+#[cfg(test)]
+mod clear_dialog_tests;
+#[cfg(test)]
+mod edit_confirm_tests;
+#[cfg(test)]
+mod popout_tests;
+#[cfg(test)]
+mod providers_tests;
+#[cfg(test)]
+mod skip_tests;
+mod state;
+mod update;
+#[cfg(test)]
+mod usage_tests;
+mod view;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use iced::widget::{mouse_area, pane_grid, text_editor};
+use iced::{keyboard, Alignment, Element, Length, Padding, Subscription, Task, Theme};
+
+use am_core::appstate::same_folder;
+
+use crate::bridge::{Backend, ClearStep, EngineCommand, EngineEvent};
+use crate::model::*;
+use crate::screens::{
+    self,
+    ask::AskUi,
+    board::BoardUi,
+    eventlog::LogUi,
+    fleet::FleetUi,
+    form::{EditConfirm, FormState},
+    guard_m5::GuardUi,
+    messages::MsgUi,
+    plan::PlanUi,
+};
+use crate::term::{self, TermSnapshot};
+use crate::theme::*;
+use crate::ui::*;
+
+pub use state::*;
+
+/// The agent view's split: the list and the terminal, the terminal under or beside the list.
+pub fn build_panes(dock: crate::uiprefs::TermDock) -> pane_grid::State<PaneKind> {
+    use crate::uiprefs::TermDock;
+    let (axis, ratio) = match dock {
+        TermDock::Bottom => (pane_grid::Axis::Horizontal, 0.52),
+        TermDock::Right => (pane_grid::Axis::Vertical, 0.55),
+    };
+    pane_grid::State::with_configuration(pane_grid::Configuration::Split {
+        axis,
+        ratio,
+        a: Box::new(pane_grid::Configuration::Pane(PaneKind::List)),
+        b: Box::new(pane_grid::Configuration::Pane(PaneKind::Terminal)),
+    })
+}
+
+impl App {
+    pub fn new(backend: Box<dyn Backend>) -> (Self, Task<Message>) {
+        let recent = backend.recent_folders();
+        let checks = backend.provider_checks();
+        let providers = backend.providers();
+        let trust_folders = backend.trust_folders();
+        let queue_continue_on_failure = backend.queue_continue_on_failure();
+        let skip = backend.skip_settings();
+        let ignore_limit = backend.ignore_limit_settings();
+        let mode = Mode::Dark;
+        let demo = std::env::var_os("AM_DEMO").is_some();
+        let term_dock = if demo || cfg!(test) {
+            Default::default()
+        } else {
+            crate::uiprefs::load_dock(&crate::uiprefs::default_path())
+        };
+        let panes = build_panes(term_dock);
+        let mut app = Self {
+            backend,
+            mode,
+            t: Tokens::for_mode(mode),
+            floor: None,
+            tabs: Vec::new(),
+            active: 0,
+            closed: Vec::new(),
+            next_key: 1,
+            drag: None,
+            drag_from: None,
+            tab_menu: None,
+            window_w: 1360.0,
+            recent,
+            checks,
+            providers,
+            trust_folders,
+            queue_continue_on_failure,
+            prov_ui: ProvUi {
+                selected: Provider::ClaudeCode,
+                draft: None,
+                skip_note: false,
+                cli_env_editor: iced::widget::text_editor::Content::new(),
+                skip_env_editor: iced::widget::text_editor::Content::new(),
+                cli_env_err: None,
+                skip_env_err: None,
+            },
+            skip,
+            ignore_limit,
+            screen: Screen::Agents,
+            selected: None,
+            filter: Filter::All,
+            filter_text: String::new(),
+            archived_open: false,
+            panes,
+            term_dock,
+            popout: None,
+            usage_win: None,
+            composer_h: if demo || cfg!(test) {
+                None
+            } else {
+                crate::uiprefs::load_composer_h(&crate::uiprefs::default_path())
+            },
+            composer_drag: None,
+            restart_pending: Default::default(),
+            main_win: None,
+            terms: HashMap::new(),
+            term_find: TermFindState::default(),
+            drawer: None,
+            log_ui: LogUi::default(),
+            fleet_ui: FleetUi::default(),
+            guard_ui: GuardUi::default(),
+            ticks: 0,
+            term_focused: false,
+            term_grid: (120, 32),
+            detail_tab: DetailTab::Terminal,
+            msg_ui: MsgUi::default(),
+            queue_ui: QueueUi::default(),
+            composer: Default::default(),
+            chat_ui: Default::default(),
+            activity_ui: Default::default(),
+            activity_watch: None,
+            auto: Default::default(),
+            media: Default::default(),
+            voice: Default::default(),
+            board_ui: BoardUi::default(),
+            ask_ui: AskUi::default(),
+            plan_ui: PlanUi::default(),
+            mem_ui: MemUi::default(),
+            modal: None,
+            error: None,
+            faults: Default::default(),
+            win: crate::winstate::load(&crate::winstate::default_path()),
+            win_size: iced::Size::new(1360.0, 860.0),
+            win_save: std::env::var_os("AM_DEMO").is_none(),
+            about_note: None,
+        };
+        app.sync_prov_editors();
+        // Restore the tabs of the last run: the engine opens every floor in order and starts the
+        // front one first; the others start behind it ("starting…" until their first state).
+        let restored = app.backend.restore_tabs();
+        let mut failed = Vec::new();
+        for (path, res) in restored.tabs {
+            match res {
+                Ok(id) => {
+                    let key = app.next_key;
+                    app.next_key += 1;
+                    let mut tab = Tab::new(key, path);
+                    tab.id = Some(id);
+                    app.tabs.push(tab);
+                }
+                Err(e) => failed.push(format!("{}: {e}", path.display())),
+            }
+        }
+        if !failed.is_empty() {
+            app.error = Some(format!("Could not reopen: {}", failed.join("; ")));
+        }
+        if let Some(front) = restored.active {
+            app.active = app
+                .tabs
+                .iter()
+                .position(|t| same_folder(&t.path.to_string_lossy(), &front.to_string_lossy()))
+                .unwrap_or(0);
+        }
+        app.closed = app.backend.recently_closed();
+        let mut tasks = Vec::new();
+        // Dev aids: AM_OPEN=<folder> opens that folder as a tab at start; AM_OPEN2=<folder> a
+        // second one; AM_VIEW=queue|providers|newagent|open shows that screen first.
+        for var in ["AM_OPEN", "AM_OPEN2"] {
+            if let Some(p) = std::env::var_os(var) {
+                tasks.push(Task::done(Message::OpenRecent(PathBuf::from(p))));
+            }
+        }
+        match std::env::var("AM_VIEW").as_deref() {
+            Ok("queue") => tasks.push(Task::done(Message::OpenQueue("api-dev".into()))),
+            Ok("providers") => tasks.push(Task::done(Message::Nav(Screen::Providers))),
+            Ok("newagent") => tasks.push(Task::done(Message::NewAgent)),
+            Ok("board") => tasks.push(Task::done(Message::Nav(Screen::Board))),
+            Ok("plan") => tasks.push(Task::done(Message::Nav(Screen::Plan))),
+            Ok("card") => tasks.push(Task::done(Message::BoardSelectOpen("APP-18".into()))),
+            Ok("ask") => tasks.push(Task::done(Message::Nav(Screen::Ask))),
+            Ok("eventlog") => tasks.push(Task::done(Message::Nav(Screen::EventLog))),
+            Ok("fleet") => tasks.push(Task::done(Message::Nav(Screen::Fleet))),
+            Ok("chat") => tasks.push(Task::done(Message::Nav(Screen::Chat))),
+            Ok("activity") => {
+                tasks.push(Task::done(Message::OpenDetail("api-dev".into())));
+                tasks.push(Task::done(Message::DetailTab(DetailTab::Activity)));
+            }
+            Ok("automations") => tasks.push(Task::done(Message::Nav(Screen::Automations))),
+            Ok("meetings") => tasks.push(Task::done(Message::Nav(Screen::Meetings))),
+            Ok("media") => tasks.push(Task::done(Message::Nav(Screen::Media))),
+            Ok("connections") => tasks.push(Task::done(Message::Nav(Screen::Connections))),
+            Ok("guardrails") => tasks.push(Task::done(Message::Nav(Screen::Guardrails))),
+            Ok("newcard") => {
+                tasks.push(Task::done(Message::Nav(Screen::Board)));
+                tasks.push(Task::done(Message::NewCardOpen));
+            }
+            Ok("open") => tasks.push(Task::done(Message::OpenFolderDialog)),
+            _ => {}
+        }
+        let task = Task::batch(tasks);
+        (app, task)
+    }
+
+    pub fn title(&self, win: iced::window::Id) -> String {
+        if self.usage_win == Some(win) {
+            return "Usage · Agent Monitor".to_string();
+        }
+        if let Some(p) = self.popout.as_ref().filter(|p| p.win == win) {
+            let name = self.agent(&p.agent).map_or(p.agent.as_str(), |a| &a.name);
+            return format!("{name} — terminal · Agent Monitor");
+        }
+        match self.tabs.get(self.active) {
+            Some(t) => format!(
+                "{} — Agent Monitor {}",
+                t.name,
+                screens::about::title_version()
+            ),
+            None => format!("Agent Monitor {}", screens::about::title_version()),
+        }
+    }
+
+    pub fn theme(&self, _win: iced::window::Id) -> Theme {
+        self.t.iced_theme()
+    }
+
+    pub fn agent(&self, id: &str) -> Option<&AgentInfo> {
+        self.floor.as_ref()?.agents.iter().find(|a| a.id == id)
+    }
+
+    pub fn provider(&self, p: Provider) -> Option<&ProviderInfo> {
+        self.providers.iter().find(|x| x.cfg.provider == p)
+    }
+
+    pub fn active_floor_id(&self) -> Option<FloorId> {
+        self.tabs.get(self.active).and_then(|t| t.id)
+    }
+
+    /// Snapshot of tab `i` (the active one lives in `self.floor`).
+    pub fn tab_snapshot(&self, i: usize) -> Option<&FloorSnapshot> {
+        if i == self.active {
+            self.floor.as_ref()
+        } else {
+            self.tabs.get(i)?.snap.as_ref()
+        }
+    }
+
+    fn send(&mut self, cmd: EngineCommand) {
+        if let Some(id) = self.active_floor_id() {
+            self.backend.send(id, cmd);
+        }
+    }
+
+    fn term_input(&mut self, agent: String, bytes: Vec<u8>) {
+        if let Some(id) = self.active_floor_id() {
+            self.backend.term_input(id, &agent, bytes);
+        }
+    }
+
+    fn term_resize(&mut self, agent: String, cols: u16, rows: u16) {
+        if let Some(id) = self.active_floor_id() {
+            self.backend.term_resize(id, &agent, cols, rows);
+        }
+    }
+
+    fn watch_terminal(&mut self, agent: Option<String>) {
+        if let Some(id) = self.active_floor_id() {
+            self.backend.watch_terminal(id, agent);
+        }
+    }
+
+    fn read_fleet(&mut self) {
+        if let Some(id) = self.active_floor_id() {
+            self.backend.read_fleet(id);
+        }
+    }
+
+    fn request_log(&mut self, all: bool) {
+        if let Some(id) = self.active_floor_id() {
+            self.backend.read_log(id, all);
+        }
+    }
+
+    /// Ask the engine for the active floor's event log (shown on the Event log screen).
+    fn read_log(&mut self) {
+        let all = self.log_ui.range == screens::eventlog::LogRange::All;
+        self.request_log(all);
+    }
+
+    /// Search hits in the watched terminal for the open search bar.
+    pub fn term_matches(&self) -> Vec<term::Match> {
+        let snap = self.selected.as_ref().and_then(|a| self.terms.get(a));
+        match snap {
+            Some(s) if self.term_find.open => term::find_matches(s, &self.term_find.query),
+            _ => vec![],
+        }
+    }
+
+    fn select(&mut self, id: Option<String>) {
+        if self.selected != id {
+            self.selected = id.clone();
+            self.watch_terminal(id);
+            if let Some(id) = self.selected.clone() {
+                self.ensure_prompt_history(&id);
+                // The popped-out agent keeps the size of its own window.
+                let (cols, rows) = match &self.popout {
+                    Some(p) if p.agent == id => p.grid,
+                    _ => self.term_grid,
+                };
+                self.term_resize(id, cols, rows);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- tabs
+
+    /// The engine saves the tabs itself; the UI only re-reads the recently closed list.
+    fn refresh_closed(&mut self) {
+        self.closed = self.backend.recently_closed();
+    }
+
+    fn tab_index(&self, key: TabKey) -> Option<usize> {
+        self.tabs.iter().position(|t| t.key == key)
+    }
+
+    fn remove_tab_silently(&mut self, key: TabKey) {
+        if let Some(i) = self.tab_index(key) {
+            let was_active = i == self.active;
+            self.tabs.remove(i);
+            if self.tabs.is_empty() {
+                self.floor = None;
+                self.active = 0;
+                self.reset_view();
+            } else if was_active {
+                self.active = i.min(self.tabs.len() - 1);
+                self.floor = self.tabs[self.active].snap.take();
+                self.restore_view(self.active);
+            } else if i < self.active {
+                self.active -= 1;
+            }
+            self.refresh_closed();
+        }
+    }
+
+    fn reset_view(&mut self) {
+        self.selected = None;
+        self.terms.clear();
+        self.screen = Screen::Agents;
+        self.detail_tab = DetailTab::Terminal;
+        self.term_focused = false;
+    }
+
+    fn save_view(&mut self) {
+        if let Some(t) = self.tabs.get_mut(self.active) {
+            t.screen = self.screen.clone();
+            t.selected = self.selected.clone();
+            t.detail_tab = self.detail_tab;
+            t.snap = self.floor.take();
+        }
+    }
+
+    fn restore_view(&mut self, i: usize) {
+        self.terms.clear();
+        self.term_focused = false;
+        let t = &self.tabs[i];
+        self.screen = t.screen.clone();
+        self.detail_tab = t.detail_tab;
+        self.selected = t.selected.clone();
+        // Ask the floor for its terminal again.
+        if let (Some(id), Some(agent)) = (t.id, self.selected.clone()) {
+            let (cols, rows) = self.term_grid;
+            self.backend.watch_terminal(id, Some(agent.clone()));
+            self.backend.term_resize(id, &agent, cols, rows);
+            self.ensure_prompt_history(&agent);
+        }
+    }
+
+    fn activate(&mut self, i: usize) {
+        if i >= self.tabs.len() || i == self.active {
+            return;
+        }
+        self.save_view();
+        self.active = i;
+        self.floor = self.tabs[i].snap.take();
+        self.restore_view(i);
+        self.tab_menu = None;
+        if let Some(id) = self.tabs[i].id {
+            self.backend.activate_floor(id);
+        }
+    }
+
+    /// Open `path` as a tab, or bring the tab that already shows it to the front.
+    fn open_path(&mut self, path: PathBuf) {
+        let canon = |p: &PathBuf| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+        let want = canon(&path);
+        if let Some(i) = self.tabs.iter().position(|t| canon(&t.path) == want) {
+            self.activate(i);
+            return;
+        }
+        if !path.is_dir() {
+            self.error = Some(format!("Folder not found: {}", path.display()));
+            return;
+        }
+        if self.tabs.len() >= MAX_TABS {
+            self.error = Some(format!(
+                "{MAX_TABS} tabs are open (the limit). Close a tab first."
+            ));
+            return;
+        }
+        let id = match self.backend.open_floor(path.clone()) {
+            Ok(id) => id,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
+        let key = self.next_key;
+        self.next_key += 1;
+        if !self.tabs.is_empty() {
+            self.save_view();
+        }
+        let mut tab = Tab::new(key, path.clone());
+        tab.id = Some(id);
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+        self.reset_view();
+        self.closed.retain(|c| *c != path);
+        self.recent = self.backend.recent_folders();
+        self.tab_menu = None;
+        self.refresh_closed();
+    }
+
+    fn running_in(&self, i: usize) -> usize {
+        self.tab_snapshot(i).map_or(0, |f| {
+            f.agents
+                .iter()
+                .filter(|a| a.state == AgentState::Active)
+                .count()
+        })
+    }
+
+    fn request_close(&mut self, key: TabKey) {
+        let Some(i) = self.tab_index(key) else { return };
+        if self.records_in(i) {
+            self.modal = Some(Modal::CloseRecording(key));
+        } else if self.running_in(i) > 0 {
+            self.modal = Some(Modal::CloseTab(key));
+        } else {
+            self.close_tab(key);
+        }
+    }
+
+    fn close_tab(&mut self, key: TabKey) {
+        let Some(i) = self.tab_index(key) else { return };
+        if let Some(id) = self.tabs[i].id {
+            self.backend.close_floor(id);
+        }
+        let path = self.tabs[i].path.clone();
+        self.closed.retain(|c| *c != path);
+        self.closed.insert(0, path);
+        self.closed.truncate(10);
+        if i != self.active {
+            // The front tab stays in front; only drop the other one.
+            self.tabs.remove(i);
+            if i < self.active {
+                self.active -= 1;
+            }
+            self.refresh_closed();
+        } else {
+            self.remove_tab_silently(key);
+        }
+        self.recent = self.backend.recent_folders();
+    }
+
+    fn apply_floor(&mut self, fid: FloorId, snap: FloorSnapshot) {
+        let Some(i) = self.tabs.iter().position(|t| t.id == Some(fid)) else {
+            return;
+        };
+        self.tabs[i].ready = true;
+        if i != self.active {
+            self.tabs[i].snap = Some(snap);
+            return;
+        }
+        let keep = self
+            .selected
+            .as_ref()
+            .is_some_and(|s| snap.agents.iter().any(|a| &a.id == s));
+        let first = snap
+            .agents
+            .iter()
+            .find(|a| a.kind == AgentKind::Lead)
+            .map(|a| a.id.clone());
+        self.floor = Some(snap);
+        if !keep {
+            self.selected = None;
+            self.select(first);
+        }
+        if let Screen::Detail(id) = &self.screen {
+            if self.agent(id).is_none() {
+                self.screen = Screen::Agents;
+            }
+        }
+    }
+
+    /// The agent whose detail screen is open.
+    pub fn detail_agent(&self) -> Option<String> {
+        match &self.screen {
+            Screen::Detail(id) => Some(id.clone()),
+            _ => None,
+        }
+    }
+
+    /// The engine says where the clear is; the dialog shows that (M4-R3, R4.5).
+    fn apply_clear(&mut self, agent: &str, stage: ClearStep, result: Option<String>) {
+        let Some(Modal::Clear(c)) = &self.modal else {
+            return;
+        };
+        if c.agent != agent {
+            return;
+        }
+        let ClearPhase::Running {
+            since,
+            ctx_before,
+            result: old,
+            ..
+        } = &c.phase
+        else {
+            return;
+        };
+        let (since, ctx_before) = (*since, *ctx_before);
+        let result = result.or_else(|| old.clone());
+        if stage == ClearStep::Done {
+            let after = self.agent(agent).and_then(|a| a.context_pct);
+            if let Some(Modal::Clear(c)) = &mut self.modal {
+                c.phase = ClearPhase::Done {
+                    ctx_before,
+                    ctx_after: after,
+                    result,
+                };
+            }
+            self.send(EngineCommand::ReadMemory(agent.to_owned()));
+        } else if let Some(Modal::Clear(c)) = &mut self.modal {
+            c.phase = ClearPhase::Running {
+                since,
+                ctx_before,
+                stage,
+                result,
+            };
+        }
+    }
+
+    fn apply_providers(&mut self, list: Vec<ProviderInfo>) {
+        self.providers = list;
+        self.skip = self.backend.skip_settings();
+        self.ignore_limit = self.backend.ignore_limit_settings();
+        if self.prov_ui.draft.is_none() {
+            self.sync_prov_editors();
+        }
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.update_main(message);
+        self.activity_sync();
+        match self.popout_sync() {
+            Some(close) => Task::batch([task, close]),
+            None => task,
+        }
+    }
+
+    fn update_main(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Tick => self.update_tick(message),
+            Message::ToggleTheme
+            | Message::Nav(..)
+            | Message::Escape
+            | Message::PickFolder
+            | Message::FolderPicked(..)
+            | Message::OpenRecent(..)
+            | Message::ForgetRecent(..)
+            | Message::Recheck
+            | Message::TabPress(..)
+            | Message::TabEnter(..)
+            | Message::DragEnd
+            | Message::TabClose(..)
+            | Message::CloseTabConfirmed(..)
+            | Message::CloseActiveTab
+            | Message::CycleTab(..)
+            | Message::TabMenu(..)
+            | Message::OpenFolderDialog
+            | Message::OpenFolderPath(..)
+            | Message::OpenFolderBrowse
+            | Message::OpenFolderPicked(..)
+            | Message::OpenFolderGo(..)
+            | Message::ReopenClosed(..)
+            | Message::ReopenLast
+            | Message::WindowResized(..) => self.update_nav(message),
+            Message::SelectAgent(..)
+            | Message::OpenDetail(..)
+            | Message::OpenQueue(..)
+            | Message::SetFilter(..)
+            | Message::FilterText(..)
+            | Message::ToggleArchived
+            | Message::PaneResized(..)
+            | Message::Archive(..)
+            | Message::Restore(..)
+            | Message::Remove(..)
+            | Message::RemoveGo
+            | Message::Restart(..)
+            | Message::Clear(..)
+            | Message::ClearGo
+            | Message::ClearClose
+            | Message::ClearOpenHandoff => self.update_floor(message),
+            Message::MemFile(..)
+            | Message::MemSource(..)
+            | Message::MemSearch(..)
+            | Message::MemCompact(..)
+            | Message::MemRefresh(..)
+            | Message::MemCapOpen
+            | Message::MemCapEdit(..)
+            | Message::MemCapSave
+            | Message::SkillPath(..)
+            | Message::SkillBrowse
+            | Message::SkillPicked(..)
+            | Message::SkillInstall(..)
+            | Message::SkillSelect(..)
+            | Message::SkillRemoveAsk(..)
+            | Message::SkillRemove(..)
+            | Message::StopTemp(..) => self.update_memory(message),
+            Message::NewAgent
+            | Message::EditAgent(..)
+            | Message::Form(..)
+            | Message::OpenCompose(..)
+            | Message::CloseModal
+            | Message::DetailTab(..)
+            | Message::MsgDir(..)
+            | Message::MsgSearch(..)
+            | Message::MsgAct(..)
+            | Message::SelectMsg(..) => self.update_detail(message),
+            Message::Composer(m) => self.update_composer(m),
+            Message::OpenLink(u) => {
+                crate::app::update::open_link(&u);
+                Task::none()
+            }
+            Message::Chat(m) => self.update_chat(m),
+            Message::Activity(m) => self.update_activity(m),
+            Message::Auto(m) => self.update_auto(m),
+            Message::Media(m) => self.update_media(m),
+            Message::Voice(m) => self.update_voice(m),
+            Message::WindowResizedIn(..)
+            | Message::WindowFocusIn(..)
+            | Message::CloseRequested(..)
+            | Message::MainOpened
+            | Message::TermDockSet(..)
+            | Message::TermPopOut(..)
+            | Message::TermDockBack
+            | Message::PopOpened
+            | Message::UsageOpen
+            | Message::UsageClose
+            | Message::UsageOpened
+            | Message::ComposerResizeStart
+            | Message::ComposerResizeMove(..)
+            | Message::ComposerResizeReset
+            | Message::PopKey(..)
+            | Message::PopFocus(..)
+            | Message::PopResized { .. }
+            | Message::PopPaste
+            | Message::PopPasteText(..) => self.update_popout(message),
+            Message::WindowFocus(on) => {
+                self.chat_ui.focused = on;
+                if !on {
+                    // F16.8d: the recording stops and what was said is transcribed.
+                    self.voice_stop();
+                }
+                if on {
+                    self.chat_mark_visible();
+                }
+                Task::none()
+            }
+            Message::QueueEditStart { .. }
+            | Message::QueueEditAction(..)
+            | Message::QueueEditSave
+            | Message::QueueEditRemoveAtt(..)
+            | Message::QueueEditCancel
+            | Message::QueueEditPickFiles
+            | Message::QueueEditPicked(..)
+            | Message::QueueEditPickFolder
+            | Message::QueueEditPickedFolder(..)
+            | Message::QueueItemOp { .. }
+            | Message::QueuePauseToggle(..)
+            | Message::QueueHistory
+            | Message::QueueCopy { .. } => self.update_queue(message),
+            Message::BoardSelect(..)
+            | Message::BoardSelectOpen(..)
+            | Message::BoardMove { .. }
+            | Message::BoardWho(..)
+            | Message::BoardFilter(..)
+            | Message::BoardShowDone
+            | Message::BoardAssignee { .. }
+            | Message::BoardPriority { .. }
+            | Message::BoardTitle(..)
+            | Message::BoardDeps(..)
+            | Message::BoardDepsSave
+            | Message::BoardTitleSave
+            | Message::NewCardOpen
+            | Message::NewCard(..)
+            | Message::PrefixOpen
+            | Message::PrefixEdit(..)
+            | Message::PrefixSave
+            | Message::PlanSource(..)
+            | Message::AskOpen { .. }
+            | Message::AskSearch(..)
+            | Message::AskOption(..)
+            | Message::AskQuick(..)
+            | Message::AskEditor(..)
+            | Message::AskSend
+            | Message::AskResend { .. }
+            | Message::Retry(..) => self.update_board(message),
+            Message::ProvSelect(..)
+            | Message::ProvEdit(..)
+            | Message::ProvEnvEdit(..)
+            | Message::ProvSave
+            | Message::ProvDiscard
+            | Message::ProvReset
+            | Message::TrustFolders(..)
+            | Message::QueueContinueOnFailure(..)
+            | Message::Prov(..)
+            | Message::SkipToggle(..)
+            | Message::SkipAll(..)
+            | Message::IgnoreLimitToggle(..)
+            | Message::SetTempsAllowed(..)
+            | Message::CapStep(..)
+            | Message::StartHeld(..)
+            | Message::DiscardHeld(..) => self.update_settings(message),
+            Message::TermKey(..)
+            | Message::TermFocus(..)
+            | Message::TermResized { .. }
+            | Message::TermPaste
+            | Message::PasteText(..)
+            | Message::TermCopy(..)
+            | Message::TermFindOpen
+            | Message::TermFindClose
+            | Message::TermFindQuery(..)
+            | Message::TermFindStep(..)
+            | Message::TermOpen(..)
+            | Message::TermClose => self.update_terminal(message),
+            Message::FleetLive(..)
+            | Message::FleetSort(..)
+            | Message::FleetJson
+            | Message::GuardDraft(..)
+            | Message::GuardCommit(..)
+            | Message::GuardStep(..)
+            | Message::Guard(..)
+            | Message::ResumeAsk(..)
+            | Message::ResumeNow(..)
+            | Message::ResumeRaise(..)
+            | Message::LogGuardrails
+            | Message::LogQuery(..)
+            | Message::LogAgent(..)
+            | Message::LogRange(..)
+            | Message::LogKind(..)
+            | Message::LogGroup(..)
+            | Message::LogReset
+            | Message::LogTail(..)
+            | Message::LogSelect(..)
+            | Message::LogScrolled(..)
+            | Message::LogShowNew
+            | Message::LogCopy(..)
+            | Message::LogExport
+            | Message::LogExported(..)
+            | Message::DismissError => self.update_monitor(message),
+            Message::Fault(m) => self.update_fault(m),
+            Message::WinMaximized(..)
+            | Message::WinPosition(..)
+            | Message::OpenDataFolder(..)
+            | Message::OpenAbout => self.update_window(message),
+            Message::Shortcut(..) | Message::JumpQuery(..) | Message::JumpGo(..) => {
+                self.update_shortcut(message)
+            }
+        }
+    }
+
+    fn update_form(&mut self, m: FormMsg) -> Task<Message> {
+        // Messages that do not need the form borrowed first.
+        match &m {
+            FormMsg::Recheck => {
+                self.backend.provider_cmd(ProviderCmd::CheckAll);
+                return Task::none();
+            }
+            FormMsg::LoginTerminal(p) => {
+                self.backend.provider_cmd(ProviderCmd::LoginInTerminal(*p));
+                return Task::none();
+            }
+            FormMsg::OpenProviders => {
+                self.modal = None;
+                self.screen = Screen::Providers;
+                return Task::none();
+            }
+            FormMsg::ConfirmBack => {
+                if let Some(Modal::EditConfirm(c)) = self.modal.take() {
+                    self.modal = Some(Modal::Form(Box::new(c.form)));
+                }
+                return Task::none();
+            }
+            FormMsg::ConfirmLater | FormMsg::ConfirmRestart => {
+                if let Some(Modal::EditConfirm(c)) = self.modal.take() {
+                    let id = c.spec.id.clone();
+                    self.send(crate::cmd::update_agent(&c.spec));
+                    if matches!(m, FormMsg::ConfirmRestart) {
+                        self.restart_pending.remove(&id);
+                        self.send(EngineCommand::RestartAgent(id));
+                    } else {
+                        self.restart_pending.insert(id);
+                    }
+                }
+                return Task::none();
+            }
+            _ => {}
+        }
+        let providers = self.providers.clone();
+        let Some(Modal::Form(form)) = &mut self.modal else {
+            return Task::none();
+        };
+        match m {
+            FormMsg::Name(s) => form.set_name(s),
+            FormMsg::Id(s) => form.set_id(s),
+            FormMsg::Cwd(s) => form.cwd = s,
+            FormMsg::Browse => {
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Working folder")
+                            .pick_folder()
+                            .await
+                            .map(|h| h.path().to_path_buf())
+                    },
+                    |p| Message::Form(FormMsg::Picked(p)),
+                );
+            }
+            FormMsg::Picked(p) => {
+                if let Some(p) = p {
+                    form.cwd = p.display().to_string();
+                }
+            }
+            FormMsg::Provider(p) => form.set_provider(p, &providers),
+            FormMsg::Model(s) => form.model = s,
+            FormMsg::Role(s) => form.role = s,
+            FormMsg::Goal(a) => form.goal.perform(a),
+            FormMsg::Permission(p) => form.permission = p,
+            FormMsg::SkipOverride(o) => form.skip_override = o,
+            FormMsg::StartNow(b) => form.start_now = b,
+            FormMsg::ArchiveAgent => {
+                if let Some(id) = form.editing.clone() {
+                    self.modal = None;
+                    self.send(EngineCommand::ArchiveAgent(id));
+                }
+            }
+            FormMsg::Submit => {
+                let existing: Vec<String> = self
+                    .floor
+                    .as_ref()
+                    .map(|f| f.agents.iter().map(|a| a.id.clone()).collect())
+                    .unwrap_or_default();
+                form.show_errors = true;
+                if form.validate(&existing).is_empty() {
+                    let mut spec = form.spec();
+                    let editing = form.editing.is_some();
+                    // Not logged in: the agent is saved but not started (plan 3.7).
+                    let blocked = providers
+                        .iter()
+                        .find(|p| p.cfg.provider == spec.provider)
+                        .is_some_and(|p| !p.can_start());
+                    if blocked {
+                        spec.start_now = false;
+                    }
+                    let changes = self
+                        .floor
+                        .as_ref()
+                        .and_then(|f| f.agents.iter().find(|a| a.id == spec.id))
+                        .filter(|a| editing && !a.is_archived())
+                        .map(|a| form.restart_changes(a, &self.skip, &providers))
+                        .unwrap_or_default();
+                    if !changes.is_empty() {
+                        if let Some(Modal::Form(f)) = self.modal.take() {
+                            self.modal = Some(Modal::EditConfirm(Box::new(EditConfirm {
+                                form: *f,
+                                spec,
+                                changes,
+                            })));
+                        }
+                        return Task::none();
+                    }
+                    self.modal = None;
+                    self.send(if editing {
+                        crate::cmd::update_agent(&spec)
+                    } else {
+                        crate::cmd::create_agent(&spec)
+                    });
+                }
+            }
+            FormMsg::Recheck
+            | FormMsg::LoginTerminal(_)
+            | FormMsg::OpenProviders
+            | FormMsg::ConfirmBack
+            | FormMsg::ConfirmLater
+            | FormMsg::ConfirmRestart => {}
+        }
+        Task::none()
+    }
+
+    /// The question the Ask me screen shows now.
+    fn current_ask(&self) -> Option<&AskItem> {
+        self.ask_ui.current(&self.floor.as_ref()?.board)
+    }
+
+    /// Replace the depends-on list of the selected card with the keys typed in the draft.
+    fn save_deps(&mut self) {
+        let Some((card, text)) = self.board_ui.deps_draft.clone() else {
+            return;
+        };
+        let keys: Vec<String> = text
+            .split([',', ' '])
+            .map(|d| d.trim().to_uppercase())
+            .filter(|d| !d.is_empty())
+            .collect();
+        let bad = self.floor.as_ref().and_then(|f| {
+            keys.iter()
+                .find(|k| k.eq_ignore_ascii_case(&card) || f.board.card(k).is_none())
+                .cloned()
+        });
+        if let Some(k) = bad {
+            self.error = Some(format!(
+                "Cannot depend on {k}: the card must exist and differ from {card}."
+            ));
+            return;
+        }
+        self.board_ui.deps_draft = None;
+        self.send(crate::cmd::board_edit(card, None, None, None, Some(keys)));
+    }
+
+    fn update_new_card(&mut self, m: NewCardMsg) {
+        let Some(Modal::NewCard(c)) = &mut self.modal else {
+            return;
+        };
+        match m {
+            NewCardMsg::Title(s) => c.title = s,
+            NewCardMsg::Assignee(s) => c.assignee = s,
+            NewCardMsg::Priority(p) => c.priority = p,
+            NewCardMsg::Deps(s) => c.deps = s,
+            NewCardMsg::Status(s) => c.status = s,
+            NewCardMsg::Submit => {
+                c.show_errors = true;
+                let c = (**c).clone();
+                if c.error(self).is_none() {
+                    self.modal = None;
+                    let assignee =
+                        (c.assignee != screens::board::UNASSIGNED).then(|| c.assignee.clone());
+                    self.send(crate::cmd::board_create(
+                        c.title.trim().to_string(),
+                        c.status,
+                        assignee,
+                        Some(c.priority),
+                        c.dep_keys(),
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// Helper for tab-bar drag: a transparent mouse area that reports press and enter.
+pub fn tab_area<'a>(content: impl Into<Element<'a, Message>>, key: TabKey) -> Element<'a, Message> {
+    mouse_area(content)
+        .on_press(Message::TabPress(key))
+        .on_enter(Message::TabEnter(key))
+        .into()
+}

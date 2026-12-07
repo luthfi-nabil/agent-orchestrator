@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Automations — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m8.css">
+<style>
+  .au-tabs { flex: none; align-items: center; }
+  .au-tabs .say { margin-left: auto; font-size: var(--ts-sm); color: var(--text-muted); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="grow"></span>
+    <span class="stat"><span style="color:var(--state-active)">●</span><b>3</b> active</span>
+    <span class="stat">tokens today <b>395k</b></span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+  <nav class="sidebar" id="nav"></nav>
+
+  <main class="content">
+    <div class="au-page">
+      <div class="page-head" style="padding:var(--sp-3) var(--sp-4)">
+        <h1>Automations</h1>
+        <span class="faint small">Missions send a text to an agent on a timer. Webhooks turn a request to a local address into work. For <b>invoice-service</b> only.</span>
+        <span class="grow"></span>
+        <button class="btn" data-act="new-webhook">＋ New webhook</button>
+        <button class="btn primary" data-act="new-mission">＋ New mission</button>
+      </div>
+      <div class="au-setting" id="setting"></div>
+      <div id="banners"></div>
+      <div class="tabs au-tabs" id="tabs"></div>
+      <div class="au-main">
+        <div class="au-list" id="list"></div>
+        <aside class="au-detail" id="detail" hidden></aside>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="modal-layer" id="modal" hidden></div>
+
+<div class="mock-toolbar">
+  <span class="lbl">Scenario:</span>
+  <button class="btn sm on" data-sc="normal">App reopened · 2 pending</button><button class="btn sm" data-sc="nopending">Nothing pending</button>
+  <button class="btn sm" data-sc="none">No approval</button><button class="btn sm" data-sc="busy">Listener off · port in use</button>
+  <button class="btn sm" data-sc="cap">20 missions (the cap)</button><button class="btn sm" data-sc="empty">Empty</button>
+</div>
+
+<div class="mock-note"><span class="close">✕</span><b>S10 Automations (M8) · reviewer notes</b>
+  <ul>
+    <li>Click a row: the pane on the right shows its fields and the last 20 runs or calls. Row buttons work: Run now, Skip, the switch, ✎ edit, ✕ remove.</li>
+    <li>The setting at the top is per folder and kept outside the folder, so no agent can switch it.</li>
+    <li>A webhook's secret is hidden until Reveal (30 seconds). Copy works without showing it. Rotate asks first.</li>
+    <li>New mission: try "5 minutes" or "9 days" for the two schedule errors; scenario "20 missions" shows the cap.</li>
+    <li>Approval entries (Allow, Refuse) and held requests (Deliver, Drop) live in Ask me: see automations-states.html.</li>
+  </ul>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-automations.js"></script>
+<script>
+(function () {
+  var A = amAuto, $ = function (id) { return document.getElementById(id); };
+  var s = A.seed(), tab = 'missions', sel = null, form = null, say = '', shown = null, hideTimer = null;
+
+  function find(id) { return s.missions.concat(s.webhooks).filter(function (x) { return x.id === id; })[0]; }
+  function isMission(x) { return x && x.id.charAt(0) === 'm'; }
+  function note(t) { say = t; }
+  function hideSecret() { shown = null; clearTimeout(hideTimer); }
+
+  function render() {
+    var c = A.counts(s), ask = s.approval === 'ask';
+    $('nav').innerHTML = A.sidebar('automations', c.all);
+    $('setting').innerHTML = '<span class="label">When the orchestrator adds or changes one</span>' +
+      '<span class="seg"><button data-approval="ask"' + (ask ? ' class="on"' : '') + '>Ask me first</button><button data-approval="none"' + (ask ? '' : ' class="on"') + '>No approval</button></span>' +
+      '<span class="say">' + (ask ? '<b>Ask me first.</b> A new mission or webhook, or a change to what one does, waits for your yes in Ask me. What you add here is live at once.'
+        : '<b>No approval.</b> What the orchestrator adds or changes is live at once.' + (c.waiting ? ' What was already waiting still needs your answer.' : '')) +
+      ' <span class="faint">Kept outside the folder: no agent can switch it.</span></span>' +
+      (c.waiting ? '<span class="au-wait"><span class="tb auto">' + c.waiting + '</span>waiting for approval · <a href="ask-me.html">Open Ask me</a></span>' : '<span class="au-wait faint">nothing waiting for approval</span>');
+
+    var b = '';
+    if (s.listener === 'busy') b += '<div class="au-banner danger"><div class="bl"><span class="ico">!</span><span class="t"><b>The webhook listener is off: port ' + s.port + ' is in use by another program.</b> No webhook receives calls. The app does not pick another port, because your tunnel points at this one.</span><a class="btn sm" href="connections.html">Open Connections</a></div></div>';
+    var pend = s.missions.filter(function (m) { return A.mState(m) === 'pending'; });
+    if (pend.length) b += '<div class="au-banner"><div class="bl"><span class="ico">⏱</span><span class="t"><b>' + pend.length + ' mission' + (pend.length > 1 ? 's' : '') + ' came due while the app was closed.</b> Nothing was delivered. Run now delivers one run each; with no answer the next regular run goes out as usual.</span>' +
+        (pend.length > 1 ? '<button class="btn sm primary" data-act="run-all">Run all</button><button class="btn sm" data-act="skip-all">Skip all</button>' : '') + '</div>' +
+      pend.map(function (m) { return '<div class="bl"><span class="t"><b>' + A.esc(m.label) + '</b> → ' + A.who(m.to) + ' <span class="muted">· came due ' + m.pending.dueAt + ' · missed ' + m.pending.missed + ' · ' + A.sched(m.schedule) + '</span></span>' +
+        '<button class="btn sm primary" data-act="run" data-id="' + m.id + '">Run now</button><button class="btn sm" data-act="skip" data-id="' + m.id + '">Skip</button></div>'; }).join('') + '</div>';
+    $('banners').innerHTML = b;
+
+    $('tabs').innerHTML = '<button class="tab' + (tab === 'missions' ? ' active' : '') + '" data-t="missions">Missions <span class="faint xs">' + s.missions.length + ' of ' + A.CAP + '</span></button>' +
+      '<button class="tab' + (tab === 'webhooks' ? ' active' : '') + '" data-t="webhooks">Webhooks <span class="faint xs">' + s.webhooks.length + ' of ' + A.CAP + '</span></button>' +
+      '<span class="say">' + say + '</span>';
+
+    var list = tab === 'missions' ? s.missions : s.webhooks;
+    if (!list.length) {
+      $('list').innerHTML = tab === 'missions'
+        ? '<div class="empty"><span class="big">⏱</span><b style="color:var(--text)">No missions yet</b><span style="max-width:460px">A mission sends a text to an agent on a timer: every N minutes, hours or days, or on chosen weekdays at a set time. The orchestrator can also ask for one' + (s.approval === 'ask' ? '; you approve it in Ask me.' : '.') + '</span><button class="btn primary" data-act="new-mission">＋ New mission</button></div>'
+        : '<div class="empty"><span class="big">⇄</span><b style="color:var(--text)">No webhooks yet</b><span style="max-width:460px">A webhook is an address on this PC (127.0.0.1). Each request to it makes a card and puts work in an agent\'s queue. The listener stays off while no webhook is switched on.</span><button class="btn primary" data-act="new-webhook">＋ New webhook</button></div>';
+    } else $('list').innerHTML = tab === 'missions' ? A.missionTable(s, sel) : A.webhookTable(s, sel);
+
+    var x = find(sel), d = $('detail');
+    if (x && isMission(x) === (tab === 'missions')) { d.hidden = false; d.innerHTML = isMission(x) ? A.missionDetail(x) : A.webhookDetail(x, s, shown === x.id); }
+    else { d.hidden = true; d.innerHTML = ''; }
+
+    var m = $('modal');
+    if (form) { m.hidden = false; m.innerHTML = form.html(); } else { m.hidden = true; m.innerHTML = ''; }
+  }
+
+  function addRun(m, outcome) { m.runs.unshift({ at: 'today 11:20', outcome: outcome, detail: null }); m.runs = m.runs.slice(0, 20); }
+  function run(m) { m.pending = null; addRun(m, 'queued'); return 'One run of "' + m.label + '" is in ' + (m.to === 'temp' ? 'the temp spawner' : m.to + "'s queue") + '. The timetable is unchanged.'; }
+  function skip(m) { m.pending = null; addRun(m, 'skipped-by-user'); return '"' + m.label + '" skipped. Next run ' + m.nextDue + '.'; }
+  function missionForm(v, cap) { var st = { v: v, cap: cap }; return { kind: 'mission', st: st, html: function () { return A.missionForm(st); } }; }
+  function webhookForm(v, cap) { var st = { v: v, cap: cap }; return { kind: 'webhook', st: st, html: function () { return A.webhookForm(st); } }; }
+  function dialog(html) { return { kind: 'confirm', html: function () { return html; } }; }
+  function syncForm() { // keep what was typed before a redraw
+    var el = document.querySelector('#modal [data-form]'); if (!el || !form || !form.st) return;
+    if (form.kind === 'mission') A.readMission(el, form.st.v); else A.readWebhook(el, form.st.v);
+  }
+
+  function scenario(name) {
+    s = A.seed(); sel = null; form = null; say = ''; hideSecret(); tab = 'missions';
+    if (name === 'nopending') s.missions.forEach(function (m) { m.pending = null; });
+    if (name === 'none') s.approval = 'none';
+    if (name === 'busy') { s.listener = 'busy'; tab = 'webhooks'; sel = s.webhooks[0].id; }
+    if (name === 'empty') { s.missions = []; s.webhooks = []; s.listener = 'off'; }
+    if (name === 'cap') {
+      for (var i = s.missions.length; i < A.CAP; i++) s.missions.push({ id: 'm_cap' + i, label: 'Check ' + (i + 1), to: 'lead', body: 'Sample mission ' + (i + 1) + '.', schedule: { kind: 'interval', everyMinutes: 60 * (i - 4) },
+        enabled: true, approval: 'approved', createdBy: 'lead', nextDue: 'today 12:00', pending: null, runs: [] });
+      form = missionForm(A.newMission(), true);
+    }
+    document.querySelectorAll('.mock-toolbar [data-sc]').forEach(function (b) { b.classList.toggle('on', b.dataset.sc === name); });
+    render();
+  }
+
+  document.addEventListener('click', function (e) {
+    var t, x;
+    if ((t = e.target.closest('.mock-toolbar [data-sc]'))) { scenario(t.dataset.sc); return; }
+    if ((t = e.target.closest('[data-approval]'))) { s.approval = t.dataset.approval; note('Setting saved for this folder.'); render(); return; }
+    if ((t = e.target.closest('.tab[data-t]'))) { tab = t.dataset.t; sel = null; hideSecret(); note(''); render(); return; }
+    // form-only controls
+    if ((t = e.target.closest('#modal [data-kind]'))) { syncForm(); form.st.v.kind = t.dataset.kind; form.st.errors = null; render(); return; }
+    if ((t = e.target.closest('#modal [data-day]'))) { syncForm(); var d = +t.dataset.day, ds = form.st.v.days, i = ds.indexOf(d); if (i >= 0) ds.splice(i, 1); else ds.push(d); form.st.errors = null; render(); return; }
+
+    if ((t = e.target.closest('[data-act]'))) {
+      var act = t.dataset.act; x = find(t.dataset.id);
+      if (act === 'run') note(run(x));
+      else if (act === 'skip') note(skip(x));
+      else if (act === 'run-all') { var n = 0; s.missions.forEach(function (m) { if (m.pending) { run(m); n++; } }); note(n + ' runs delivered, one for each pending mission.'); }
+      else if (act === 'skip-all') { s.missions.forEach(function (m) { if (m.pending) skip(m); }); note('All pending missions skipped.'); }
+      else if (act === 'toggle') { x.enabled = !x.enabled; if (!x.enabled) x.pending = null; note('"' + (x.label || x.name) + '" switched ' + (x.enabled ? 'on' : 'off') + '. No restart needed.'); }
+      else if (act === 'new-mission') { tab = 'missions'; form = missionForm(A.newMission(), s.missions.length >= A.CAP); }
+      else if (act === 'new-webhook') { tab = 'webhooks'; form = webhookForm(A.newWebhook(), s.webhooks.length >= A.CAP); }
+      else if (act === 'edit') form = isMission(x) ? missionForm(A.fromMission(x)) : webhookForm(A.fromWebhook(x));
+      else if (act === 'remove') form = dialog(A.removeDialog(x, isMission(x) ? 'mission' : 'webhook'));
+      else if (act === 'remove-yes') { s.missions = s.missions.filter(function (m) { return m !== x; }); s.webhooks = s.webhooks.filter(function (w) { return w !== x; }); if (sel === x.id) sel = null; form = null; note('Removed.'); }
+      else if (act === 'cancel') form = null;
+      else if (act === 'close-detail') { sel = null; hideSecret(); }
+      else if (act === 'copy-url') note('Address copied: ' + A.url(x, s));
+      else if (act === 'copy-secret') note('Secret copied. It was not shown.');
+      else if (act === 'reveal') { if (shown === x.id) hideSecret(); else { hideSecret(); shown = x.id; hideTimer = setTimeout(function () { shown = null; render(); }, 30000); } }
+      else if (act === 'rotate') form = dialog(A.rotateDialog(x));
+      else if (act === 'rotate-yes') { form = null; hideSecret(); shown = x.id; hideTimer = setTimeout(function () { shown = null; render(); }, 30000); note('New secret made for "' + x.name + '". The old one now gets 401.'); }
+      else if (act === 'save-mission') {
+        syncForm(); var v = form.st.v, er = A.validateMission(v);
+        if (Object.keys(er).length) form.st.errors = er;
+        else {
+          var m = v.id ? find(v.id) : { id: 'm_' + Math.random().toString(16).slice(2, 8), approval: 'approved', createdBy: 'user', pending: null, runs: [] };
+          m.label = v.label; m.to = v.to; m.body = v.body; m.enabled = v.enabled; m.schedule = A.toSchedule(v);
+          m.nextDue = m.schedule.kind === 'weekly' ? 'the next listed day at ' + v.time : 'in ' + A.sched(m.schedule).replace('every ', '');
+          if (!v.id) s.missions.push(m);
+          sel = m.id; form = null; note('"' + m.label + '" saved and live.');
+        }
+      }
+      else if (act === 'save-webhook') {
+        syncForm(); var wv = form.st.v, we = A.validateWebhook(wv);
+        if (Object.keys(we).length) form.st.errors = we;
+        else {
+          var w = wv.id ? find(wv.id) : { id: 'wh_' + Math.random().toString(16).slice(2, 14), enabled: true, approval: 'approved', createdBy: 'user', calls: [] };
+          w.name = wv.name; w.description = wv.description; w.to = wv.to; w.prompt = wv.prompt; w.auth = wv.auth; w.hold = wv.hold;
+          if (!wv.id) { s.webhooks.push(w); if (s.listener === 'off') s.listener = 'on'; }
+          sel = w.id; form = null; note(wv.id ? '"' + w.name + '" saved.' : '"' + w.name + '" added. Reveal or copy its secret in the pane on the right.');
+        }
+      }
+      render(); return;
+    }
+    if (e.target.closest('a')) return;
+    if ((t = e.target.closest('tr[data-row]'))) { if (sel !== t.dataset.row) hideSecret(); sel = t.dataset.row; render(); }
+  });
+  // a changed select or number redraws the form (hint under "Send to", the schedule in words)
+  document.addEventListener('change', function (e) {
+    if (e.target.closest && e.target.closest('#modal [data-form="mission"]') && e.target.matches('select, input[type=number], input[type=time]')) { syncForm(); form.st.errors = null; render(); }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

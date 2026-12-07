@@ -1,0 +1,176 @@
+//! The red recording bar and the questions around a running recording (milestone 10, M10-F03;
+//! mockup `meetings.html` `.mt-recbar`; criteria F18.9a, F18.3c). The bar sits under the tab bar,
+//! so it shows on every screen and every tab; it appears and goes with `MediaData::recording`.
+
+use iced::widget::{column, container, row};
+use iced::{Alignment, Length, Padding};
+
+use crate::app::{App, Message};
+use crate::media::*;
+use crate::theme::*;
+use crate::ui::*;
+
+fn m(x: MediaMsg) -> Message {
+    Message::Media(x)
+}
+
+/// Does the recording run in another tab than the one in front?
+pub fn elsewhere(app: &App, r: &RecInfo) -> bool {
+    match (r.floor, app.active_floor_id()) {
+        (Some(f), Some(a)) => f != a,
+        _ => r.tab != app.media_folder_name(),
+    }
+}
+
+fn level<'a>(t: &Tokens, who: &'static str, pct: u8, note: &'static str) -> El<'a> {
+    let mut r = row![label(who, TS_XS, t.text_muted), meter(t, pct, 70.0)]
+        .spacing(SP_1)
+        .align_y(Alignment::Center);
+    if !note.is_empty() {
+        r = r.push(label(note, TS_XS, t.text_faint));
+    }
+    r.into()
+}
+
+/// The bar, or `None` when nothing records (or the build has no recording).
+pub fn bar(app: &App) -> Option<El<'_>> {
+    let t = app.t;
+    let d = &app.media.data;
+    let r = d.recording.as_ref()?;
+    let (you, others) = d.levels;
+    let dot_on = app.ticks % 30 < 20;
+    let dot = label("●", TS_MD, if dot_on { t.danger } else { t.danger_weak });
+    let mut row_ = row![
+        dot,
+        bold("REC", TS_XS, t.danger),
+        bold(ellipsize(&r.title, 32), TS_MD, t.text),
+        label(r.what(), TS_SM, t.text_muted),
+    ]
+    .spacing(SP_3)
+    .align_y(Alignment::Center);
+    let away = elsewhere(app, r);
+    if away {
+        row_ = row_.push(tag(format!("in tab {}", r.tab), t.text_muted));
+    }
+    row_ = row_
+        .push(mono(clock(r.seconds), TS_MD, t.text))
+        .push(level(
+            &t,
+            "You",
+            if r.muted { 0 } else { you },
+            if r.muted { "muted" } else { "" },
+        ))
+        .push(level(&t, "Others", others, ""))
+        .push(grow());
+    if let Some(h) = &r.hint {
+        let (bad, text) = h.text();
+        let c = if bad { t.danger } else { t.warn };
+        row_ = row_.push(tag(format!("{} {text}", if bad { "!" } else { "▲" }), c));
+    }
+    if away {
+        row_ = row_.push(btn_sm(
+            &t,
+            "Go to the meeting",
+            Btn::Default,
+            Some(m(MediaMsg::GoToRecording)),
+        ));
+    }
+    row_ = row_
+        .push(btn_sm(
+            &t,
+            if r.muted {
+                "Microphone muted · Unmute"
+            } else {
+                "Mute microphone"
+            },
+            Btn::Default,
+            Some(m(MediaMsg::Mute)),
+        ))
+        .push(btn_sm(
+            &t,
+            "■ Stop",
+            Btn::Danger,
+            Some(m(MediaMsg::StopRecording)),
+        ));
+    let (bg, line) = (t.danger_weak, t.danger);
+    Some(
+        container(row_)
+            .padding(Padding::from([SP_1, SP_4]))
+            .width(Length::Fill)
+            .style(move |_| boxed(bg, line, 0.0))
+            .into(),
+    )
+}
+
+/// Closing a tab that records: stop and save first, or keep recording.
+pub fn close_dialog(app: &App, key: crate::app::TabKey) -> El<'_> {
+    let t = app.t;
+    let name = app
+        .tabs
+        .iter()
+        .find(|x| x.key == key)
+        .map_or(String::new(), |x| x.name.clone());
+    let (title, secs) = app
+        .media
+        .data
+        .recording
+        .as_ref()
+        .map_or((String::new(), 0), |r| (r.title.clone(), r.seconds));
+    let body = column![
+        label(format!("The tab {name} is recording \"{title}\" ({}).", clock(secs)), TS_MD, t.text),
+        label("• Stop and close: the recording is saved. The transcript is made when you open this folder again.", TS_SM, t.text_muted),
+        label("• Keep recording: the tab stays open.", TS_SM, t.text_muted),
+    ]
+    .spacing(SP_2);
+    let foot = row![
+        grow(),
+        btn(
+            &t,
+            "Keep recording",
+            Btn::Default,
+            Some(Message::CloseModal)
+        ),
+        btn(
+            &t,
+            "Stop recording and close",
+            Btn::Danger,
+            Some(m(MediaMsg::CloseTabStop(key)))
+        ),
+    ]
+    .spacing(SP_2);
+    crate::screens::tabs::dialog_frame(&t, &format!("Close {name}?"), body.into(), foot.into())
+}
+
+/// Closing the window while a recording runs.
+pub fn quit_dialog(app: &App) -> El<'_> {
+    let t = app.t;
+    let (title, secs) = app
+        .media
+        .data
+        .recording
+        .as_ref()
+        .map_or((String::new(), 0), |r| (r.title.clone(), r.seconds));
+    let body = column![
+        label(format!("A recording is running: \"{title}\" ({}).", clock(secs)), TS_MD, t.text),
+        label("• Stop and quit: the recording is saved. The transcript is made the next time you start the app.", TS_SM, t.text_muted),
+        label("• Keep recording: the window stays open.", TS_SM, t.text_muted),
+    ]
+    .spacing(SP_2);
+    let foot = row![
+        grow(),
+        btn(
+            &t,
+            "Keep recording",
+            Btn::Default,
+            Some(Message::CloseModal)
+        ),
+        btn(
+            &t,
+            "Stop recording and quit",
+            Btn::Danger,
+            Some(m(MediaMsg::QuitStop))
+        ),
+    ]
+    .spacing(SP_2);
+    crate::screens::tabs::dialog_frame(&t, "Quit Agent Monitor?", body.into(), foot.into())
+}

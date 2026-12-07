@@ -1,0 +1,570 @@
+//! Subscriptions and views of the window shell (moved out of `app.rs`, M9-F01).
+
+use super::*;
+use iced::widget::{button, column, container, row, stack, Space};
+
+impl App {
+    pub fn subscription(&self) -> Subscription<Message> {
+        let tick = iced::time::every(Duration::from_millis(66)).map(|_| Message::Tick);
+        let keys = iced::event::listen_with(|event, status, win| {
+            let free = status == iced::event::Status::Ignored;
+            match event {
+                iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                    if free {
+                        if let Some(s) = crate::shortcuts::parse(&key, modifiers) {
+                            return Some(Message::Shortcut(s));
+                        }
+                    }
+                    match key.as_ref() {
+                        keyboard::Key::Named(keyboard::key::Named::Escape) if free => {
+                            Some(Message::Escape)
+                        }
+                        // Tab shortcuts only when no text box or terminal took the key.
+                        keyboard::Key::Named(keyboard::key::Named::Tab)
+                            if modifiers.control() && free =>
+                        {
+                            Some(Message::CycleTab(!modifiers.shift()))
+                        }
+                        keyboard::Key::Character(c) if modifiers.control() && free => {
+                            match (c.to_lowercase().as_str(), modifiers.shift()) {
+                                ("t", false) => Some(Message::OpenFolderDialog),
+                                ("t", true) => Some(Message::ReopenLast),
+                                ("w", false) => Some(Message::CloseActiveTab),
+                                _ => crate::app::update::raw_key(&key, modifiers, free),
+                            }
+                        }
+                        _ => crate::app::update::raw_key(&key, modifiers, free),
+                    }
+                }
+                iced::Event::Keyboard(keyboard::Event::KeyReleased { key, modifiers, .. }) => {
+                    Some(Message::Voice(crate::voice::VoiceMsg::KeyUp {
+                        key,
+                        modifiers,
+                    }))
+                }
+                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                    iced::mouse::Button::Left,
+                )) => Some(Message::DragEnd),
+                iced::Event::Window(iced::window::Event::Focused) => {
+                    Some(Message::WindowFocusIn(win, true))
+                }
+                iced::Event::Window(iced::window::Event::Unfocused) => {
+                    Some(Message::WindowFocusIn(win, false))
+                }
+                iced::Event::Window(iced::window::Event::Resized(size)) => {
+                    Some(Message::WindowResizedIn(win, size))
+                }
+                iced::Event::Window(iced::window::Event::FileDropped(p)) => {
+                    Some(Message::Composer(crate::composer::ComposerMsg::Dropped(p)))
+                }
+                iced::Event::Window(iced::window::Event::FileHovered(_)) => Some(
+                    Message::Composer(crate::composer::ComposerMsg::DragOver(true)),
+                ),
+                iced::Event::Window(iced::window::Event::FilesHoveredLeft) => Some(
+                    Message::Composer(crate::composer::ComposerMsg::DragOver(false)),
+                ),
+                _ => None,
+            }
+        });
+        // The main window asks to quit (a recording asks first); the terminal window docks back.
+        let close = iced::window::close_requests().map(Message::CloseRequested);
+        Subscription::batch([tick, keys, close])
+    }
+
+    // ---------------------------------------------------------------- views
+
+    /// The daemon asks for one view per window: the terminal window or the main window.
+    pub fn view(&self, win: iced::window::Id) -> Element<'_, Message> {
+        if self.usage_win == Some(win) {
+            return screens::usage::window(self);
+        }
+        match self.popout.as_ref().filter(|p| p.win == win) {
+            Some(p) => screens::popout::window(self, p),
+            None => self.main_view(),
+        }
+    }
+
+    fn main_view(&self) -> Element<'_, Message> {
+        let t = self.t;
+        let base: Element<'_, Message> = if self.tabs.is_empty() {
+            screens::welcome::view(self)
+        } else {
+            self.shell()
+        };
+        let mut layers = stack![base];
+        if let Some(menu) = self.tab_menu {
+            layers = layers.push(screens::tabs::menu_layer(self, menu));
+        }
+        if let Some(modal) = &self.modal {
+            let dialog: Element<'_, Message> = match modal {
+                Modal::Resume(a) => screens::guard_m5::resume_dialog(self, a),
+                Modal::FleetJson => screens::fleet::json_dialog(self),
+                Modal::RemoveAgent { id, name } => screens::floor::remove_dialog(self, id, name),
+                Modal::Clear(c) => screens::memory::clear_dialog(self, c),
+                Modal::MemCap(v) => screens::memory::cap_dialog(self, v),
+                Modal::RemoveSkill(n) => screens::skills::remove_dialog(self, n),
+                Modal::Form(f) => screens::form::view(self, f),
+                Modal::EditConfirm(c) => screens::form::confirm_dialog(self, c),
+                Modal::OpenFolder(p) => screens::tabs::open_dialog(self, p),
+                Modal::CloseTab(key) => screens::tabs::close_dialog(self, *key),
+                Modal::CloseRecording(key) => screens::recbar::close_dialog(self, *key),
+                Modal::QuitRecording => screens::recbar::quit_dialog(self),
+                Modal::NewCard(c) => screens::board::new_card_dialog(self, c),
+                Modal::Prefix(p) => screens::board::prefix_dialog(self, p),
+                Modal::Shortcuts => screens::shortcuts::sheet(self),
+                Modal::Jump(q) => screens::shortcuts::jump(self, q),
+                Modal::About => screens::about::view(self),
+            };
+            let scrim = t.scrim;
+            layers = layers.push(iced::widget::opaque(
+                container(dialog)
+                    .center(Length::Fill)
+                    .padding(SP_6)
+                    .style(move |_| fill(scrim)),
+            ));
+        }
+        if let Some(o) = screens::composer::drag_overlay(self) {
+            layers = layers.push(o);
+        }
+        let bg = t.bg_app;
+        if self.faults.drawer {
+            layers = layers.push(screens::faults::drawer(self));
+        }
+        let mut root = column![];
+        if let Some(b) = screens::faults::stopped_banner(self) {
+            root = root.push(b);
+        }
+        if let Some(n) = screens::faults::recovery_notice(self) {
+            root = root.push(n);
+        }
+        root = root.push(container(layers).width(Length::Fill).height(Length::Fill));
+        if let Some(s) = screens::faults::strip(self) {
+            root = root.push(s);
+        }
+        if let Some(e) = &self.error {
+            root = root.push(
+                container(
+                    row![
+                        label(format!("⚠ {e}"), TS_SM, t.danger),
+                        grow(),
+                        btn_sm(&t, "Dismiss", Btn::Ghost, Some(Message::DismissError)),
+                    ]
+                    .align_y(Alignment::Center),
+                )
+                .padding(Padding::from([SP_2, SP_4]))
+                .width(Length::Fill)
+                .style(move |_| boxed(t.danger_weak, t.danger, 0.0)),
+            );
+        }
+        container(root)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| fill(bg))
+            .into()
+    }
+
+    fn shell(&self) -> Element<'_, Message> {
+        let t = self.t;
+        let body = row![
+            self.sidebar(),
+            container(Space::new())
+                .width(Length::Fixed(1.0))
+                .height(Length::Fill)
+                .style(move |_| fill(t.border)),
+            self.content_with_drawer(),
+        ];
+        let mut shell = column![
+            self.titlebar(),
+            hline(&t),
+            screens::tabs::bar(self),
+            hline(&t)
+        ];
+        if let Some(rec) = screens::recbar::bar(self) {
+            shell = shell.push(rec).push(hline(&t));
+        }
+        shell
+            .push(self.with_banner(body.height(Length::Fill).into()))
+            .into()
+    }
+
+    fn with_banner<'a>(&'a self, e: Element<'a, Message>) -> Element<'a, Message> {
+        match screens::guard_m5::banner(self) {
+            Some(b) => column![b, e].height(Length::Fill).into(),
+            None => e,
+        }
+    }
+
+    /// The screen, with the live terminal drawer docked under it when one is open.
+    fn content_with_drawer(&self) -> Element<'_, Message> {
+        let portion = if self.drawer.is_some() { 6 } else { 1 };
+        let body = container(self.content())
+            .width(Length::Fill)
+            .height(Length::FillPortion(portion));
+        match self.drawer.as_ref().and_then(|id| self.agent(id)) {
+            Some(a) => {
+                let t = self.t;
+                column![
+                    body,
+                    container(Space::new())
+                        .width(Length::Fill)
+                        .height(Length::Fixed(2.0))
+                        .style(move |_| fill(t.accent)),
+                    container(screens::floor::drawer(self, a))
+                        .width(Length::Fill)
+                        .height(Length::FillPortion(5)),
+                ]
+                .into()
+            }
+            None => body.into(),
+        }
+    }
+
+    fn titlebar(&self) -> Element<'_, Message> {
+        let t = self.t;
+        let floor = self.floor.as_ref();
+        let active = floor.map_or(0, |f| {
+            f.agents
+                .iter()
+                .filter(|a| a.state == AgentState::Active)
+                .count()
+        });
+        let idle = floor.map_or(0, |f| {
+            f.agents
+                .iter()
+                .filter(|a| a.state == AgentState::Idle)
+                .count()
+        });
+        let temps_running = floor.map_or(0, |f| {
+            f.agents
+                .iter()
+                .filter(|a| a.kind == AgentKind::Temp && !a.is_archived())
+                .count()
+        });
+        let cap = floor.map_or(0, |f| f.temps.cap);
+        let tokens = floor.map_or(0, |f| f.tokens_today);
+        let mark = container(label("AM", TS_XS, t.text_on_accent).font(UI_BOLD))
+            .width(Length::Fixed(20.0))
+            .height(Length::Fixed(20.0))
+            .center_x(Length::Fixed(20.0))
+            .center_y(Length::Fixed(20.0))
+            .style(move |_| boxed(t.accent, t.accent, R_SM));
+
+        let mut r = row![mark, bold("Agent Monitor", TS_MD, t.text), vsep(&t)]
+            .spacing(SP_2)
+            .align_y(Alignment::Center);
+        if let Some(f) = floor {
+            r = r.push(
+                container(
+                    row![
+                        label("▸", TS_SM, t.text_faint),
+                        label(f.folder_name.clone(), TS_SM, t.text),
+                        mono(
+                            ellipsize(&f.folder_path.display().to_string(), 48),
+                            TS_XS,
+                            t.text_faint
+                        ),
+                    ]
+                    .spacing(SP_2)
+                    .align_y(Alignment::Center),
+                )
+                .padding(Padding::from([0.0, SP_3]))
+                .height(Length::Fixed(28.0))
+                .align_y(Alignment::Center)
+                .style(move |_| boxed(t.bg_raised, t.border, R_MD)),
+            );
+        }
+        if let Some(m) = self.backend.mode_label() {
+            r = r.push(tag(m, t.warn));
+        }
+        let stat = |dot: iced::Color,
+                    pre: &'static str,
+                    n: String,
+                    post: &'static str|
+         -> Element<'_, Message> {
+            row![
+                label("●", TS_SM, dot),
+                label(pre, TS_SM, t.text_muted),
+                bold(n, TS_SM, t.text),
+                label(post, TS_SM, t.text_muted)
+            ]
+            .spacing(SP_1)
+            .align_y(Alignment::Center)
+            .into()
+        };
+        r = r
+            .push(grow())
+            .push(stat(t.state_active, "", active.to_string(), " active"))
+            .push(stat(t.state_idle, "", idle.to_string(), " idle"))
+            .push(stat(
+                t.kind_temp,
+                "temps ",
+                format!("{temps_running}/{cap}"),
+                "",
+            ))
+            .push(
+                row![
+                    label(
+                        format!(
+                            "counted · {}",
+                            floor.map(|f| f.guard.period.short()).unwrap_or("last 5 h")
+                        ),
+                        TS_SM,
+                        t.text_muted
+                    ),
+                    bold(
+                        fmt_tokens(floor.and_then(|f| f.guard.floor_used).unwrap_or(tokens)),
+                        TS_SM,
+                        t.text
+                    )
+                ]
+                .spacing(SP_1),
+            )
+            .push(vsep(&t))
+            .push(btn_sm(
+                &t,
+                "ⓘ",
+                Btn::Ghost,
+                Some(Message::Shortcut(crate::shortcuts::Shortcut::Sheet)),
+            ))
+            .push(btn_sm(&t, "About", Btn::Ghost, Some(Message::OpenAbout)))
+            .push(btn_sm(&t, "◐", Btn::Ghost, Some(Message::ToggleTheme)));
+        let bg = t.bg_surface;
+        container(r.spacing(SP_3))
+            .padding(Padding::from([0.0, SP_4]))
+            .height(Length::Fixed(H_TITLEBAR))
+            .width(Length::Fill)
+            .align_y(Alignment::Center)
+            .style(move |_| fill(bg))
+            .into()
+    }
+
+    fn sidebar(&self) -> Element<'_, Message> {
+        let t = self.t;
+        let floor = self.floor.as_ref();
+        let n_agents = floor.map_or(0, |f| f.agents.len());
+        let n_msgs = floor.map_or(0, |f| f.messages.len());
+        let on = |s: &Screen| match (&self.screen, s) {
+            (Screen::Detail(_), Screen::Agents) => true,
+            (a, b) => a == b,
+        };
+        let item = |glyph: &'static str,
+                    name: &'static str,
+                    side: Option<(String, bool)>,
+                    scr: Screen|
+         -> Element<'_, Message> {
+            let selected = on(&scr);
+            let kind = if selected { Btn::Selected } else { Btn::Ghost };
+            let mut r = row![
+                container(label(glyph, TS_MD, t.text_muted))
+                    .width(Length::Fixed(16.0))
+                    .center_x(Length::Fixed(16.0)),
+                label(name, TS_MD, if selected { t.text } else { t.text_muted }),
+                grow(),
+            ]
+            .spacing(SP_2)
+            .align_y(Alignment::Center);
+            if let Some((s, alert)) = side {
+                r = r.push(if alert {
+                    screens::tabs::pill(s, t.danger, t.danger_weak)
+                } else {
+                    label(s, TS_XS, t.text_faint).into()
+                });
+            }
+            button(vcenter(r))
+                .width(Length::Fill)
+                .height(Length::Fixed(34.0))
+                .padding(Padding::from([0.0, SP_3]))
+                .style(move |_, s| {
+                    let mut st = button_style(&t, kind, s);
+                    st.border.width = 0.0;
+                    st
+                })
+                .on_press(Message::Nav(scr))
+                .into()
+        };
+        let plain = |s: String| -> Option<(String, bool)> { Some((s, false)) };
+        let _later =
+            |glyph: &'static str, name: &'static str, ms: &'static str| -> Element<'_, Message> {
+                container(
+                    row![
+                        container(label(glyph, TS_MD, t.text_faint))
+                            .width(Length::Fixed(16.0))
+                            .center_x(Length::Fixed(16.0)),
+                        label(name, TS_MD, t.text_faint),
+                        grow(),
+                        tag(ms, t.text_faint),
+                    ]
+                    .spacing(SP_2)
+                    .align_y(Alignment::Center),
+                )
+                .height(Length::Fixed(34.0))
+                .padding(Padding::from([0.0, SP_3]))
+                .align_y(Alignment::Center)
+                .into()
+            };
+        let nav_label = |s: &'static str| -> Element<'_, Message> {
+            container(label(s.to_uppercase(), TS_XS, t.text_faint))
+                .padding(Padding {
+                    top: SP_3,
+                    right: SP_3,
+                    bottom: SP_1,
+                    left: SP_3,
+                })
+                .into()
+        };
+        let foot = floor.map(|f| {
+            column![
+                label("Floor", TS_XS, t.text_faint),
+                mono(".agentmonitor\\", TS_XS, t.text_faint),
+                row![
+                    label("Ticket prefix ", TS_XS, t.text_faint),
+                    mono(f.ticket_prefix.clone(), TS_XS, t.text_faint),
+                    btn_sm(&t, "edit", Btn::Ghost, Some(Message::PrefixOpen)),
+                ]
+                .spacing(SP_1)
+                .align_y(Alignment::Center),
+                vgap(SP_2),
+                btn_sm(&t, "Close tab", Btn::Ghost, Some(Message::CloseActiveTab)),
+            ]
+            .spacing(2)
+        });
+        let open_cards = floor.map_or(0, |f| {
+            f.board
+                .cards
+                .iter()
+                .filter(|c| c.status != CardStatus::Done)
+                .count()
+        });
+        let open_asks = floor.map_or(0, |f| f.board.open_asks());
+        let ask_side: Option<(String, bool)> =
+            (open_asks > 0).then(|| (format!("? {open_asks}"), true));
+        let not_logged_in = self
+            .providers
+            .iter()
+            .filter(|p| p.login == LoginState::NotLoggedIn)
+            .count();
+        let prov_side: Option<(String, bool)> =
+            (not_logged_in > 0).then(|| (format!("! {not_logged_in}"), true));
+        let tripped = floor.map_or(0, |f| {
+            f.guard.tripped().len() + f.guard.banner.iter().count()
+        });
+        let auto_n = self.auto_attention();
+        let auto_side: Option<(String, bool)> = (auto_n > 0).then(|| (format!("! {auto_n}"), true));
+        let media_side: Option<(String, bool)> = self
+            .media
+            .data
+            .recording
+            .as_ref()
+            .map(|r| (format!("● {}", crate::media::clock(r.seconds)), true));
+        let guard_side: Option<(String, bool)> =
+            (tripped > 0).then(|| (format!("! {tripped}"), true));
+        // Chat: the You count in the accent colour, Done reports muted (plan-m7 2.9).
+        let chat_item: Element<'_, Message> = {
+            let selected = self.screen == Screen::Chat;
+            let (you, rep) = floor.map_or((0, 0), |f| f.chat_unread);
+            let mut r = row![
+                container(label("✉", TS_MD, t.text_muted))
+                    .width(Length::Fixed(16.0))
+                    .center_x(Length::Fixed(16.0)),
+                label("Chat", TS_MD, if selected { t.text } else { t.text_muted }),
+                grow(),
+            ]
+            .spacing(SP_2)
+            .align_y(Alignment::Center);
+            if you > 0 {
+                r = r.push(screens::tabs::pill(
+                    you.to_string(),
+                    t.accent,
+                    t.accent_weak,
+                ));
+            }
+            if rep > 0 {
+                r = r.push(screens::tabs::pill(
+                    rep.to_string(),
+                    t.text_muted,
+                    t.bg_raised,
+                ));
+            }
+            let kind = if selected { Btn::Selected } else { Btn::Ghost };
+            button(vcenter(r))
+                .width(Length::Fill)
+                .height(Length::Fixed(34.0))
+                .padding(Padding::from([0.0, SP_3]))
+                .style(move |_, s| {
+                    let mut st = button_style(&t, kind, s);
+                    st.border.width = 0.0;
+                    st
+                })
+                .on_press(Message::Nav(Screen::Chat))
+                .into()
+        };
+        let mut col = column![
+            nav_label("Floor"),
+            item("▦", "Agents", plain(n_agents.to_string()), Screen::Agents),
+            chat_item,
+            item("▤", "Messages", plain(n_msgs.to_string()), Screen::Messages),
+            item("☰", "Board", plain(open_cards.to_string()), Screen::Board),
+            item("¶", "Plan", None, Screen::Plan),
+            item("?", "Ask me", ask_side, Screen::Ask),
+            nav_label("Control"),
+            item("⛨", "Guardrails", guard_side, Screen::Guardrails),
+            item("◉", "Fleet status", None, Screen::Fleet),
+            item("≡", "Event log", None, Screen::EventLog),
+            item("◉", "Meetings", media_side, Screen::Meetings),
+            item("⏱", "Automations", auto_side, Screen::Automations),
+            item("⇄", "Connections", None, Screen::Connections),
+            nav_label("Settings"),
+            item("⚙", "Providers", prov_side, Screen::Providers),
+            item("🎙", "Recording and speech", None, Screen::Media),
+            Space::new().height(Length::Fill),
+        ]
+        .spacing(2);
+        if let Some(f) = foot {
+            col = col.push(container(f).padding(SP_3));
+        }
+        let bg = t.bg_surface;
+        container(col)
+            .width(Length::Fixed(W_SIDEBAR))
+            .height(Length::Fill)
+            .padding(Padding::from([SP_3, SP_2]))
+            .style(move |_| fill(bg))
+            .into()
+    }
+
+    fn content(&self) -> Element<'_, Message> {
+        // Providers are app-wide: they show even while a floor is still starting.
+        if self.screen == Screen::Providers {
+            return screens::providers::view(self);
+        }
+        if self.screen == Screen::Media {
+            return screens::media::view(self);
+        }
+        if self.floor.is_none() {
+            let t = self.t;
+            let name = self
+                .tabs
+                .get(self.active)
+                .map(|t| t.name.clone())
+                .unwrap_or_default();
+            return container(label(format!("Starting {name}…"), TS_MD, t.text_faint))
+                .center(Length::Fill)
+                .into();
+        }
+        match &self.screen {
+            Screen::Agents => screens::floor::view(self),
+            Screen::Messages => screens::messages::floor_view(self),
+            Screen::Chat => screens::chat::view(self),
+            Screen::Guardrails => screens::guardrails::view(self),
+            Screen::Detail(id) => screens::detail::view(self, id),
+            Screen::Board => screens::board::view(self),
+            Screen::Plan => screens::plan::view(self),
+            Screen::Ask => screens::ask::view(self),
+            Screen::EventLog => screens::eventlog::view(self),
+            Screen::Fleet => screens::fleet::view(self),
+            Screen::Automations => screens::automations::view(self),
+            Screen::Connections => screens::connections::view(self),
+            Screen::Meetings => screens::meetings::view(self),
+            Screen::Providers | Screen::Media => unreachable!(),
+        }
+    }
+}

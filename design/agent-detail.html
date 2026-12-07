@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent detail — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  .detail { display: flex; flex-direction: column; height: 100%; min-height: 0; flex: 1 1 auto; border-left: 0; background: transparent; } /* M4: overrides the M3 board side-panel .detail rule */
+  .agent-head { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-4) var(--sp-6); background: var(--bg-surface); }
+  .agent-head .avatar { width: 40px; height: 40px; font-size: var(--ts-md); }
+  .stats { display: flex; gap: var(--sp-6); padding: 0 var(--sp-6) var(--sp-4); background: var(--bg-surface); }
+  .stats .s { display: flex; flex-direction: column; gap: 2px; }
+  .stats .s .k { font-size: var(--ts-xs); color: var(--text-faint); text-transform: uppercase; letter-spacing: .05em; }
+  .stats .s .v { font-variant-numeric: tabular-nums; }
+  .panels { flex: 1 1 auto; display: flex; min-height: 0; }
+  .tab-panel { flex: 1 1 auto; flex-direction: column; }
+  .msg-wrap { display: flex; flex: 1 1 auto; min-height: 0; }
+  .msg-list { width: 420px; flex: none; border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--bg-surface); }
+  .msg-list .scroll { overflow: auto; flex: 1; }
+  .msg-tools { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); }
+  .msg-detail { flex: 1; overflow: auto; padding: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
+  .dir { width: 18px; flex: none; text-align: center; color: var(--text-faint); padding-top: 1px; }
+  .li-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+  .li-top { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--ts-sm); }
+  .subject { color: var(--text-muted); }
+  .status { font-size: var(--ts-xs); }
+  .status.wait { color: var(--warn); } .status.fail { color: var(--danger); } .status.ok { color: var(--text-faint); }
+  .body-box { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-4); white-space: pre-wrap; line-height: 1.5; }
+  .json { background: var(--bg-sunken); color: var(--term-fg); font-family: var(--font-mono); font-size: var(--ts-sm); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md); white-space: pre; overflow: auto; }
+  .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--r-md); overflow: hidden; }
+  .seg button { height: 26px; padding: 0 var(--sp-2); border: 0; border-right: 1px solid var(--border); background: var(--bg-raised); color: var(--text-muted); font: inherit; font-size: var(--ts-sm); cursor: pointer; }
+  .seg button:last-child { border-right: 0; }
+  .seg button.on { background: var(--bg-selected); color: var(--text); }
+  .composer { border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--bg-surface); display: none; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); }
+  .composer.open { display: flex; }
+
+  .q-wrap { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+  .q-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-6); border-bottom: 1px solid var(--border); background: var(--bg-surface); }
+  #q-callout:empty, #mem-callout:empty { display: none; }
+  #q-callout { padding: var(--sp-3) var(--sp-6) 0; }
+  .q-now { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-6) 0 var(--sp-6); height: 40px; border-bottom: 1px solid var(--border); background: var(--bg-raised); }
+  .q-scroll { flex: 1 1 auto; overflow: auto; min-height: 0; }
+  .q-scroll .table td:first-child, .q-scroll .table th:first-child { padding-left: var(--sp-6); }
+  .q-prev { max-width: 0; }
+  .q-prev .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+  .q-prev .r { color: var(--danger); font-size: var(--ts-xs); white-space: normal; display: block; }
+  tr.q-failed td { background: var(--danger-weak); }
+  tr.q-edit td { height: auto; padding-top: var(--sp-2); padding-bottom: var(--sp-2); }
+  .q-acts { display: inline-flex; gap: 2px; justify-content: flex-end; width: 100%; }
+  .q-acts .btn.sm { padding: 0 6px; }
+  .q-hist { padding: var(--sp-3) 0; }
+  .q-hist summary { padding: 0 var(--sp-6); cursor: pointer; }
+  .q-add { border-top: 1px solid var(--border); background: var(--bg-surface); padding: var(--sp-3) var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-2); }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="grow"></span>
+    <span class="stat"><span style="color:var(--state-active)">●</span><b>3</b> active</span>
+    <span class="stat"><span style="color:var(--state-idle)">●</span><b>2</b> idle</span>
+    <span class="stat"><span style="color:var(--kind-temp)">●</span>temps <b>1/3</b></span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+
+  <nav class="sidebar">
+    <div class="nav-label">Floor</div>
+    <a class="nav-item active" href="floor.html"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">7</span></a>
+    <a class="nav-item" href="board.html"><span class="glyph">☰</span><span class="grow">Board</span><span class="faint xs">10</span></a>
+    <a class="nav-item" href="plan-board.html"><span class="glyph">¶</span><span class="grow">Plan</span></a>
+    <a class="nav-item" href="ask-me.html"><span class="glyph">?</span><span class="grow">Ask me</span><span class="tb ask" data-ask-count>? 3</span></a>
+    <div class="nav-label">Control</div>
+    <a class="nav-item" href="guardrails.html"><span class="glyph">⛨</span><span class="grow">Guardrails</span></a>
+    <a class="nav-item" href="fleet.html"><span class="glyph">◉</span><span class="grow">Fleet status</span></a>
+    <a class="nav-item" href="event-log.html"><span class="glyph">≡</span><span class="grow">Event log</span></a>
+    <a class="nav-item disabled"><span class="glyph">⏱</span><span class="grow">Automations</span><span class="tag ms">M8</span></a>
+    <a class="nav-item disabled"><span class="glyph">⇄</span><span class="grow">Connections</span><span class="tag ms">M8</span></a>
+    <div class="nav-label">Settings</div>
+    <a class="nav-item" href="providers.html"><span class="glyph">⚙</span><span class="grow">Providers</span><span class="tb fail">! 1</span></a>
+  </nav>
+
+  <main class="content">
+    <div class="detail">
+      <div class="row small" style="padding:var(--sp-3) var(--sp-6) 0;background:var(--bg-surface)">
+        <a href="floor.html">← Agents</a><span class="faint">/</span><span class="muted">api-dev</span>
+      </div>
+      <div class="agent-head">
+        <span class="avatar">AD</span>
+        <div class="col gap-1 grow">
+          <div class="row"><h1>api-dev</h1><span class="badge state-active" id="agent-badge"><span class="dot"></span>active · 14 min</span></div>
+          <span class="muted small" id="agent-sub">API Developer · Backend developer · Claude Code · sonnet-5.5 · permission: Ask</span>
+        </div>
+        <button class="btn" id="btn-msg">✉ Message</button>
+        <a class="btn" href="agent-form.html">Edit</a>
+        <button class="btn" id="btn-clear" title="Save a summary, then reset the context">Clear…</button>
+        <button class="btn">Restart</button>
+        <button class="btn danger">Archive</button>
+      </div>
+      <div class="stats">
+        <div class="s"><span class="k">Last tool</span><span class="v mono small">Bash · cargo test -p invoice-api</span></div>
+        <div class="s"><span class="k">Tokens</span><span class="v">96.1k</span></div>
+        <div class="s"><span class="k">Cost (estimate)</span><span class="v">$1.38</span></div>
+        <div class="s"><span class="k">Context</span><div class="meter"><div class="track" style="width:120px"><div class="fill warn" id="ctx-fill" style="width:71%"></div></div><span class="small" id="ctx-text">71% of 200k</span></div></div>
+        <div class="s"><span class="k">Working folder</span><span class="v mono small">D:\Projects\invoice-service</span></div>
+        <div class="s"><span class="k">Inbox</span><span class="v">1 waiting · 1 note</span></div>
+        <div class="s"><span class="k">Queue</span><span class="v"><a href="#queue" id="q-statcount" onclick="document.querySelector('.tab[data-tab=queue]').click()">4 waiting</a></span></div>
+        <div class="s"><span class="k">Brief</span><span class="v"><span class="pstat ok">confirmed · hook · 09:02</span></span></div>
+      </div>
+
+      <div class="tabs" data-tabs="agent">
+        <button class="tab active" data-tab="terminal">Terminal</button>
+        <button class="tab" data-tab="messages">Messages <span class="count">2</span></button>
+        <button class="tab" data-tab="queue">Queue <span class="qcount" id="q-tabcount">4</span></button>
+        <button class="tab" data-tab="memory">Memory <span class="faint xs" id="mem-tabsize">87%</span></button>
+        <button class="tab" data-tab="skills">Skills <span class="count" id="sk-tabcount">5</span></button>
+      </div>
+
+      <div class="panels">
+        <!-- TERMINAL TAB -->
+        <section class="tab-panel active" data-panel-group="agent" data-panel="terminal">
+          <div class="term-bar">
+            <span class="mono">claude --model sonnet-5.5 -c</span>
+            <span class="grow"></span>
+            <span class="faint xs">156×40 · scrollback 2 314 lines</span>
+            <button class="btn sm ghost">Jump to bottom</button>
+            <button class="btn sm ghost">Copy</button>
+          </div>
+<div class="terminal"><span class="c8">… scrollback …</span>
+
+<span class="c6">›</span> New messages (1): from <b>lead</b> · <span class="c6">request</span> · INV-14 "Invoice totals endpoint"
+  Body: Add GET /invoices/{id}/totals returning net, vat, gross. Round half-even.
+  Reply with done when tests pass.
+
+<span class="c15">●</span> I'll add the endpoint and tests.
+
+<span class="c5">⏺ Read</span>(src\routes\mod.rs)
+  <span class="c8">⎿ Read 64 lines</span>
+<span class="c5">⏺ Edit</span>(src\routes\totals.rs)
+  <span class="c8">⎿ Added 48 lines</span>
+<span class="c5">⏺ Edit</span>(src\totals.rs)
+  <span class="c8">⎿ Added 31 lines, removed 4 lines</span>
+
+<span class="c3">? Allow</span> Bash(cargo test -p invoice-api)?  <span class="c15">[y]</span> yes  <span class="c15">[a]</span> always  <span class="c15">[n]</span> no
+<span class="c6">></span> y
+
+<span class="c5">⏺ Bash</span>(cargo test -p invoice-api)
+  <span class="c8">⎿</span>    Compiling invoice-api v0.3.0
+      Finished test [unoptimized + debuginfo] target(s) in 6.81s
+  running 42 tests
+  test totals::rounds_half_even ... <span class="c2">ok</span>
+  test totals::sums_line_items ... <span class="c2">ok</span>
+  test routes::get_totals_404 ... <span class="c2">ok</span>
+  <span class="c8">… 39 more</span>
+  test result: <span class="c2">ok</span>. 42 passed; 0 failed
+
+<span class="c5">⏺ Write</span>(.agentmonitor\agents\api-dev\outbox\to-lead-inv14-done.json)
+  <span class="c8">⎿ Wrote 7 lines</span>
+
+<span class="c3">✻ Working…</span> <span class="c8">(esc to interrupt · 96.1k tokens)</span>
+<span class="c6">></span> <span class="cursor"></span></div>
+          <div class="term-foot"><span style="color:var(--accent)">● Focused — keys go to api-dev</span><span>Ctrl+Shift+C copy · Ctrl+Shift+V paste</span><span class="grow"></span><span>PTY pid 18310 · ConPTY · started 09:02</span></div>
+          <!-- COMPOSER (M6): under the terminal; the only box that sends to this agent -->
+          <div id="cmp-agent"></div>
+        </section>
+
+        <!-- MESSAGES TAB -->
+        <section class="tab-panel" data-panel-group="agent" data-panel="messages">
+          <div class="msg-wrap">
+            <div class="msg-list">
+              <div class="msg-tools">
+                <div class="seg" id="seg"><button class="on" data-f="all">All 8</button><button data-f="in">Inbox 5</button><button data-f="out">Sent 3</button></div>
+                <span class="grow"></span>
+                <input class="input" style="height:26px;width:130px;font-size:12px" placeholder="Work id or text">
+              </div>
+              <div class="scroll list" id="mlist"></div>
+            </div>
+            <div class="msg-detail" id="mdetail"></div>
+          </div>
+
+        </section>
+        <!-- QUEUE TAB (M2) -->
+        <section class="tab-panel" data-panel-group="agent" data-panel="queue">
+          <div class="q-wrap">
+            <div class="q-head">
+              <div class="col" style="gap:2px">
+                <div class="row"><h2>Queue</h2><span class="muted small" id="q-sum"></span></div>
+                <span class="small" id="q-status"></span>
+              </div>
+              <span class="grow"></span>
+              <div class="seg" id="q-scn" title="Mockup only: pick a scenario"><button class="on" data-s="normal">Normal</button><button data-s="paused">Paused</button><button data-s="failed">Failed item</button><button data-s="steer">Steer held</button></div>
+              <button class="btn" id="q-pause"></button>
+            </div>
+            <div id="q-callout"></div>
+            <div class="q-now">
+              <span class="faint xs" style="width:40px">NOW</span>
+              <span class="src user">user</span><span class="faint xs">prompt</span>
+              <span class="grow ellipsis small">Add GET /invoices/{id}/totals returning net, vat, gross. Round half-even…</span>
+              <span class="qstate delivered">delivered · confirmed by hook · turn running 14 min</span>
+            </div>
+            <div class="q-scroll">
+              <table class="table" id="q-table">
+                <thead><tr><th style="width:40px">#</th><th style="width:150px">Source</th><th>Preview</th><th style="width:70px">Age</th><th style="width:190px">State</th><th style="width:230px"></th></tr></thead>
+                <tbody id="q-body"></tbody>
+              </table>
+              <details class="q-hist">
+                <summary class="small muted">History · last 30 (delivered, failed and cancelled) · attachment copies are deleted when an item leaves this list</summary>
+                <table class="table"><tbody>
+                  <tr><td class="faint" style="width:40px">✓</td><td style="width:150px"><span class="src user">you</span> <span class="tag steer">steer</span></td><td class="muted small ellipsis">Use the staging database, not production.</td><td class="faint small" style="width:70px">12 min</td><td style="width:190px"><span class="qstate delivered">delivered · joined the turn · 0.4 s</span></td><td style="width:230px"></td></tr>
+                  <tr><td class="faint">!</td><td><span class="src user">you</span> <span class="tag steer">steer</span></td><td class="muted small ellipsis">Stop and show me the diff first.</td><td class="faint small">31 min</td><td><span class="qstate failed" title="A failed Steer does not pause the queue">failed · not typed in 60 s (permission prompt)</span></td><td></td></tr>
+                  <tr><td class="faint">✓</td><td><span class="src user">you</span> <span class="faint xs">prompt</span></td><td class="muted small"><span class="row" style="gap:6px"><span class="ellipsis">The gross total is off by 0.01, see the screenshot.</span><span class="q-att" id="q-hist-att"></span></span></td><td class="faint small">48 min</td><td><span class="qstate delivered">delivered · hook</span></td><td></td></tr>
+                  <tr><td class="faint" style="width:40px">✓</td><td style="width:150px"><span class="src agent">lead</span> <span class="act request">request</span></td><td class="muted small ellipsis">INV-14 "Invoice totals endpoint"</td><td class="faint small" style="width:70px">1 h</td><td style="width:190px"><span class="qstate delivered">delivered · hook</span></td><td style="width:230px"></td></tr>
+                  <tr><td class="faint">✓</td><td><span class="src app">app</span> <span class="faint xs">start brief</span></td><td class="muted small ellipsis">Start brief (code 3M8D)</td><td class="faint small">2 h</td><td><span class="qstate delivered">delivered · .ack file</span></td><td></td></tr>
+                  <tr><td class="faint">✕</td><td><span class="src agent">reviewer</span> <span class="act inform">inform</span></td><td class="muted small ellipsis">Style nit on totals.rs</td><td class="faint small">2 h</td><td><span class="qstate cancelled">cancelled by you · inbox\.cancelled</span></td><td></td></tr>
+                </tbody></table>
+              </details>
+            </div>
+            <!-- M6: the "add prompt" box is gone; one hint line points to the composer -->
+            <div class="q-add" style="flex-direction:row;align-items:center">
+              <span class="small muted">To add a prompt, write it in the composer under the terminal. <b>Send</b> queues it here; <b>Steer</b> delivers it now.</span>
+              <span class="grow"></span>
+              <span class="faint xs" id="q-cap"></span>
+              <button class="btn sm" id="q-open-cmp">Open composer</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- MEMORY TAB (M4) -->
+        <section class="tab-panel" data-panel-group="agent" data-panel="memory">
+          <div class="mem-wrap">
+            <div class="mem-nav">
+              <div class="mem-search"><input class="input" id="mem-q" placeholder="Search memory and archive"><button class="btn sm ghost" id="mem-q-x" title="Clear search">✕</button></div>
+              <div class="scroll" id="mem-files"></div>
+              <div class="mem-foot" id="mem-foot"></div>
+            </div>
+            <div class="mem-view">
+              <div class="mem-head" id="mem-head"></div>
+              <div id="mem-callout" style="padding:var(--sp-3) var(--sp-6) 0"></div>
+              <div class="mem-body" id="mem-body"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SKILLS TAB (M4) -->
+        <section class="tab-panel" data-panel-group="agent" data-panel="skills">
+          <div class="mem-wrap">
+            <div class="mem-nav" style="width:320px">
+              <div class="mem-search"><input class="input" id="sk-q" placeholder="Filter skills"><button class="btn sm primary" id="sk-install">＋ Install…</button></div>
+              <div class="scroll" id="sk-list"></div>
+              <div class="mem-foot"><span><span class="mono">.agentmonitor\agents\api-dev\.claude\skills\</span></span><span>Claude Code reads this folder when the session starts.</span></div>
+            </div>
+            <div class="mem-view">
+              <div class="mem-head" id="sk-head"></div>
+              <div class="mem-body" id="sk-body"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- CLEAR FLOW (M4) -->
+<div class="modal-layer" id="clear-modal" hidden>
+  <div class="dialog" style="width:600px">
+    <div class="dialog-head"><h2 class="grow" id="cl-title">Clear api-dev?</h2><button class="btn ghost sm" data-close>✕</button></div>
+    <div class="dialog-body" id="cl-body"></div>
+    <div class="dialog-foot" id="cl-foot"></div>
+  </div>
+</div>
+
+<!-- EDIT QUEUED MESSAGE (M6): text and attachments of the user's own queued item -->
+<div class="modal-layer" id="qedit-modal" hidden>
+  <div class="dialog" style="width:640px">
+    <div class="dialog-head"><h2 class="grow">Edit queued message</h2><span class="src user">you</span><span class="faint xs" id="qe-pos"></span><button class="btn ghost sm" data-close>✕</button></div>
+    <div class="dialog-body">
+      <div class="field"><label>Message</label><textarea class="textarea" id="qe-text" style="min-height:96px"></textarea></div>
+      <div class="field"><span class="label">Attachments</span>
+        <div class="cmp-chips" id="qe-chips"></div>
+        <div class="row"><button class="btn sm" id="qe-file">＋ File or image</button><button class="btn sm" id="qe-folder">＋ Folder</button><span class="faint xs">or drop files on this dialog, or paste an image</span></div>
+        <span class="hint">On Save, new files are copied into the floor and the copies of removed ones are deleted. Your original files are never touched.</span>
+      </div>
+      <div class="error-text" id="qe-err" hidden>Remove the refused attachments before saving.</div>
+    </div>
+    <div class="dialog-foot"><span class="faint xs grow">delivers when idle · an item that is being delivered, and a Steer, cannot be edited</span><button class="btn" data-close>Cancel</button><button class="btn primary" id="qe-save">Save</button></div>
+  </div>
+</div>
+
+<!-- INSTALL SKILL (M4) -->
+<div class="modal-layer" id="sk-modal" hidden>
+  <div class="dialog" style="width:640px">
+    <div class="dialog-head"><h2 class="grow">Install skill on api-dev</h2><button class="btn ghost sm" data-close>✕</button></div>
+    <div class="dialog-body">
+      <div class="seg" id="sk-from" style="align-self:flex-start"><button class="on" data-f="folder">From a folder</button><button data-f="cat">From the catalogue</button></div>
+      <div id="sk-from-body" class="col gap-3"></div>
+    </div>
+    <div class="dialog-foot"><span class="faint xs grow" id="sk-from-hint"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sk-do">Install</button></div>
+  </div>
+</div>
+
+<!-- REMOVE SKILL (M4) -->
+<div class="modal-layer" id="skrm-modal" hidden>
+  <div class="dialog" style="width:480px">
+    <div class="dialog-head"><h2 class="grow" id="skrm-title">Remove skill?</h2><button class="btn ghost sm" data-close>✕</button></div>
+    <div class="dialog-body" id="skrm-body"></div>
+    <div class="dialog-foot"><span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn danger" id="skrm-do">Remove</button></div>
+  </div>
+</div>
+
+<!-- MEMORY CAP (M4) -->
+<div class="modal-layer" id="cap-modal" hidden>
+  <div class="dialog" style="width:460px">
+    <div class="dialog-head"><h2 class="grow">Memory cap</h2><button class="btn ghost sm" data-close>✕</button></div>
+    <div class="dialog-body">
+      <div class="field"><label>Cap for memory.md, per agent</label>
+        <div class="row"><div class="stepper" data-min="8" data-max="256"><button data-step="-">−</button><span class="val">32</span><button data-step="+">+</button></div><span class="muted small">KB</span></div>
+        <span class="hint">Floor setting (settings.json), same for every agent on this floor. The Rules part counts toward the size but never moves.</span></div>
+      <div class="field"><label>Handoff sections kept</label><div class="row"><span class="mono">12</span><span class="faint small">fixed by the protocol</span></div></div>
+      <div class="field"><label>New archive file after</label><div class="row"><span class="mono">256 KB</span><span class="faint small">memory-archive-raw-N.md, N + 1 when full</span></div></div>
+    </div>
+    <div class="dialog-foot"><span class="faint xs grow">Lowering the cap moves notes on the next write, not now.</span><button class="btn" data-close>Cancel</button><button class="btn primary" data-close>Save</button></div>
+  </div>
+</div>
+
+<div class="mock-toolbar" id="m4-toolbar">
+  <button data-m4="mem-normal">Memory: near cap</button><button data-m4="mem-moved">Memory: just archived</button><button data-m4="mem-empty">Memory: new agent</button>
+  <button data-m4="clear">Clear flow</button><button data-m4="clear-timeout">Clear: timed out</button>
+</div>
+
+<div class="mock-note"><span class="close">✕</span><b>S4 Agent detail — reviewer notes</b>
+  <ul>
+    <li><b>M6 composer</b> under the terminal: type and press Enter. Send queues (see the Queue tab count), Steer delivers now in its own orange accent. ＋ File or image, ＋ Folder, paste or drag to attach. All states: <a href="composer.html">composer.html</a>.</li>
+    <li><b>M6 Queue tab:</b> the add box is gone (hint line instead). Rows show attachment chips (a count above 2) and a <i>steer</i> tag; Edit opens a dialog with text and chips. Try "Steer held".</li>
+    <li>Terminal tab: same canvas widget as the floor pane, full height; the yellow "Allow" line shows permission mode Ask.</li>
+    <li>Messages tab: inbox and sent for this agent. ↙ received, ↗ sent. Status shows wake state, note batching and failures.</li>
+    <li>"✉ Message" sends a message from <span class="mono">user</span> to this agent (design decision to confirm).</li>
+    <li><b>M4 Memory tab</b> (<span class="mono">#memory</span>): files on the left with size against the cap; memory.md as sections with the Rules part pinned and locked; handoff.md newest first, 12 kept; archive index and raw files, read only. Search covers all of them. Bottom-left buttons switch states.</li>
+    <li><b>M4 Clear…</b> (<span class="mono">#clear</span>): confirm, then summary → reset → brief, each step confirmed. Try "Clear: timed out".</li>
+    <li><b>M4 Skills tab</b> (<span class="mono">#skills</span>): installed list, details with SKILL.md, files and source, install from a folder or the catalogue, remove with confirm.</li>
+    <li><b>M2 Queue tab</b> (or <span class="mono">#queue</span>): order, source, preview, age, state. ⤒ ▲ ▼ reorder, Edit only on your own prompts, Cancel any item, Pause / Resume. Use the Normal / Paused / Failed item switch to see each state.</li>
+    <li>Neighbouring agent messages are one item (one wake). A note rides along with them.</li>
+  </ul>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script>
+  var M = [
+    { id:'2026-11-12T10-41-07-220Z-a1c9e2', dir:'in', from:'lead', to:'api-dev', act:'request', work:'INV-16', subject:'Pagination on /invoices', time:'10:41', unread:true,
+      status:['wait','Delivered · waiting for end of turn to wake'], reply:null, hops:1,
+      body:'Add cursor pagination to GET /invoices (limit default 50, max 200). Keep the response shape backwards compatible: items + next_cursor.\nStart after INV-14 is done.' },
+    { id:'2026-11-12T10-44-30-018Z-77be01', dir:'in', from:'lead', to:'api-dev', act:'note', work:'INV-16', subject:'Reviewer queued after INV-16', time:'10:44', unread:true,
+      status:['ok','Note · rides the next wake (no wake of its own)'], reply:null, hops:1,
+      body:'FYI: reviewer will look at the branch once INV-16 lands. No action needed.' },
+    { id:'2026-11-12T10-50-12-903Z-0f3a11', dir:'in', from:'temp-7f3a', to:'api-dev', act:'inform', work:'INV-15', subject:'Column name is vat_rate (numeric 5,4)', time:'10:50', unread:false,
+      status:['ok','Read · moved to inbox\\.done'], reply:null, hops:1,
+      body:'Migration 0008 adds invoices.vat_rate NUMERIC(5,4) NOT NULL DEFAULT 0. Backfill uses the customer country table. Branch temp/7f3a.' },
+    { id:'2026-11-12T10-38-55-441Z-c2d870', dir:'out', from:'api-dev', to:'lead', act:'done', work:'INV-14', subject:'Invoice totals endpoint: done', time:'10:38', unread:false,
+      status:['ok','Delivered to lead · outbox\\.sent'], reply:'2026-11-12T09-12-03-120Z-5be0d4', hops:1,
+      body:'GET /invoices/{id}/totals added (net, vat, gross; half-even). 42/42 tests pass. Files: src/routes/totals.rs, src/totals.rs.' },
+    { id:'2026-11-12T10-09-41-660Z-19aa3f', dir:'out', from:'api-dev', to:'ui-dev', act:'inform', work:'INV-14', subject:'Rounding is half-even', time:'10:09', unread:false,
+      status:['ok','Delivered to ui-dev · outbox\\.sent'], reply:'2026-11-12T10-05-17-302Z-e83b6c', hops:2,
+      body:'Half-even, two decimals, applied per line before summing. The endpoint returns strings, e.g. "12.35".' },
+    { id:'2026-11-12T10-05-17-302Z-e83b6c', dir:'in', from:'ui-dev', to:'api-dev', act:'query', work:'INV-14', subject:'Totals rounding: half-even or half-up?', time:'10:05', unread:false,
+      status:['ok','Read · moved to inbox\\.done'], reply:null, hops:1,
+      body:'Which rounding should the UI expect on totals? I want the list and the detail screen to match.' },
+    { id:'2026-11-12T09-58-02-118Z-6d0e4b', dir:'out', from:'api-dev', to:'qa-bot', act:'request', work:'INV-14', subject:'Smoke test the totals route', time:'09:58', unread:false,
+      status:['fail','Failed · unknown recipient "qa-bot" · outbox\\.failed'], reply:null, hops:1,
+      body:'Please run the smoke suite against /invoices/{id}/totals.' },
+    { id:'2026-11-12T09-12-03-120Z-5be0d4', dir:'in', from:'lead', to:'api-dev', act:'request', work:'INV-14', subject:'Invoice totals endpoint', time:'09:12', unread:false,
+      status:['ok','Read · moved to inbox\\.done'], reply:null, hops:1,
+      body:'Add GET /invoices/{id}/totals returning net, vat, gross. Round half-even.\nReply with done when tests pass.' }
+  ];
+  var sel = 0, filter = 'all';
+  function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+  function renderList() {
+    var h = '';
+    M.forEach(function (m, i) {
+      if (filter !== 'all' && m.dir !== filter) return;
+      h += '<div class="list-item' + (i === sel ? ' selected' : '') + (m.unread ? ' unread' : '') + '" data-i="' + i + '">' +
+        '<span class="dir" title="' + (m.dir === 'in' ? 'received' : 'sent') + '">' + (m.dir === 'in' ? '↙' : '↗') + '</span>' +
+        '<div class="li-main"><div class="li-top"><b>' + (m.dir === 'in' ? m.from : 'to ' + m.to) + '</b><span class="act ' + m.act + '">' + m.act + '</span>' +
+        '<span class="faint mono xs">' + m.work + '</span><span class="grow"></span><span class="faint xs">' + m.time + '</span></div>' +
+        '<div class="subject ellipsis">' + esc(m.subject) + '</div>' +
+        '<div class="status ' + m.status[0] + '">' + m.status[1] + '</div></div></div>';
+    });
+    document.getElementById('mlist').innerHTML = h;
+  }
+  function renderDetail() {
+    var m = M[sel];
+    var json = { to: m.to, act: m.act, subject: m.subject, body: m.body, work: m.work };
+    if (m.reply) json.in_reply_to = m.reply;
+    json.id = m.id; json.from = m.from; json.time = '2026-11-12T' + m.time + ':00+07:00'; json.hops = m.hops;
+    document.getElementById('mdetail').innerHTML =
+      '<div class="row"><span class="act ' + m.act + '">' + m.act + '</span><h2 class="grow">' + esc(m.subject) + '</h2>' +
+      (m.dir === 'in' ? '<button class="btn sm">Reply</button>' : '') + (m.status[0] === 'fail' ? '<button class="btn sm">Edit &amp; resend</button>' : '') + '</div>' +
+      '<div class="callout ' + (m.status[0] === 'fail' ? 'danger' : m.status[0] === 'wait' ? 'warn' : '') + '">' + m.status[1] + '</div>' +
+      '<dl class="kv">' +
+        '<dt>From</dt><dd>' + m.from + '</dd><dt>To</dt><dd>' + m.to + '</dd>' +
+        '<dt>Work id</dt><dd class="mono">' + m.work + '</dd>' +
+        '<dt>Reply to</dt><dd class="mono">' + (m.reply ? '<a href="#">' + m.reply + '</a>' : '<span class="faint">—</span>') + '</dd>' +
+        '<dt>Time</dt><dd>12 Nov 2026, ' + m.time + '</dd><dt>Hops</dt><dd>' + m.hops + '</dd>' +
+        '<dt>Id</dt><dd class="mono faint">' + m.id + '</dd>' +
+      '</dl>' +
+      '<div class="body-box">' + esc(m.body) + '</div>' +
+      '<details><summary class="small muted" style="cursor:pointer">Raw JSON (first five fields written by the agent, the rest added by the app)</summary>' +
+      '<div class="json" style="margin-top:8px">' + esc(JSON.stringify(json, null, 2)) + '</div></details>' +
+      '<div class="composer" id="composer">' +
+        '<div class="row"><b>New message to api-dev</b><span class="faint small">from user</span><span class="grow"></span><button class="btn ghost sm" id="c-close">✕</button></div>' +
+        '<div class="grid-2"><div class="field"><label>Act</label><select class="select"><option>request</option><option>inform</option><option>note</option><option>query</option></select></div>' +
+        '<div class="field"><label>Work id</label><input class="input mono" value="INV-16"></div></div>' +
+        '<div class="field"><label>Subject</label><input class="input" placeholder="One line"></div>' +
+        '<div class="field"><label>Body</label><textarea class="textarea" placeholder="What you need"></textarea></div>' +
+        '<div class="row"><span class="faint xs">A request wakes the agent; a note waits for the next wake.</span><span class="grow"></span><button class="btn primary">Send</button></div>' +
+      '</div>';
+    document.getElementById('c-close').onclick = function () { document.getElementById('composer').classList.remove('open'); };
+  }
+  document.getElementById('mlist').addEventListener('click', function (e) {
+    var it = e.target.closest('.list-item'); if (!it) return;
+    sel = +it.dataset.i; M[sel].unread = false; renderList(); renderDetail();
+  });
+  document.getElementById('seg').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    this.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    filter = b.dataset.f; renderList();
+  });
+  document.getElementById('btn-msg').addEventListener('click', function () {
+    document.querySelector('.tab[data-tab="messages"]').click();
+    document.getElementById('composer').classList.add('open');
+  });
+  renderList(); renderDetail();
+  if (location.hash === '#messages') document.querySelector('.tab[data-tab="messages"]').click();
+</script>
+<script src="mock-composer.js"></script>
+<script>
+  // Queue tab (M2) + milestone 6: attachment chips, "steer" tag, edit dialog, composer under the terminal.
+  var CM = amComposer, SA = CM.SAMPLES;
+  function att() { return Array.prototype.map.call(arguments, function (k) { return CM.copy(SA[k]); }); }
+  var Q = [
+    { id: 'q1', src: 'agent', who: 'lead', kind: 'messages', acts: ['request', 'note'], text: '2 messages · INV-16 "Pagination on /invoices" + note "Reviewer queued after INV-16" (the note rides along)', age: '9 min', att: att('file') },
+    { id: 'q2', src: 'user',  who: 'you',  kind: 'prompt', text: 'Also add an index on invoices(customer_id) in the same migration, then rerun the tests.', age: '3 min', att: att('image', 'log') },
+    { id: 'q4', src: 'user',  who: 'you',  kind: 'prompt', text: 'Compare these exports with the API output and list the differences.', age: '2 min', att: att('image', 'file', 'log', 'folder') },
+    { id: 'q3', src: 'auto',  who: 'nightly-audit', kind: 'automation', text: 'Run cargo audit and report anything above "low" to lead.', age: '1 min', att: [] }
+  ];
+  var STEER = { text: 'Use the staging database, not production.', age: '12 s' };
+  var scn = 'normal', userPaused = false, ed = null, cmp = null;
+  var draft = CM.state({ agent: 'api-dev', queued: Q.length });
+  function isPaused() { return scn === 'paused' || scn === 'failed' || userPaused; }
+  function stateOf(it, i) {
+    if (scn === 'failed' && it.id === 'q2') return ['failed', 'failed · not submitted'];
+    if (isPaused()) return ['held', 'queued · queue paused'];
+    return i === 0 ? ['queued', 'next · when idle'] : ['queued', 'queued'];
+  }
+  function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+  function render() {
+    var paused = isPaused();
+    document.getElementById('q-sum').textContent = Q.length + ' waiting';
+    document.getElementById('q-cap').textContent = Q.length + ' / 100';
+    document.getElementById('q-statcount').textContent = Q.length + ' waiting';
+    var st = document.getElementById('q-status');
+    st.innerHTML = scn === 'failed' ? '<span class="qstate failed">Paused after a failed delivery</span>'
+      : paused ? '<span class="qstate held">Paused by you · items keep arriving, nothing is typed</span>'
+      : scn === 'steer' ? '<span class="qstate held">A Steer is waiting for the permission prompt · the queue itself keeps running</span>'
+      : '<span class="qstate delivering">Running · api-dev is busy, the next item goes in when it is idle</span>';
+    var pb = document.getElementById('q-pause');
+    pb.textContent = paused ? '▶ Resume queue' : '⏸ Pause queue';
+    pb.className = paused ? 'btn primary' : 'btn';
+    document.getElementById('q-callout').innerHTML = scn === 'failed'
+      ? '<div class="callout danger"><span>!</span><span><b>Item 2 was not submitted.</b> After Enter the text stayed in the input box (screen check), one retry, same result. No hook and no acknowledgement file. The queue paused so nothing else is typed on top. Retry, edit or cancel it, then resume.</span></div>' : '';
+    var h = '';
+    if (scn === 'steer') {
+      h += '<tr><td class="faint xs">NOW</td><td><span class="src user">you</span> <span class="tag steer" title="delivery: now · typed ahead of the queue">steer</span></td>' +
+        '<td class="q-prev"><span class="row" style="gap:6px"><span class="t grow">' + esc(STEER.text) + '</span></span></td>' +
+        '<td class="faint small">' + STEER.age + '</td><td><span class="qstate held">held · permission prompt · 12 s of 60 s</span></td>' +
+        '<td><span class="q-acts"><button class="btn sm" disabled title="A Steer cannot be edited or moved: it is typed or it fails">Edit</button><button class="btn sm danger" data-a="steer-cancel">Cancel</button></span></td></tr>';
+    }
+    Q.forEach(function (it, i) {
+      var s = stateOf(it, i), own = it.src === 'user', failed = s[0] === 'failed';
+      var srcCell = it.src === 'agent'
+        ? '<span class="src agent">' + it.who + '</span> ' + it.acts.map(function (a) { return '<span class="act ' + a + '">' + a + '</span>'; }).join(' ')
+        : it.src === 'auto' ? '<span class="src auto">automation</span> <span class="faint xs">' + it.who + '</span>'
+        : it.src === 'app' ? '<span class="src app">app</span> <span class="faint xs">' + it.kind + '</span>'
+        : '<span class="src user">you</span> <span class="faint xs">prompt</span>';
+      h += '<tr class="' + (failed ? 'q-failed' : '') + '"><td class="faint">' + (i + 1) + '</td><td>' + srcCell + '</td>' +
+        '<td class="q-prev"><span class="row" style="gap:6px"><span class="t grow" title="' + esc(it.text) + '">' + esc(it.text) + '</span>' + CM.rowChips(it.att) + '</span>' +
+        (failed ? '<span class="r">Reason: text still in the input box after Enter and one retry (screen check). 10:52</span>' : '') + '</td>' +
+        '<td class="faint small">' + it.age + '</td><td><span class="qstate ' + s[0] + '">' + s[1] + '</span></td>' +
+        '<td><span class="q-acts">' +
+          (failed ? '<button class="btn sm primary" data-a="retry">Retry</button>' : '') +
+          '<button class="btn sm ghost" data-a="top" data-id="' + it.id + '" title="Move to top"' + (i === 0 ? ' disabled' : '') + '>⤒</button>' +
+          '<button class="btn sm ghost" data-a="up" data-id="' + it.id + '" title="Move up"' + (i === 0 ? ' disabled' : '') + '>▲</button>' +
+          '<button class="btn sm ghost" data-a="down" data-id="' + it.id + '" title="Move down"' + (i === Q.length - 1 ? ' disabled' : '') + '>▼</button>' +
+          (own ? '<button class="btn sm" data-a="edit" data-id="' + it.id + '" title="Edit the text and the attachments">Edit</button>'
+               : '<button class="btn sm" disabled title="Only your own prompts can be edited">Edit</button>') +
+          '<button class="btn sm danger" data-a="cancel" data-id="' + it.id + '" title="' + (it.src === 'agent' ? 'Cancelled messages move to inbox\\.cancelled; the sender is not told' : 'Remove from the queue') + (it.att.length ? '. The copied attachments are deleted.' : '') + '">Cancel</button>' +
+        '</span></td></tr>';
+    });
+    if (!Q.length && scn !== 'steer') h = '<tr><td colspan="6" class="faint" style="text-align:center;height:80px">Queue is empty. Prompts and messages for api-dev wait here until it is idle.</td></tr>';
+    document.getElementById('q-body').innerHTML = h;
+    var tabCount = document.getElementById('q-tabcount');
+    tabCount.textContent = Q.length;
+    tabCount.className = 'qcount' + (scn === 'failed' ? ' fail' : paused ? ' paused' : '');
+    // the composer follows the queue: count ahead, pause reason (a Steer is refused), held Steer
+    draft.queued = Q.length;
+    draft.pause = scn === 'failed' ? 'delivery-failed' : paused ? 'user' : null;
+    draft.held = scn === 'steer' ? 'permission' : null;
+    if (scn === 'steer') { draft.mode = 'steer'; if (!draft.text) draft.text = STEER.text; }
+    if (cmp) cmp.draw();
+  }
+  document.getElementById('q-body').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-a]'); if (!b) return;
+    var a = b.dataset.a, i = Q.findIndex(function (x) { return x.id === b.dataset.id; });
+    if (a === 'up' && i > 0) Q.splice(i - 1, 0, Q.splice(i, 1)[0]);
+    else if (a === 'down' && i < Q.length - 1) Q.splice(i + 1, 0, Q.splice(i, 1)[0]);
+    else if (a === 'top' && i > 0) Q.unshift(Q.splice(i, 1)[0]);
+    else if (a === 'cancel') Q.splice(i, 1);
+    else if (a === 'edit') return openEdit(i);
+    else if (a === 'retry') { scn = 'normal'; setScn(); }
+    else if (a === 'steer-cancel') { scn = 'normal'; draft.mode = 'send'; setScn(); }
+    render();
+  });
+  function setScn() { document.querySelectorAll('#q-scn button').forEach(function (x) { x.classList.toggle('on', x.dataset.s === scn); }); }
+  document.getElementById('q-scn').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return; scn = b.dataset.s; userPaused = false; setScn(); render();
+  });
+  document.getElementById('q-pause').addEventListener('click', function () {
+    if (isPaused()) { scn = 'normal'; userPaused = false; setScn(); } else userPaused = true;
+    render();
+  });
+
+  // ---- edit dialog: text and attachments of the user's own queued item ----
+  var edPicks = ['log', 'pasted', 'big'], edN = 0;
+  function drawEd() {
+    CM.validate(ed);
+    var ok = ed.chips.filter(function (c) { return !c.bad; }), bad = ed.chips.length - ok.length;
+    document.getElementById('qe-chips').innerHTML = ed.chips.length
+      ? ed.chips.map(function (c, i) { return CM.chip(c, { i: i }); }).join('') + '<span class="cmp-total">' + ok.length + ' of ' + CM.LIM.count + '</span>'
+      : '<span class="faint small">No attachments.</span>';
+    document.getElementById('qe-err').hidden = !bad;
+    document.getElementById('qe-save').disabled = !!bad || (!document.getElementById('qe-text').value.trim() && !ok.length);
+  }
+  function openEdit(i) {
+    ed = { i: i, chips: Q[i].att.map(CM.copy) };
+    document.getElementById('qe-text').value = Q[i].text;
+    document.getElementById('qe-pos').textContent = 'item ' + (i + 1) + ' of ' + Q.length + ' · ' + Q[i].age + ' old';
+    drawEd();
+    document.getElementById('qedit-modal').hidden = false;
+  }
+  document.getElementById('qe-chips').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-cmp="rm"]'); if (!b) return; ed.chips.splice(+b.dataset.i, 1); drawEd();
+  });
+  document.getElementById('qe-text').addEventListener('input', drawEd);
+  document.getElementById('qe-file').onclick = function () { ed.chips.push(CM.copy(SA[edPicks[edN++ % edPicks.length]])); drawEd(); };
+  document.getElementById('qe-folder').onclick = function () { ed.chips.push(CM.copy(SA.folder)); drawEd(); };
+  document.getElementById('qe-save').onclick = function () {
+    Q[ed.i].text = document.getElementById('qe-text').value.trim(); Q[ed.i].att = ed.chips;
+    document.getElementById('qedit-modal').hidden = true; render();
+  };
+
+  // ---- composer under the terminal (M6) ----
+  cmp = CM.mount(document.getElementById('cmp-agent'), draft, {
+    onSend: function (it) {
+      if (it.mode === 'send') Q.push({ id: 'q' + Date.now(), src: 'user', who: 'you', kind: 'prompt', text: it.text || '(attachments only)', age: 'now', att: it.chips });
+      render();
+    }
+  });
+  document.getElementById('q-open-cmp').onclick = function () { document.querySelector('.tab[data-tab="terminal"]').click(); cmp.focus(); };
+  document.getElementById('q-hist-att').outerHTML = CM.rowChips(att('image'));
+  render();
+  if (location.hash === '#queue') document.querySelector('.tab[data-tab="queue"]').click();
+</script>
+<script src="mock-md.js"></script>
+<script src="mock-memory.js"></script>
+</body>
+</html>

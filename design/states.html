@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>States, errors and About — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m9.css">
+<style>
+  .modal-layer { z-index: 60; }
+  .modal-layer[hidden] { display: none; }
+  .shell { grid-template-rows: var(--h-titlebar) auto auto 1fr 24px; }
+  .shell > .h9-engine, .shell > .h9-recover, .shell > .h9-statusbar { grid-column: 1 / 3; }
+  .shell > [hidden] { display: none; }
+  .shell > .h9-engine { grid-row: 2; } .shell > .h9-recover { grid-row: 3; }
+  .shell > .sidebar, .shell > .content { grid-row: 4; } .shell > .h9-statusbar { grid-row: 5; }
+  .mock-toolbar { bottom: 34px; }
+</style>
+</head>
+<body class="h9-focusable">
+<div class="shell" id="shell">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor <span class="faint small" style="font-weight:400">1.0.0</span></span>
+    <span class="vsep"></span><span class="folder-chip">invoice-service</span><span class="grow"></span>
+    <button class="btn ghost sm" id="open-about" title="Help and About">ⓘ</button>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+
+  <div class="h9-engine" id="live-engine" hidden>
+    <span class="ico">!</span>
+    <span class="t"><b>The engine stopped:</b> <span class="first">index out of bounds: the len is 3 but the index is 7</span>. Restart the app. Agents were ended with it; nothing on disk was changed.</span>
+    <button class="btn sm">Open crash file</button><button class="btn sm solid">Restart the app</button>
+  </div>
+  <div class="h9-recover" id="live-recover" hidden>
+    <span class="ico">↻</span>
+    <span class="t">Recovered after the last close: 2 queued items, 1 temp removed</span>
+    <a class="btn sm" href="event-log.html">Show</a><button class="btn ghost sm" id="rec-x" title="Dismiss">✕</button>
+  </div>
+
+  <nav class="sidebar">
+    <div class="nav-label">Floor</div>
+    <a class="nav-item" href="floor.html"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">7</span></a>
+    <a class="nav-item" href="event-log.html"><span class="glyph">≡</span><span class="grow">Event log</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#empty"><span class="grow">1 · Empty states</span></a>
+    <a class="nav-item" href="#errors"><span class="grow">2 · Screen error states</span></a>
+    <a class="nav-item" href="#toast"><span class="grow">3 · Toast, error drawer</span></a>
+    <a class="nav-item" href="#engine"><span class="grow">4 · Engine stopped</span></a>
+    <a class="nav-item" href="#recovery"><span class="grow">5 · Recovery notice</span></a>
+    <a class="nav-item" href="#about"><span class="grow">6 · About</span></a>
+    <a class="nav-item" href="#clear"><span class="grow">7 · Clear, queue paused</span></a>
+    <a class="nav-item" href="#window"><span class="grow">8 · Window</span></a>
+    <a class="nav-item" href="#defaults"><span class="grow">9 · Defaults chosen</span></a>
+    <div class="sidebar-foot">Milestone 9 · <a href="shortcuts.html">shortcuts.html</a> · <a href="m9-changes.html">m9-changes.html</a></div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>States, errors, recovery and About</h1>
+        <span class="muted small">Still pictures for milestone 9, hardening and release (plan-m9.md sections 2.2, 2.3, 2.8 and 5). Card AMN-25. The buttons at the bottom left show the toast, the drawer, the banner, the notice and About on this page.</span>
+      </div>
+      <span class="grow"></span>
+      <a class="btn" href="m9-changes.html">Changes to other screens ↗</a>
+      <a class="btn primary" href="shortcuts.html">Keyboard ↗</a>
+    </div>
+
+    <div class="page-body">
+
+      <!-- ============ 1 EMPTY STATES ============ -->
+      <section class="col gap-3" id="empty">
+        <div class="row"><h2>1 · Empty states</h2><span class="faint xs">H6c</span><span class="muted small">One for every list: a glyph, what the thing is in one sentence, and the one button that fills it. The button gets the focus when the screen opens.</span></div>
+        <div class="h9-gallery three">
+
+          <div class="h9-shot"><div class="cap"><b>No folder open</b><span class="faint xs">welcome.html</span></div>
+            <div class="h9-frame still"><div class="h9-where">Welcome</div>
+              <div class="h9-empty"><span class="gl">▣</span><span class="tt">No folder is open</span><span class="tx">A folder is one project. It gets its own tab, orchestrator and agents.</span><button class="btn primary">Open folder…</button></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>No agents</b><span class="faint xs">floor.html</span></div>
+            <div class="h9-frame still"><div class="h9-where">Agents · invoice-service</div>
+              <div class="h9-empty"><span class="gl">▦</span><span class="tt">No agents on this floor yet</span><span class="tx">An agent is one command-line AI in its own terminal, with a role and a goal.</span><button class="btn primary">＋ New agent</button></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Empty queue</b><span class="faint xs">agent-detail.html · Queue</span></div>
+            <div class="h9-frame still"><div class="h9-where">api-dev · Queue</div>
+              <div class="h9-empty"><span class="gl">☰</span><span class="tt">Nothing is waiting for api-dev</span><span class="tx">Prompts and messages wait here until api-dev is idle, then go in one at a time.</span><button class="btn primary">Write a prompt</button></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Empty board column</b><span class="faint xs">board.html</span></div>
+            <div class="h9-frame still"><div class="h9-where">Board · Blocked <span class="grow"></span>0</div>
+              <div class="h9-empty"><span class="gl">▯</span><span class="tt">No blocked cards</span><span class="tx">A card comes here when its agent cannot go on, often with a question for you.</span><button class="btn">＋ New card here</button></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>No questions</b><span class="faint xs">ask-me.html</span></div>
+            <div class="h9-frame still"><div class="h9-where">Ask me · Open</div>
+              <div class="h9-empty"><span class="gl">?</span><span class="tt">No agent is waiting for you</span><span class="tx">When an agent needs a decision it blocks its card and the question shows here.</span><button class="btn">Show answered (12)</button></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>No memory notes</b><span class="faint xs">agent-detail.html · Memory</span></div>
+            <div class="h9-frame still"><div class="h9-where">api-dev · Memory · memory.md</div>
+              <div class="h9-empty"><span class="gl">¶</span><span class="tt">api-dev has no notes yet</span><span class="tx">The agent writes what it must remember here. Only the agent writes this file.</span><button class="btn">Ask api-dev to write its notes</button></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>No skills</b><span class="faint xs">agent-detail.html · Skills</span></div>
+            <div class="h9-frame still"><div class="h9-where">api-dev · Skills</div>
+              <div class="h9-empty"><span class="gl">✦</span><span class="tt">No skills installed</span><span class="tx">A skill is a folder with a SKILL.md that teaches the agent one job.</span><button class="btn primary">Browse…</button></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>No events for this filter</b><span class="faint xs">event-log.html</span></div>
+            <div class="h9-frame still"><div class="h9-where">Event log · kind: recovery · last hour</div>
+              <div class="h9-empty"><span class="gl">≡</span><span class="tt">No events match this filter</span><span class="tx">The log has 1,284 events. None is of kind "recovery" in the last hour.</span><button class="btn">Clear the filter</button></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>No chat posts</b><span class="faint xs">chat.html</span></div>
+            <div class="h9-frame still"><div class="h9-where">Chat · You</div>
+              <div class="h9-empty"><span class="gl">✉</span><span class="tt">Nothing posted yet</span><span class="tx">Tasks and questions you send, and what agents send to you, show here.</span><button class="btn primary">Write to the orchestrator</button></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>No missions</b><span class="faint xs">automations.html</span></div>
+            <div class="h9-frame still"><div class="h9-where">Automations · Missions</div>
+              <div class="h9-empty"><span class="gl">⏱</span><span class="tt">No missions</span><span class="tx">A mission sends a prompt to an agent on a schedule, for example every weekday at 09:00.</span><button class="btn primary">＋ New mission</button></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>No webhooks</b><span class="faint xs">automations.html</span></div>
+            <div class="h9-frame still"><div class="h9-where">Automations · Webhooks</div>
+              <div class="h9-empty"><span class="gl">⇣</span><span class="tt">No webhooks</span><span class="tx">A webhook starts work when another program calls an address on this PC.</span><button class="btn primary">＋ New webhook</button></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>No secrets</b><span class="faint xs">connections.html</span></div>
+            <div class="h9-frame still"><div class="h9-where">Connections · Secrets</div>
+              <div class="h9-empty"><span class="gl">⚿</span><span class="tt">No secrets saved</span><span class="tx">A secret is a named value a command can use without it being printed.</span><button class="btn primary">＋ Add secret</button></div></div></div>
+
+        </div>
+        <ul class="h9-rules">
+          <li><b>Wording:</b> the title says what is missing, the sentence says what the thing is, the button starts the one action that fills it. No second button.</li>
+          <li><b>When the user cannot fill the list</b> (memory notes: the agent writes; questions: agents ask) the button is the nearest useful step and is not a primary button.</li>
+          <li><b>A filter that hides everything is not "empty":</b> it names the filter and offers "Clear the filter".</li>
+          <li><b>Size:</b> the tile fills the list's own area, centred; at 1100 × 700 it keeps its three lines and the button (min height 196 px).</li>
+        </ul>
+      </section>
+
+      <!-- ============ 2 ERROR STATES ============ -->
+      <section class="col gap-3" id="errors">
+        <div class="row"><h2>2 · Screen error states</h2><span class="faint xs">H6d, H3f, H4h</span><span class="muted small">A screen whose data could not be read shows the reason and "Retry", never a blank area. Six named cases and the general one.</span></div>
+        <div class="h9-gallery">
+
+          <div class="h9-shot"><div class="cap"><b>General: a screen's data could not be read</b><span class="faint xs">any screen</span></div>
+            <div class="h9-frame still"><div class="h9-where">Board</div>
+              <div class="h9-err"><span class="gl">!</span><span class="tt">The board could not be read</span><span class="tx">The file is in use by another program. Nothing was changed.</span>
+                <span class="why">board.read · D:\work\invoice-service\.agentmonitor\tasks.json · Access is denied. (os error 5)</span>
+                <div class="acts"><button class="btn primary">Retry</button><button class="btn">Open folder</button></div></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Provider not installed</b><span class="faint xs">agent start</span></div>
+            <div class="h9-frame still"><div class="h9-where">ui-dev · Terminal</div>
+              <div class="h9-err warn"><span class="gl">!</span><span class="tt">Gemini CLI is not installed</span><span class="tx">ui-dev was not started. The command <span class="mono">gemini</span> was not found on this PC.</span>
+                <span class="why">provider.not_installed · looked in PATH (14 folders)</span>
+                <div class="acts"><button class="btn primary">Retry</button><button class="btn">How to install</button><button class="btn">Provider settings</button></div></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Not logged in</b><span class="faint xs">agent start</span></div>
+            <div class="h9-frame still"><div class="h9-where">qa · Terminal</div>
+              <div class="h9-err warn"><span class="gl">!</span><span class="tt">Antigravity is not logged in</span><span class="tx">qa was not started. Log in once in a terminal; the app uses your subscription, never an API key.</span>
+                <span class="why">provider.not_logged_in · agy · checked 14:02:11</span>
+                <div class="acts"><button class="btn primary">Retry</button><button class="btn">Open login terminal</button></div></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Brief unconfirmed</b><span class="faint xs">agent start</span></div>
+            <div class="h9-frame still"><div class="h9-where">researcher · Terminal</div>
+              <div class="h9-err warn"><span class="gl">?</span><span class="tt">researcher did not confirm its brief</span><span class="tx">The CLI started, but there is no proof it read its role and goal after 60 seconds and one retry. It is not marked ready, and the orchestrator was told.</span>
+                <span class="why">session.brief_unconfirmed · no hook line, no turn on screen, no .ack file</span>
+                <div class="acts"><button class="btn primary">Send the brief again</button><button class="btn">Open terminal</button><button class="btn">Mark ready anyway</button></div></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Helper missing</b><span class="faint xs">app start · every screen</span></div>
+            <div class="h9-frame still"><div class="h9-where">Agent Monitor</div>
+              <div class="h9-err"><span class="gl">!</span><span class="tt">am-helper.exe is missing beside the app</span><span class="tx">Agents can start, but tokens, cost and the last tool cannot be read without it. Unzip the release folder again, then retry.</span>
+                <span class="why">engine.helper_missing · C:\Tools\AgentMonitor-1.0.0-win-x64\am-helper.exe</span>
+                <div class="acts"><button class="btn primary">Retry</button><button class="btn">Open app folder</button><button class="btn ghost">Carry on without it</button></div></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Floor already open</b><span class="faint xs">open folder · reopen tab</span></div>
+            <div class="h9-frame still"><div class="h9-where">Tab · invoice-service</div>
+              <div class="h9-err"><span class="gl">!</span><span class="tt">This folder is already open</span><span class="tx">Another running program holds this floor's lock. Two programs writing one floor would damage it, so this tab stays closed.</span>
+                <span class="why">floor.already_open · D:\work\invoice-service\.agentmonitor\.lock</span>
+                <div class="acts"><button class="btn primary">Retry</button><button class="btn">Close this tab</button></div></div></div></div>
+
+          <div class="h9-shot wide"><div class="cap"><b>File corrupt</b><span class="faint xs">floor open · recovery rule 8</span><span class="muted small">The floor still opens. This is a notice at the top of the screen that reads the file, and an error in the drawer.</span></div>
+            <div class="h9-frame still pad">
+              <div class="callout danger"><span>!</span>
+                <div class="col gap-1 grow"><span><b>tasks.json could not be read, so the board starts empty.</b> Your file was kept, not deleted.</span>
+                  <span class="mono xs muted">kept as  D:\work\invoice-service\.agentmonitor\tasks.json.corrupt-2026-11-16T14-02-09 · expected `,` or `}` at line 212 column 7</span></div>
+                <button class="btn sm">Show the kept file</button><button class="btn sm">Retry</button><button class="btn sm ghost">✕</button></div>
+              <span class="note muted small">The same notice is used for <span class="mono">registry.json</span> (Agents), <span class="mono">usage.json</span> and <span class="mono">limits.json</span> (Guardrails), <span class="mono">queue.json</span> (Queue tab) and <span class="mono">app.json</span> (welcome screen). "Retry" reads the kept file again after the user has mended it, and puts it back if it parses.</span>
+            </div></div>
+
+        </div>
+        <ul class="h9-rules">
+          <li><b>Three lines, always:</b> what failed (title), what it means for the user (sentence), the exact reason (grey box: error code, path, the system's own text). The grey box can be selected and copied.</li>
+          <li><b>"Retry" is the primary button</b> and has the focus. While it runs the button reads "Retrying…" and is off; the screen never freezes.</li>
+          <li><b>Amber circle</b> when the user must do something outside the app (install, log in); <b>red</b> when something is broken.</li>
+        </ul>
+      </section>
+
+      <!-- ============ 3 TOAST AND DRAWER ============ -->
+      <section class="col gap-3" id="toast">
+        <div class="row"><h2>3 · Error toast, status bar and error drawer</h2><span class="faint xs">H2a</span><span class="muted small">Every engine error has a code, a severity, the agent when there is one, and a text that names what failed and for whom.</span></div>
+        <div class="h9-gallery">
+
+          <div class="h9-shot"><div class="cap"><b>Toast · error</b><span class="muted small">agent name, text, "Details"</span></div>
+            <div class="h9-frame still pad"><div class="h9-toasts">
+              <div class="h9-toast"><div class="top"><span class="ico">!</span><div class="col grow" style="gap:1px;min-width:0"><span class="who9">api-dev</span><span class="txt">cannot add a prompt for api-dev: queue is full (100 items)</span></div><button class="btn ghost sm">✕</button></div>
+                <div class="acts"><button class="btn ghost sm">Details ▸</button><button class="btn ghost sm">Open queue</button></div></div>
+            </div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Toast · "Details" open</b><span class="muted small">code and time; stays until closed</span></div>
+            <div class="h9-frame still pad"><div class="h9-toasts">
+              <div class="h9-toast"><div class="top"><span class="ico">!</span><div class="col grow" style="gap:1px;min-width:0"><span class="who9">api-dev</span><span class="txt">cannot add a prompt for api-dev: queue is full (100 items)</span></div><button class="btn ghost sm">✕</button></div>
+                <div class="acts"><button class="btn ghost sm">Details ▾</button><button class="btn ghost sm">Open queue</button><span class="grow"></span><button class="btn ghost sm">Copy</button></div>
+                <dl class="det"><dt>Code</dt><dd>queue.full</dd><dt>Severity</dt><dd>error</dd><dt>Agent</dt><dd>api-dev</dd><dt>Time</dt><dd>2026-11-16 14:02:11</dd></dl></div>
+            </div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Toast · warning</b><span class="muted small">the app carried on</span></div>
+            <div class="h9-frame still pad"><div class="h9-toasts">
+              <div class="h9-toast warn"><div class="top"><span class="ico">!</span><div class="col grow" style="gap:1px;min-width:0"><span class="who9">temp-7f3a</span><span class="txt">could not remove the worktree of temp-7f3a: a file is in use. It will be tried again at the next start.</span></div><button class="btn ghost sm">✕</button></div>
+                <div class="acts"><button class="btn ghost sm">Details ▸</button></div></div>
+            </div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Toast · no agent</b><span class="muted small">a floor or app error names the floor</span></div>
+            <div class="h9-frame still pad"><div class="h9-toasts">
+              <div class="h9-toast"><div class="top"><span class="ico">!</span><div class="col grow" style="gap:1px;min-width:0"><span class="who9">invoice-service <span class="faint xs" style="font-weight:400">· floor</span></span><span class="txt">the webhook listener could not start: port 8787 is in use</span></div><button class="btn ghost sm">✕</button></div>
+                <div class="acts"><button class="btn ghost sm">Details ▸</button><button class="btn ghost sm">Open Connections</button></div></div>
+            </div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Several at once</b><span class="muted small">newest at the bottom, 3 at most, the rest counted</span></div>
+            <div class="h9-frame still pad"><div class="h9-toasts">
+              <span class="h9-more">+ 4 more errors · open the list</span>
+              <div class="h9-toast warn"><div class="top"><span class="ico">!</span><div class="col grow" style="gap:1px;min-width:0"><span class="who9">qa</span><span class="txt">a draft attachment could not be removed: report.png</span></div><button class="btn ghost sm">✕</button></div></div>
+              <div class="h9-toast"><div class="top"><span class="ico">!</span><div class="col grow" style="gap:1px;min-width:0"><span class="who9">ui-dev</span><span class="txt">the message from lead could not be delivered to ui-dev: inbox folder is missing</span></div><button class="btn ghost sm">✕</button></div></div>
+              <div class="h9-toast"><div class="top"><span class="ico">!</span><div class="col grow" style="gap:1px;min-width:0"><span class="who9">ui-dev</span><span class="txt">Steer for ui-dev failed: the app closed while it was being typed</span></div><button class="btn ghost sm">✕</button></div></div>
+            </div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Status bar</b><span class="muted small">new, 24 px, bottom of every screen; the count opens the drawer</span></div>
+            <div class="h9-frame still">
+              <div class="pad col gap-3" style="padding:var(--sp-4)">
+                <div class="col gap-1"><span class="faint xs">No errors on this floor</span>
+                  <div class="h9-statusbar" style="border:1px solid var(--border);border-radius:var(--r-md)"><span class="sb-item">invoice-service</span><span class="sb-item">● 3 active · 4 idle</span><span class="grow"></span><span class="h9-errcount">✓ No errors</span><span class="sb-item">1.0.0</span></div></div>
+                <div class="col gap-1"><span class="faint xs">Warnings only</span>
+                  <div class="h9-statusbar" style="border:1px solid var(--border);border-radius:var(--r-md)"><span class="sb-item">invoice-service</span><span class="sb-item">● 3 active · 4 idle</span><span class="grow"></span><span class="h9-errcount warn">! 2 warnings</span><span class="sb-item">1.0.0</span></div></div>
+                <div class="col gap-1"><span class="faint xs">Errors (new ones since the drawer was last open)</span>
+                  <div class="h9-statusbar" style="border:1px solid var(--border);border-radius:var(--r-md)"><span class="sb-item">invoice-service</span><span class="sb-item">● 3 active · 4 idle</span><span class="grow"></span><span class="h9-errcount has">! 7 errors · 3 new</span><span class="sb-item">1.0.0</span></div></div>
+                <div class="col gap-1"><span class="faint xs">At the cap, drawer open</span>
+                  <div class="h9-statusbar" style="border:1px solid var(--border);border-radius:var(--r-md)"><span class="sb-item">invoice-service</span><span class="sb-item">● 3 active · 4 idle</span><span class="grow"></span><span class="h9-errcount has open">! 50+ errors</span><span class="sb-item">1.0.0</span></div></div>
+              </div>
+            </div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Error drawer</b><span class="muted small">newest 50 of this floor, newest on top</span></div>
+            <div class="h9-frame still" style="align-items:flex-end;height:520px">
+              <div class="h9-drawer" style="height:100%">
+                <div class="dh"><h3 class="grow">Errors · invoice-service</h3><span class="faint xs">7 of 50</span><button class="btn ghost sm">✕</button></div>
+                <div class="dt"><div class="seg"><button class="on">All 7</button><button>Errors 5</button><button>Warnings 2</button></div><span class="grow"></span><select class="select" style="width:120px;height:26px;font-size:var(--ts-sm)"><option>Every agent</option></select></div>
+                <div class="dl">
+                  <div class="h9-erow new"><div class="l1"><b>ui-dev</b><span class="h9-code">composer.steer_interrupted</span><span class="grow"></span>14:06:40</div><div class="l2">Steer for ui-dev failed: the app closed while it was being typed</div></div>
+                  <div class="h9-erow new"><div class="l1"><b>ui-dev</b><span class="h9-code">router.inbox_missing</span><span class="grow"></span>14:06:38</div><div class="l2">the message from lead could not be delivered to ui-dev: inbox folder is missing</div></div>
+                  <div class="h9-erow warn new"><div class="l1"><b>qa</b><span class="h9-code">composer.draft_cleanup</span><span class="grow"></span>14:05:02</div><div class="l2">a draft attachment could not be removed: report.png</div></div>
+                  <div class="h9-erow selected"><div class="l1"><b>api-dev</b><span class="h9-code">queue.full</span><span class="grow"></span>14:02:11</div><div class="l2">cannot add a prompt for api-dev: queue is full (100 items)</div>
+                    <div class="row" style="gap:var(--sp-1)"><button class="btn ghost sm">Open queue</button><button class="btn ghost sm">Show in event log</button><button class="btn ghost sm">Copy</button></div></div>
+                  <div class="h9-erow"><div class="l1"><b>invoice-service</b><span class="faint">floor</span><span class="h9-code">automations.listener_port</span><span class="grow"></span>13:58:20</div><div class="l2">the webhook listener could not start: port 8787 is in use</div></div>
+                  <div class="h9-erow"><div class="l1"><b>invoice-service</b><span class="faint">floor</span><span class="h9-code">board.corrupt</span><span class="grow"></span>13:58:02</div><div class="l2">tasks.json could not be read; kept as tasks.json.corrupt-2026-11-16T13-58-02, the board starts empty</div></div>
+                  <div class="h9-erow warn"><div class="l1"><b>temp-7f3a</b><span class="h9-code">spawner.worktree_remove</span><span class="grow"></span>13:41:55</div><div class="l2">could not remove the worktree of temp-7f3a: a file is in use</div></div>
+                </div>
+                <div class="df"><span class="grow">Every error is also one line in the event log.</span><button class="btn ghost sm">Open event log</button><button class="btn ghost sm">Clear list</button></div>
+              </div>
+            </div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Error drawer · empty</b></div>
+            <div class="h9-frame still" style="align-items:flex-end;height:300px">
+              <div class="h9-drawer" style="height:100%">
+                <div class="dh"><h3 class="grow">Errors · invoice-service</h3><button class="btn ghost sm">✕</button></div>
+                <div class="h9-empty"><span class="gl">✓</span><span class="tt">No errors on this floor</span><span class="tx">When something the app tried does not happen, it is listed here with its reason.</span><button class="btn">Open event log</button></div>
+              </div>
+            </div>
+            <ul class="h9-rules">
+              <li><b>Toast time:</b> a warning leaves after 8 seconds, an error stays until closed or until its drawer row is seen. Hovering or focusing a toast stops the clock.</li>
+              <li><b>Same error again</b> within 10 seconds adds "× 3" to the toast instead of a new one.</li>
+              <li><b>One drawer per floor</b> (per tab). App-wide errors (helper missing, app.json) show in every tab's drawer.</li>
+              <li><b>"Clear list"</b> empties the drawer and the count; the event log keeps every line.</li>
+              <li><b>Secrets</b> are masked in the text and in "Copy", as in the event log.</li>
+              <li><b>Keys:</b> <span class="h9-key">Ctrl</span>+<span class="h9-key">Shift</span>+<span class="h9-key">E</span> opens the drawer, <span class="h9-key">Esc</span> closes it, <span class="h9-key">↑</span><span class="h9-key">↓</span> move, <span class="h9-key">Enter</span> opens the row's actions.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 4 ENGINE STOPPED ============ -->
+      <section class="col gap-3" id="engine">
+        <div class="row"><h2>4 · Engine-stopped banner</h2><span class="faint xs">H2f</span><span class="muted small">Red, full width, top of every screen, within 2 seconds of a panic on the engine thread. It cannot be dismissed.</span></div>
+        <div class="h9-gallery">
+          <div class="h9-shot wide"><div class="cap"><b>On a screen</b><span class="muted small">everything under it is greyed and does not take clicks or keys; the window still moves, resizes and closes</span></div>
+            <div class="h9-frame still">
+              <div class="titlebar" style="border-bottom:1px solid var(--border)"><span class="brand"><span class="brand-mark">AM</span>Agent Monitor <span class="faint small" style="font-weight:400">1.0.0</span></span><span class="vsep"></span><span class="folder-chip">invoice-service</span><span class="grow"></span></div>
+              <div class="h9-engine"><span class="ico">!</span>
+                <span class="t"><b>The engine stopped:</b> <span class="first">index out of bounds: the len is 3 but the index is 7</span>. Restart the app. Agents were ended with it; nothing on disk was changed.</span>
+                <button class="btn sm">Open crash file</button><button class="btn sm">Open logs folder</button><button class="btn sm solid">Restart the app</button></div>
+              <div class="h9-frozen">
+                <table class="table"><thead><tr><th>Agent</th><th>State</th><th>Last tool</th><th>Tokens</th><th>Context</th></tr></thead>
+                  <tbody>
+                    <tr><td><b>lead</b> <span class="tag lead">orchestrator</span></td><td><span class="badge state-idle"><span class="dot"></span>engine stopped</span></td><td class="mono small">Read plan.md</td><td>212k</td><td>41%</td></tr>
+                    <tr><td><b>api-dev</b></td><td><span class="badge state-idle"><span class="dot"></span>engine stopped</span></td><td class="mono small">Bash cargo test</td><td>148k</td><td>63%</td></tr>
+                    <tr><td><b>ui-dev</b></td><td><span class="badge state-idle"><span class="dot"></span>engine stopped</span></td><td class="mono small">Edit view.rs</td><td>96k</td><td>38%</td></tr>
+                  </tbody></table>
+              </div>
+              <div class="h9-statusbar"><span class="sb-item">invoice-service</span><span class="sb-item" style="color:var(--danger)">● engine stopped 14:07:03</span><span class="grow"></span><span class="h9-errcount has">! 1 error</span><span class="sb-item">1.0.0</span></div>
+            </div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Crash file could not be written</b></div>
+            <div class="h9-frame still"><div class="h9-engine"><span class="ico">!</span>
+              <span class="t"><b>The engine stopped:</b> <span class="first">called `Option::unwrap()` on a `None` value</span>. Restart the app. No crash file was written (the logs folder is not writable).</span>
+              <button class="btn sm">Copy the message</button><button class="btn sm solid">Restart the app</button></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Narrow window (1100 px)</b><span class="muted small">the buttons wrap under the text</span></div>
+            <div class="h9-frame still" style="max-width:460px"><div class="h9-engine"><span class="ico">!</span>
+              <span class="t"><b>The engine stopped:</b> <span class="first">index out of bounds: the len is 3 but the index is 7</span>. Restart the app.</span>
+              <button class="btn sm">Open crash file</button><button class="btn sm solid">Restart the app</button></div></div></div>
+        </div>
+        <ul class="h9-rules">
+          <li><b>Text:</b> "The engine stopped: &lt;first line of the panic&gt;. Restart the app." The first line is cut at 120 characters; the whole message and backtrace are in <span class="mono">crash-&lt;time&gt;.txt</span>.</li>
+          <li><b>"Restart the app"</b> starts a new <span class="mono">agent-monitor.exe</span> and closes this one; the same tabs come back and the recovery pass of section 5 runs.</li>
+          <li><b>Every tab shows it:</b> one engine serves all floors. Agent rows read "engine stopped" instead of a stale "active".</li>
+          <li><b>A panic outside the engine thread</b> (a helper thread) is an error toast and a drawer row, not this banner.</li>
+        </ul>
+      </section>
+
+      <!-- ============ 5 RECOVERY ============ -->
+      <section class="col gap-3" id="recovery">
+        <div class="row"><h2>5 · Recovery notice after a start</h2><span class="faint xs">H3g</span><span class="muted small">One line, shown once, under the tab bar of the floor that recovered something. "Show" opens the event log filtered to kind <span class="mono">recovery</span>.</span></div>
+        <div class="h9-gallery">
+          <div class="h9-shot"><div class="cap"><b>Recovered</b></div>
+            <div class="h9-frame still"><div class="h9-recover"><span class="ico">↻</span><span class="t">Recovered after the last close: 2 queued items, 1 temp removed</span><button class="btn sm">Show</button><button class="btn ghost sm">✕</button></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Longer list</b><span class="muted small">three kinds named, the rest counted</span></div>
+            <div class="h9-frame still"><div class="h9-recover"><span class="ico">↻</span><span class="t">Recovered after the last close: 2 queued items, 1 temp removed, 4 leftover files removed and 2 more</span><button class="btn sm">Show</button><button class="btn ghost sm">✕</button></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Something was left in place</b><span class="muted small">amber: the user should look</span></div>
+            <div class="h9-frame still"><div class="h9-recover left"><span class="ico">!</span><span class="t">Recovered after the last close: 1 temp removed. 1 folder was left in place: <span class="mono">worktrees\scratch</span> is not a temp of this floor.</span><button class="btn sm">Show</button><button class="btn ghost sm">✕</button></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>A Steer was in flight</b></div>
+            <div class="h9-frame still"><div class="h9-recover left"><span class="ico">!</span><span class="t">Recovered after the last close: 1 queued item. 1 Steer for ui-dev was not sent ("app closed"); it is in ui-dev's queue as failed.</span><button class="btn sm">Show</button><button class="btn ghost sm">✕</button></div></div></div>
+
+          <div class="h9-shot wide"><div class="cap"><b>"Show": the event log, filtered</b><span class="faint xs">event-log.html</span><span class="muted small">new kind <span class="ek recov">recovery</span> and new kind <span class="ek err">error</span>, both in the group "app"</span></div>
+            <div class="h9-frame still">
+              <div class="h9-where">Event log · kind: recovery · this start <span class="grow"></span> 5 events</div>
+              <table class="table"><thead><tr><th style="width:90px">Time</th><th style="width:100px">Kind</th><th style="width:110px">Agent</th><th>What</th></tr></thead><tbody>
+                <tr><td class="mono small">14:10:02</td><td><span class="ek recov">recovery</span></td><td>api-dev</td><td class="small">queue item q-0412 was "delivering" with no proof: set back to queued</td></tr>
+                <tr><td class="mono small">14:10:02</td><td><span class="ek recov">recovery</span></td><td>qa</td><td class="small">queue item q-0398 was "delivering" and its hook line exists: marked delivered</td></tr>
+                <tr><td class="mono small">14:10:02</td><td><span class="ek recov">recovery</span></td><td>temp-7f3a</td><td class="small">registry entry without a folder: removed (temp-done, recovered)</td></tr>
+                <tr><td class="mono small">14:10:02</td><td><span class="ek recov">recovery</span></td><td class="faint">floor</td><td class="small">4 temp files older than 10 minutes removed (*.am-tmp-*)</td></tr>
+                <tr><td class="mono small">14:10:02</td><td><span class="ek recov">recovery</span></td><td class="faint">floor</td><td class="small">left in place: worktrees\scratch (name matches no temp in the log)</td></tr>
+              </tbody></table>
+            </div></div>
+        </div>
+        <ul class="h9-rules">
+          <li><b>Shown once:</b> closing it, pressing "Show" or switching away and back removes it. A start that recovered nothing shows nothing.</li>
+          <li><b>Per floor:</b> each tab has its own notice; the tab gets no badge for it.</li>
+          <li><b>Counted words:</b> queued items, temps removed, leftover files removed, attachment copies removed, interrupted mission runs. Order: by count, largest first.</li>
+          <li><b>A corrupt file is not part of this line:</b> it is the red notice of section 2, because the user has to act.</li>
+          <li><b>Second start of the app:</b> no dialog. The first window comes to the front; the second program exits.</li>
+        </ul>
+      </section>
+
+      <!-- ============ 6 ABOUT ============ -->
+      <section class="col gap-3" id="about">
+        <div class="row"><h2>6 · About dialog</h2><span class="faint xs">H6g, H4e</span><span class="muted small">Opened from the ⓘ menu in the title bar. Version, commit, build date, the data folders each with "Open", and the user guide.</span></div>
+        <div class="h9-gallery">
+          <div class="h9-shot"><div class="cap"><b>About</b></div>
+            <div class="h9-frame still"><div class="dialog">
+              <div class="dialog-head"><h2 class="grow">About Agent Monitor</h2><button class="btn ghost sm">✕</button></div>
+              <div class="dialog-body">
+                <div class="h9-about-head"><span class="h9-logo">AM</span>
+                  <div class="col gap-1"><span style="font-size:var(--ts-xl);font-weight:600">Agent Monitor</span><span class="muted small">Runs and supervises a team of AI coding agents on this PC, with your own subscription CLIs.</span></div></div>
+                <dl class="h9-facts"><dt>Version</dt><dd>1.0.0</dd><dt>Commit</dt><dd>f47c10f</dd><dt>Build date</dt><dd>2026-11-20</dd><dt>Built with</dt><dd>Rust 1.91.0 · windows x64</dd><dt>Renderer</dt><dd>GPU (wgpu)</dd></dl>
+                <div class="col gap-2"><span class="section-label">Where your data lives</span>
+                  <div class="h9-folders">
+                    <div class="h9-folder"><div class="col grow" style="gap:1px;min-width:0"><span class="nm">This floor</span><span class="pa">D:\work\invoice-service\.agentmonitor\</span></div><button class="btn sm">Open</button></div>
+                    <div class="h9-folder"><div class="col grow" style="gap:1px;min-width:0"><span class="nm">App settings</span><span class="pa">%APPDATA%\AgentMonitor\</span></div><button class="btn sm">Open</button></div>
+                    <div class="h9-folder"><div class="col grow" style="gap:1px;min-width:0"><span class="nm">Logs and crash files</span><span class="pa">%APPDATA%\AgentMonitor\logs\</span></div><button class="btn sm">Open</button></div>
+                    <div class="h9-folder"><div class="col grow" style="gap:1px;min-width:0"><span class="nm">Secrets</span><span class="pa">Windows Credential Manager · entries named AgentMonitor/…</span></div><button class="btn sm">Open</button></div>
+                    <div class="h9-folder"><div class="col grow" style="gap:1px;min-width:0"><span class="nm">The app itself</span><span class="pa">C:\Tools\AgentMonitor-1.0.0-win-x64\</span></div><button class="btn sm">Open</button></div>
+                  </div>
+                  <span class="hint">The app folder holds no data of yours: to update, unzip the new folder and delete the old one. The app makes no network call of its own.</span></div>
+                <div class="row" style="flex-wrap:wrap"><a href="#">User guide (docs\getting-started.md)</a><span class="faint">·</span><a href="#">Keyboard shortcuts (F1)</a><span class="faint">·</span><a href="#">Licences (THIRD-PARTY.txt)</a></div>
+              </div>
+              <div class="dialog-foot"><button class="btn">Copy version details</button><span class="grow"></span><button class="btn primary">Close</button></div>
+            </div></div></div>
+
+          <div class="col gap-4">
+            <div class="h9-shot"><div class="cap"><b>The ⓘ menu</b><span class="faint xs">title bar, every screen</span></div>
+              <div class="h9-frame still pad" style="align-items:flex-end">
+                <div class="row"><span class="faint xs">title bar →</span><button class="btn ghost sm h9-ring">ⓘ</button><button class="btn ghost sm">◐</button></div>
+                <div class="menu h9-menu">
+                  <div class="mi"><span class="grow">Keyboard shortcuts</span><span class="kbd">F1</span></div>
+                  <div class="mi"><span class="grow">User guide</span></div>
+                  <div class="mi"><span class="grow">Open logs folder</span></div>
+                  <div class="msep"></div>
+                  <div class="mi"><span class="grow">About Agent Monitor</span></div>
+                </div></div></div>
+
+            <div class="h9-shot"><div class="cap"><b>Window title and status bar carry the version</b><span class="faint xs">H4e</span></div>
+              <div class="h9-frame still pad">
+                <div class="titlebar" style="border:1px solid var(--border);border-radius:var(--r-md)"><span class="brand"><span class="brand-mark">AM</span>Agent Monitor <span class="faint small" style="font-weight:400">1.0.0</span></span><span class="vsep"></span><span class="folder-chip">invoice-service</span><span class="grow"></span><button class="btn ghost sm">ⓘ</button></div>
+                <span class="note">Windows title (taskbar, Alt+Tab): <span class="mono">invoice-service — Agent Monitor 1.0.0</span></span></div></div>
+
+            <div class="h9-shot"><div class="cap"><b>Software renderer in use</b><span class="muted small">the GPU could not be used, or <span class="mono">AM_RENDERER=software</span></span></div>
+              <div class="h9-frame still pad"><dl class="h9-facts"><dt>Renderer</dt><dd>software <span class="faint" style="font-family:var(--font-ui)">· slower drawing; see troubleshooting.md</span></dd></dl></div></div>
+
+            <div class="h9-shot"><div class="cap"><b>"Open" on a folder that is not there yet</b></div>
+              <div class="h9-frame still pad"><div class="h9-folders"><div class="h9-folder"><div class="col grow" style="gap:1px;min-width:0"><span class="nm">This floor</span><span class="pa faint">No folder is open in this tab</span></div><button class="btn sm" disabled>Open</button></div>
+                <div class="h9-folder"><div class="col grow" style="gap:1px;min-width:0"><span class="nm">Logs and crash files</span><span class="pa">%APPDATA%\AgentMonitor\logs\</span><span class="error-text">The folder could not be opened: it does not exist.</span></div><button class="btn sm">Open</button></div></div></div></div>
+          </div>
+        </div>
+        <ul class="h9-rules">
+          <li><b>Focus</b> opens on "Close"; Tab goes through the five "Open" buttons, the three links, "Copy version details", "Close", and back. Esc closes.</li>
+          <li><b>"Copy version details"</b> copies four lines (version, commit, build date, Windows version) for a bug report. No path, no folder name.</li>
+          <li><b>"Open"</b> starts Explorer on the folder; for Secrets it opens Windows Credential Manager. The app never lists secret values.</li>
+        </ul>
+      </section>
+
+      <!-- ============ 7 CLEAR, QUEUE PAUSED ============ -->
+      <section class="col gap-3" id="clear">
+        <div class="row"><h2>7 · "Clear without a summary?"</h2><span class="faint xs">R4.3 · F6.3</span><span class="muted small">Clear first asks the agent for a summary through its queue. When the queue is paused that request cannot go in, so the app asks.</span></div>
+        <div class="h9-gallery">
+          <div class="h9-shot"><div class="cap"><b>Queue paused by you</b></div>
+            <div class="h9-frame still"><div class="dialog">
+              <div class="dialog-head"><h2 class="grow">Clear api-dev without a summary?</h2></div>
+              <div class="dialog-body">
+                <div class="callout warn"><span>⏸</span><span><b>api-dev's queue is paused</b> (by you, 13:40). The request "save a summary" waits in a paused queue, so it would never reach api-dev.</span></div>
+                <div class="col gap-2">
+                  <div class="radio-card checked"><div class="t"><span class="radio"></span>Resume the queue, then clear with a summary</div><div class="d">The 3 items already waiting go in after the clear. This is the normal Clear.</div></div>
+                  <div class="radio-card"><div class="t"><span class="radio"></span>Clear now, without a summary</div><div class="d">The queue stays paused. What api-dev has not written to memory.md or handoff.md is lost (context 63%).</div></div>
+                </div>
+              </div>
+              <div class="dialog-foot"><span class="grow"></span><button class="btn">Cancel</button><button class="btn primary">Resume and clear</button></div>
+            </div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Second choice picked</b><span class="muted small">the button turns red and names what is lost</span></div>
+            <div class="h9-frame still"><div class="dialog">
+              <div class="dialog-head"><h2 class="grow">Clear api-dev without a summary?</h2></div>
+              <div class="dialog-body">
+                <div class="col gap-2">
+                  <div class="radio-card"><div class="t"><span class="radio"></span>Resume the queue, then clear with a summary</div></div>
+                  <div class="radio-card checked"><div class="t"><span class="radio"></span>Clear now, without a summary</div><div class="d">The queue stays paused. What api-dev has not written to memory.md or handoff.md is lost (context 63%).</div></div>
+                </div>
+                <span class="hint">Last handoff section written 12 minutes ago: "INV-15 | Retry logic".</span>
+              </div>
+              <div class="dialog-foot"><span class="grow"></span><button class="btn">Cancel</button><button class="btn danger">Clear without a summary</button></div>
+            </div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Paused for another reason</b><span class="muted small">the first line and the first choice follow the reason</span></div>
+            <div class="h9-frame still pad">
+              <div class="callout warn"><span>⏸</span><span><b>api-dev's queue is paused</b>: a delivery failed ("CLI did not take the text"). <span class="muted">First choice: "Retry the failed item, then clear with a summary".</span></span></div>
+              <div class="callout warn"><span>⏸</span><span><b>api-dev is paused</b>: over its token budget (412k of 400k). <span class="muted">First choice: "Resume until the daily reset, then clear with a summary".</span></span></div>
+              <div class="callout danger"><span>■</span><span><b>api-dev was stopped by the circuit breaker.</b> <span class="muted">Only "Clear now, without a summary" is offered; the first choice is off with the reason "a stopped agent cannot write a summary".</span></span></div>
+            </div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Rules</b></div>
+            <ul class="h9-rules">
+              <li><b>Shown instead of the Clear confirm dialog</b>, only when the queue is paused. A running queue gets the milestone 4 dialog unchanged.</li>
+              <li><b>The safe choice is preselected</b> and has the focus; Enter takes it. Esc is Cancel.</li>
+              <li><b>The orchestrator's clear request</b> for an agent with a paused queue is not asked on screen: it is refused with a <span class="mono">note</span> ("queue paused"), and the orchestrator can ask you in Ask me.</li>
+              <li><b>Nothing else in Clear changes:</b> after the choice, the three steps run as drawn in agent-detail.html.</li>
+            </ul></div>
+        </div>
+      </section>
+
+      <!-- ============ 8 WINDOW ============ -->
+      <section class="col gap-3" id="window">
+        <div class="row"><h2>8 · Window: saved state and the smallest size</h2><span class="faint xs">H6e, H6f</span><span class="muted small">Nothing to click here: the rules the Frontend Developer builds, drawn so the Tester can check them.</span></div>
+        <div class="h9-gallery">
+          <div class="h9-shot"><div class="cap"><b>A saved position off every screen</b><span class="muted small">the second monitor is gone</span></div>
+            <div class="h9-frame still"><div class="h9-screens">
+              <div class="h9-mon" style="width:210px;height:124px">main screen<div class="h9-win" style="left:38px;top:18px;width:132px;height:80px">moved here, centred</div></div>
+              <div class="h9-mon gone" style="width:170px;height:100px">unplugged<div class="h9-win ghost" style="left:24px;top:14px;width:120px;height:66px">saved place</div></div>
+            </div></div>
+            <ul class="h9-rules">
+              <li><b>Kept in app.json:</b> size, position, maximised, the monitor, the sidebar width.</li>
+              <li><b>Off-screen test:</b> fewer than 100 × 44 px of the title bar on any connected screen → centred on the main screen at the saved size, cut to that screen's work area.</li>
+              <li><b>Maximised</b> comes back maximised on the saved monitor, or the main one.</li>
+            </ul></div>
+
+          <div class="h9-shot"><div class="cap"><b>Smallest window: 1100 × 700</b><span class="muted small">below it the window does not shrink; inside it, parts scroll, never overlap</span></div>
+            <div class="h9-frame still pad" style="align-items:center">
+              <div class="h9-min"><div class="tb9">title bar 44 + tab bar 36</div><div class="sd9">sidebar<br>208</div><div>content 892 × 596<br>scrolls on its own</div><div class="sb9"></div></div>
+              <span class="faint xs">status bar 24</span>
+            </div>
+            <ul class="h9-rules">
+              <li><b>Sidebar width</b> can be dragged from 168 to 320 px; double-click the edge for 208.</li>
+              <li><b>Tables</b> scroll sideways inside their panel; the page head and its buttons stay in view.</li>
+              <li><b>Two-pane screens</b> (Board with a card open, Ask me, Event log, Chat with a thread): the right pane is 360 px at 1100 and the left pane keeps what is left.</li>
+              <li><b>Dialogs</b> are at most 560 px wide and 620 px high; a longer body scrolls between a fixed head and foot.</li>
+            </ul></div>
+        </div>
+      </section>
+
+      <!-- ============ 9 DEFAULTS ============ -->
+      <section class="col gap-3" id="defaults">
+        <div class="row"><h2>9 · Defaults chosen</h2><span class="muted small">Milestone 9 has no review gate for the mockups; these stand unless the user says otherwise.</span></div>
+        <div class="panel panel-body">
+          <ol class="h9-rules" style="list-style:decimal">
+            <li><b>A status bar is added</b> (24 px, bottom of every screen): folder name, agent counts, the error count, the version. The plan asks for a count "on the status bar" and no screen had one.</li>
+            <li><b>Toasts sit bottom right</b>, above the status bar, 380 px wide, 3 at most, the rest as "+ n more errors".</li>
+            <li><b>A warning toast leaves after 8 seconds; an error toast stays</b> until closed or seen in the drawer.</li>
+            <li><b>The error drawer is a right pane, 420 px</b>, over the content (not a new screen), with All / Errors / Warnings and an agent filter. Opened by the count or Ctrl+Shift+E.</li>
+            <li><b>"Clear list"</b> empties the drawer only; the event log is never trimmed by it.</li>
+            <li><b>The engine-stopped banner has "Restart the app"</b> as a button (the plan gives only the sentence), plus "Open crash file" and "Open logs folder".</li>
+            <li><b>Under the banner the screen is greyed and frozen</b>, and agent rows read "engine stopped".</li>
+            <li><b>The recovery notice names three kinds and counts the rest</b>; it turns amber when something was left in place or a Steer was lost.</li>
+            <li><b>A corrupt file is a red notice on the screen that reads it</b>, with "Show the kept file" and "Retry", not part of the recovery line.</li>
+            <li><b>About opens from a new ⓘ menu in the title bar</b> (Keyboard shortcuts, User guide, Open logs folder, About). Five places with "Open": this floor, app settings, logs, secrets (Credential Manager), the app folder.</li>
+            <li><b>About also shows</b> the Rust version and the renderer in use (GPU or software), and "Copy version details".</li>
+            <li><b>Error states use amber for "you must do something outside the app"</b> and red for "something is broken".</li>
+            <li><b>Helper missing has "Carry on without it"</b>: agents still run, figures show "n/a".</li>
+            <li><b>Brief unconfirmed keeps "Mark ready anyway"</b>, as a plain button after "Send the brief again".</li>
+            <li><b>"Clear without a summary?" preselects the safe choice</b> (resume, then clear with a summary); the unsafe one turns the button red.</li>
+            <li><b>Smallest window 1100 × 700</b> as planned; sidebar width 168 to 320 px; right panes 360 px at the smallest size.</li>
+            <li><b>Empty-state buttons for lists the user cannot fill</b> (memory, questions) are the nearest useful step and are not primary.</li>
+            <li><b>Changes to screens of other milestones are drawn as stills</b> on <a href="m9-changes.html">m9-changes.html</a>, not edited into those files (see its section 6 for what must be removed from them).</li>
+          </ol>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <div class="h9-statusbar"><span class="sb-item">invoice-service</span><span class="sb-item">● 3 active · 4 idle</span><span class="grow"></span>
+    <button class="h9-errcount has" id="errcount" title="Errors on this floor (Ctrl+Shift+E)">! 7 errors · 3 new</button><span class="sb-item">1.0.0</span></div>
+</div>
+
+<!-- live parts -->
+<div class="h9-toasts live" id="toasts"></div>
+<aside class="h9-drawer live" id="drawer" hidden>
+  <div class="dh"><h3 class="grow">Errors · invoice-service</h3><span class="faint xs" id="d-n"></span><button class="btn ghost sm" id="d-x">✕</button></div>
+  <div class="dt"><div class="seg" id="d-seg"><button class="on" data-f="all">All</button><button data-f="error">Errors</button><button data-f="warn">Warnings</button></div></div>
+  <div class="dl" id="d-list"></div>
+  <div class="df"><span class="grow">Every error is also one line in the event log.</span><a class="btn ghost sm" href="event-log.html">Open event log</a><button class="btn ghost sm" id="d-clear">Clear list</button></div>
+</aside>
+
+<div class="modal-layer" id="about-layer" hidden>
+  <div class="dialog" role="dialog" aria-label="About Agent Monitor">
+    <div class="dialog-head"><h2 class="grow">About Agent Monitor</h2><button class="btn ghost sm" data-close>✕</button></div>
+    <div class="dialog-body">
+      <div class="h9-about-head"><span class="h9-logo">AM</span><div class="col gap-1"><span style="font-size:var(--ts-xl);font-weight:600">Agent Monitor</span><span class="muted small">Runs and supervises a team of AI coding agents on this PC, with your own subscription CLIs.</span></div></div>
+      <dl class="h9-facts"><dt>Version</dt><dd>1.0.0</dd><dt>Commit</dt><dd>f47c10f</dd><dt>Build date</dt><dd>2026-11-20</dd><dt>Built with</dt><dd>Rust 1.91.0 · windows x64</dd><dt>Renderer</dt><dd>GPU (wgpu)</dd></dl>
+      <div class="col gap-2"><span class="section-label">Where your data lives</span>
+        <div class="h9-folders">
+          <div class="h9-folder"><div class="col grow" style="gap:1px;min-width:0"><span class="nm">This floor</span><span class="pa">D:\work\invoice-service\.agentmonitor\</span></div><button class="btn sm">Open</button></div>
+          <div class="h9-folder"><div class="col grow" style="gap:1px;min-width:0"><span class="nm">App settings</span><span class="pa">%APPDATA%\AgentMonitor\</span></div><button class="btn sm">Open</button></div>
+          <div class="h9-folder"><div class="col grow" style="gap:1px;min-width:0"><span class="nm">Logs and crash files</span><span class="pa">%APPDATA%\AgentMonitor\logs\</span></div><button class="btn sm">Open</button></div>
+          <div class="h9-folder"><div class="col grow" style="gap:1px;min-width:0"><span class="nm">Secrets</span><span class="pa">Windows Credential Manager · entries named AgentMonitor/…</span></div><button class="btn sm">Open</button></div>
+          <div class="h9-folder"><div class="col grow" style="gap:1px;min-width:0"><span class="nm">The app itself</span><span class="pa">C:\Tools\AgentMonitor-1.0.0-win-x64\</span></div><button class="btn sm">Open</button></div>
+        </div></div>
+      <div class="row" style="flex-wrap:wrap"><a href="#">User guide (docs\getting-started.md)</a><span class="faint">·</span><a href="shortcuts.html">Keyboard shortcuts (F1)</a><span class="faint">·</span><a href="#">Licences (THIRD-PARTY.txt)</a></div>
+    </div>
+    <div class="dialog-foot"><button class="btn">Copy version details</button><span class="grow"></span><button class="btn primary" data-close id="about-close">Close</button></div>
+  </div>
+</div>
+
+<div class="mock-toolbar">
+  <button id="sc-toast">Show: error toast</button>
+  <button id="sc-warn">Show: warning toast</button>
+  <button id="sc-drawer">Show: error drawer</button>
+  <button id="sc-engine">Show: engine stopped</button>
+  <button id="sc-recover">Show: recovery notice</button>
+  <button id="sc-about">Show: About</button>
+</div>
+
+<script src="mock.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var errs = [
+    { sev: 'error', agent: 'ui-dev', code: 'composer.steer_interrupted', time: '14:06:40', text: 'Steer for ui-dev failed: the app closed while it was being typed', fresh: true },
+    { sev: 'error', agent: 'ui-dev', code: 'router.inbox_missing', time: '14:06:38', text: 'the message from lead could not be delivered to ui-dev: inbox folder is missing', fresh: true },
+    { sev: 'warn', agent: 'qa', code: 'composer.draft_cleanup', time: '14:05:02', text: 'a draft attachment could not be removed: report.png', fresh: true },
+    { sev: 'error', agent: 'api-dev', code: 'queue.full', time: '14:02:11', text: 'cannot add a prompt for api-dev: queue is full (100 items)' },
+    { sev: 'error', agent: 'invoice-service', code: 'automations.listener_port', time: '13:58:20', text: 'the webhook listener could not start: port 8787 is in use' },
+    { sev: 'error', agent: 'invoice-service', code: 'board.corrupt', time: '13:58:02', text: 'tasks.json could not be read; kept as tasks.json.corrupt-2026-11-16T13-58-02, the board starts empty' },
+    { sev: 'warn', agent: 'temp-7f3a', code: 'spawner.worktree_remove', time: '13:41:55', text: 'could not remove the worktree of temp-7f3a: a file is in use' }
+  ];
+  var filter = 'all', n = 0;
+
+  function count() {
+    var b = $('errcount'), e = errs.filter(function (x) { return x.sev === 'error'; }).length, w = errs.length - e;
+    var fresh = errs.filter(function (x) { return x.fresh; }).length;
+    b.className = 'h9-errcount' + (e ? ' has' : w ? ' warn' : '') + ($('drawer').hidden ? '' : ' open');
+    b.textContent = e ? '! ' + e + ' error' + (e > 1 ? 's' : '') + (fresh ? ' · ' + fresh + ' new' : '') : w ? '! ' + w + ' warning' + (w > 1 ? 's' : '') : '✓ No errors';
+  }
+  function list() {
+    var rows = errs.filter(function (x) { return filter === 'all' || x.sev === filter; });
+    $('d-n').textContent = errs.length + ' of 50';
+    $('d-list').innerHTML = rows.length ? rows.map(function (x) {
+      return '<div class="h9-erow' + (x.sev === 'warn' ? ' warn' : '') + (x.fresh ? ' new' : '') + '" tabindex="0"><div class="l1"><b>' + x.agent + '</b><span class="h9-code">' + x.code +
+        '</span><span class="grow"></span>' + x.time + '</div><div class="l2">' + x.text + '</div></div>';
+    }).join('') : '<div class="h9-empty"><span class="gl">✓</span><span class="tt">No errors on this floor</span><span class="tx">When something the app tried does not happen, it is listed here with its reason.</span></div>';
+  }
+  function drawer(open) {
+    $('drawer').hidden = !open;
+    if (open) { list(); errs.forEach(function (x) { x.fresh = false; }); $('toasts').innerHTML = ''; $('d-x').focus(); }
+    count();
+  }
+  function toast(x) {
+    var el = document.createElement('div');
+    el.className = 'h9-toast' + (x.sev === 'warn' ? ' warn' : '');
+    el.innerHTML = '<div class="top"><span class="ico">!</span><div class="col grow" style="gap:1px;min-width:0"><span class="who9">' + x.agent + '</span><span class="txt">' + x.text +
+      '</span></div><button class="btn ghost sm" data-tx>✕</button></div><div class="acts"><button class="btn ghost sm" data-det>Details ▸</button></div>' +
+      '<dl class="det" hidden><dt>Code</dt><dd>' + x.code + '</dd><dt>Severity</dt><dd>' + x.sev + '</dd><dt>Agent</dt><dd>' + x.agent + '</dd><dt>Time</dt><dd>2026-11-16 ' + x.time + '</dd></dl>';
+    var box = $('toasts');
+    box.appendChild(el);
+    while (box.children.length > 3) box.removeChild(box.firstChild);
+    if (x.sev === 'warn') setTimeout(function () { if (el.parentNode && !el.matches(':hover')) el.remove(); }, 8000);
+  }
+  function add(sev) {
+    n++;
+    var x = sev === 'warn'
+      ? { sev: 'warn', agent: 'qa', code: 'memory.archive_retry', time: '14:1' + (n % 10) + ':00', text: 'the memory archive of qa was written on the second try', fresh: true }
+      : { sev: 'error', agent: 'api-dev', code: 'queue.full', time: '14:1' + (n % 10) + ':30', text: 'cannot add a prompt for api-dev: queue is full (100 items)', fresh: true };
+    errs.unshift(x); if (errs.length > 50) errs.pop();
+    if ($('drawer').hidden) toast(x); else { x.fresh = false; list(); }
+    count();
+  }
+  function about(open) { $('about-layer').hidden = !open; if (open) $('about-close').focus(); else $('open-about').focus(); }
+
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (t.closest('#sc-toast')) return add('error');
+    if (t.closest('#sc-warn')) return add('warn');
+    if (t.closest('#sc-drawer') || t.closest('#errcount')) return drawer($('drawer').hidden);
+    if (t.closest('#d-x')) return drawer(false);
+    if (t.closest('#d-clear')) { errs = []; list(); count(); return; }
+    if (t.closest('#sc-engine')) { $('live-engine').hidden = !$('live-engine').hidden; return; }
+    if (t.closest('#sc-recover')) { $('live-recover').hidden = !$('live-recover').hidden; return; }
+    if (t.closest('#rec-x')) { $('live-recover').hidden = true; return; }
+    if (t.closest('#sc-about') || t.closest('#open-about')) return about(true);
+    if (t.closest('[data-close]') || t === $('about-layer')) return about(false);
+    if (t.closest('[data-tx]')) { t.closest('.h9-toast').remove(); return; }
+    var d = t.closest('[data-det]');
+    if (d) { var dl = d.closest('.h9-toast').querySelector('.det'); dl.hidden = !dl.hidden; d.textContent = dl.hidden ? 'Details ▸' : 'Details ▾'; return; }
+    var s = t.closest('#d-seg button');
+    if (s) { filter = s.dataset.f; document.querySelectorAll('#d-seg button').forEach(function (b) { b.classList.toggle('on', b === s); }); list(); }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { if (!$('about-layer').hidden) about(false); else if (!$('drawer').hidden) drawer(false); }
+    if (e.ctrlKey && e.shiftKey && (e.key === 'E' || e.key === 'e')) { e.preventDefault(); drawer($('drawer').hidden); }
+    if (e.key === 'F1') { e.preventDefault(); location.href = 'shortcuts.html#sheet'; }
+    // focus stays inside the About dialog
+    if (e.key === 'Tab' && !$('about-layer').hidden) {
+      var f = $('about-layer').querySelectorAll('button, a[href]'), first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+  });
+  count();
+})();
+</script>
+</body>
+</html>

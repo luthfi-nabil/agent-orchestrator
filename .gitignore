@@ -1,0 +1,5 @@
+target/
+.agentmonitor/
+*.log
+target-*/
+dist/

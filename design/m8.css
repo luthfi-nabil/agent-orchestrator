@@ -1,0 +1,140 @@
+/* =====================================================================
+   MILESTONE 8 · Automations and connections (M8-D01, Feature 10,
+   docs/plan-m8.md). Loaded after styles.css. Prefix .au- ; one badge
+   variant .tb.auto. Same tokens, no new colours. Still rows, columns,
+   containers, scrollables and one stack (dialogs); no gradients,
+   shadows or animation. No Slack part anywhere.
+   ===================================================================== */
+:root { --w-au-detail: 400px; }
+
+/* sidebar count: pending missions plus automations waiting for approval */
+.tb.auto { color: var(--act-query); background: var(--state-paused-weak); }
+
+/* ---------- screen (Iced: column[head, setting, banner, tabs, row[list, detail]]) ---------- */
+.au-page { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+.au-main { display: flex; flex: 1 1 auto; min-height: 0; }
+.au-list { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+.au-detail { flex: 0 0 var(--w-au-detail); border-left: 1px solid var(--border); background: var(--bg-surface); display: flex; flex-direction: column; min-height: 0; }
+
+/* the approval setting strip */
+.au-setting { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--border); background: var(--bg-surface); flex: none; }
+.au-setting .say { flex: 1 1 320px; min-width: 0; font-size: var(--ts-sm); color: var(--text-muted); }
+.au-setting .say b { color: var(--text); }
+.au-wait { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--ts-sm); white-space: nowrap; }
+
+/* banners: pending missions (warn), listener off (danger), cap (plain) */
+.au-banner { display: flex; flex-direction: column; flex: none; border-bottom: 1px solid var(--warn); background: var(--state-paused-weak); font-size: var(--ts-sm); }
+.au-banner.danger { border-bottom-color: var(--danger); background: var(--danger-weak); }
+.au-banner.plain { border-bottom-color: var(--border); background: var(--bg-raised); }
+.au-banner .bl { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-4); min-height: 40px; }
+.au-banner .bl + .bl { border-top: 1px solid var(--border); padding-left: 44px; min-height: 36px; }
+.au-banner .ico { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--warn); color: var(--warn); font-size: var(--ts-xs); font-weight: 700; flex: none; }
+.au-banner.danger .ico { border-color: var(--danger); color: var(--danger); }
+.au-banner .t { flex: 1 1 auto; min-width: 0; }
+.au-banner .t b { font-weight: var(--fw-semibold); }
+
+/* ---------- rows (Iced: a table with two-line cells) ---------- */
+.au-table td { white-space: normal; height: auto; padding-top: var(--sp-2); padding-bottom: var(--sp-2); vertical-align: middle; }
+.au-table td.nw { white-space: nowrap; }
+.au-table td.acts { white-space: nowrap; text-align: right; width: 1%; }
+.au-table td.acts > * { vertical-align: middle; margin-left: 6px; }
+.au-table tr.off td:not(.acts) { color: var(--text-faint); }
+.au-table tr.selected td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.au-two { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.au-two .l1 { display: flex; align-items: center; gap: var(--sp-2); font-weight: var(--fw-semibold); }
+.au-two .l2 { font-size: var(--ts-xs); color: var(--text-faint); }
+.au-two .l2.bad { color: var(--danger); }
+.au-two .l2.warn { color: var(--warn); }
+
+/* state of an automation: live, off, waiting for approval, pending, failed, refused */
+.au-st { display: inline-flex; align-items: center; gap: 5px; font-size: var(--ts-xs); font-weight: var(--fw-semibold); white-space: nowrap; }
+.au-st::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.au-st.live    { color: var(--ok); }
+.au-st.off     { color: var(--text-faint); }
+.au-st.waiting { color: var(--act-query); }
+.au-st.pending { color: var(--warn); }
+.au-st.pending::before { border-radius: 1px; }
+.au-st.failed  { color: var(--danger); }
+.au-st.refused { color: var(--text-faint); text-decoration: line-through; }
+
+/* outcome of one run or one call */
+.au-out { font-size: var(--ts-xs); font-weight: var(--fw-semibold); white-space: nowrap; color: var(--text-muted); }
+.au-out.ok { color: var(--ok); } .au-out.bad { color: var(--danger); } .au-out.warn { color: var(--warn); }
+
+/* a webhook address or a command with its Copy button (Iced: row[text, button]) */
+.au-addr { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.au-addr code, .au-code { font-family: var(--font-mono); font-size: var(--ts-sm); background: var(--bg-sunken); color: var(--term-fg);
+  border: 1px solid var(--border); border-radius: var(--r-md); padding: 4px var(--sp-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.au-addr code { flex: 1 1 auto; }
+.au-code { display: block; white-space: pre-wrap; word-break: break-all; padding: var(--sp-2) var(--sp-3); line-height: 1.5; }
+.au-secret { letter-spacing: 2px; color: var(--text-faint); }
+.au-secret.shown { letter-spacing: 0; color: var(--warn); }
+
+/* ---------- detail pane: fields, history (Iced: column in a scrollable) ---------- */
+.au-hist { display: flex; flex-direction: column; }
+.au-hrow { display: flex; align-items: baseline; gap: var(--sp-2); padding: 6px 0; border-bottom: 1px solid var(--border); font-size: var(--ts-sm); }
+.au-hrow:last-child { border-bottom: 0; }
+.au-hrow .when { flex: 0 0 96px; color: var(--text-faint); font-size: var(--ts-xs); font-variant-numeric: tabular-nums; }
+.au-hrow .why { flex: 1 1 auto; min-width: 0; color: var(--text-muted); font-size: var(--ts-xs); }
+
+/* ---------- forms ---------- */
+.au-days { display: inline-flex; gap: 4px; }
+.au-days button { width: 34px; height: var(--h-control); border-radius: var(--r-md); border: 1px solid var(--border-strong); background: var(--bg-raised);
+  color: var(--text-muted); font: inherit; font-size: var(--ts-sm); cursor: pointer; }
+.au-days button.on { background: var(--accent-weak); border-color: var(--accent); color: var(--text); font-weight: var(--fw-semibold); }
+.au-sched { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-3); }
+.au-sched .line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
+.au-sched .line.dim > :not(.radio):not(.lbl) { opacity: .45; pointer-events: none; }
+.au-sched .lbl { display: inline-flex; align-items: center; gap: var(--sp-2); width: 84px; cursor: pointer; font-size: var(--ts-sm); font-weight: var(--fw-semibold); }
+.au-sched .radio.on { border-color: var(--accent); background: radial-gradient(var(--accent) 45%, transparent 50%); }
+.au-swline { display: flex; align-items: center; gap: var(--sp-3); }
+.au-swline .d { font-size: var(--ts-sm); color: var(--text-muted); }
+.au-sum { font-size: var(--ts-sm); color: var(--text-muted); }
+.au-sum b { color: var(--text); }
+
+/* old and new value side by side (a changed automation waiting for approval) */
+.au-diff { display: grid; grid-template-columns: 96px 1fr 1fr; border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; font-size: var(--ts-sm); }
+.au-diff > div { padding: 6px var(--sp-3); border-bottom: 1px solid var(--border); min-width: 0; word-break: break-word; }
+.au-diff > div:nth-last-child(-n+3) { border-bottom: 0; }
+.au-diff .h { font-size: var(--ts-xs); color: var(--text-faint); text-transform: uppercase; letter-spacing: .05em; font-weight: var(--fw-semibold); background: var(--bg-surface); }
+.au-diff .k { color: var(--text-faint); }
+.au-diff .old { color: var(--text-muted); text-decoration: line-through; }
+.au-diff .new { background: var(--accent-weak); }
+.au-diff .same { color: var(--text-muted); }
+
+/* the outside body of a held webhook request (data, never instructions) */
+.au-body { margin: 0; background: var(--bg-sunken); color: var(--term-fg); font-family: var(--font-mono); font-size: var(--ts-sm); line-height: 1.5;
+  padding: var(--sp-3); border-radius: var(--r-md); border: 1px dashed var(--border-strong); white-space: pre-wrap; word-break: break-word; max-height: 180px; overflow: auto; }
+
+/* ---------- Connections screen ---------- */
+.au-conn { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--sp-4); align-items: start; }
+.au-lstate { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 var(--sp-2); border-radius: var(--r-pill); font-size: var(--ts-xs); font-weight: var(--fw-semibold); }
+.au-lstate::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.au-lstate.on  { color: var(--ok); background: var(--state-active-weak); }
+.au-lstate.off { color: var(--state-idle); background: var(--state-idle-weak); }
+.au-lstate.bad { color: var(--danger); background: var(--danger-weak); }
+
+/* ---------- mockup-only: state gallery ---------- */
+.au-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); align-items: start; }
+.au-shot { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.au-shot.wide { grid-column: 1 / 3; }
+.au-shot .cap { display: flex; align-items: baseline; gap: var(--sp-2); font-size: var(--ts-sm); }
+.au-frame { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--bg-app); overflow: hidden; display: flex; flex-direction: column; }
+.au-frame.still { pointer-events: none; }
+.au-frame.pad { padding: var(--sp-4); gap: var(--sp-3); }
+.au-frame .dialog { width: 100%; border: 0; border-radius: 0; }
+.au-frame .au-detail { flex: 1 1 auto; border-left: 0; }
+
+/* event log: the kind chip of the "automations" group (mission, webhook, secret, connection) */
+.ek.auto { color: var(--act-query); border-color: var(--act-query); }
+/* Ask me: an approval or held-request entry made by the app */
+.au-ask { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); }
+.au-ask .q { font-size: var(--ts-md, 14px); font-weight: var(--fw-semibold); }
+.au-ask .foot { display: flex; align-items: center; gap: var(--sp-2); }
+/* mockup-only: sidebar sample and numbered lists on the states page */
+.au-side { width: var(--w-sidebar); background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-2); display: flex; flex-direction: column; gap: 2px; }
+.au-rules td { white-space: normal; height: auto; padding-top: var(--sp-2); padding-bottom: var(--sp-2); vertical-align: top; }
+.au-rules td:first-child { white-space: nowrap; color: var(--text-muted); width: 190px; }
+ol.au-decisions { margin: 0; padding-left: 20px; } ol.au-decisions li { margin-bottom: var(--sp-2); }

@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = ["crates/am-core", "crates/am-term", "crates/am-engine", "crates/am-app", "crates/am-helper", "crates/am-media"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+# The panic hook of am-engine (crash file, engine-stopped banner) needs unwinding.
+panic = "unwind"
+debug = false
+
+# am-media (milestone 10): the vendored whisper-rs-sys builds whisper.cpp on the GNU toolchain
+# (docs/spike-media.md 3.2). Patches only work in the workspace root. Only used with the `whisper` feature.
+[patch.crates-io]
+whisper-rs-sys = { path = "crates/am-media/vendor/whisper-rs-sys" }

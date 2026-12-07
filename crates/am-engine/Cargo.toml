@@ -1,0 +1,40 @@
+[package]
+name = "am-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# `media` (default): meeting recording and speech through am-media (milestone 10). Without it the
+# meeting commands answer "built without recording" (F18.10c). `whisper` and `vulkan` add whisper.cpp.
+[features]
+default = ["media"]
+media = ["dep:am-media"]
+whisper = ["media", "am-media/whisper"]
+vulkan = ["whisper", "am-media/vulkan"]
+cuda = ["whisper", "am-media/cuda"]
+
+[dependencies]
+am-core = { path = "../am-core" }
+am-term = { path = "../am-term" }
+am-media = { path = "../am-media", optional = true }
+base64 = "0.22"
+chrono = "0.4.45"
+getrandom = "0.3"
+hmac = "0.12"
+chacha20poly1305 = "0.10"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.10"
+subtle = "2"
+thiserror = "2.0.21"
+tiny_http = "0.12.0"
+tokio = { version = "1.54.1", features = ["sync"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+uuid = { version = "1.29.2", features = ["v4"] }
+which = "8.0.6"
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem"] }

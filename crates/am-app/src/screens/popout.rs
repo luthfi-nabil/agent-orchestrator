@@ -1,0 +1,212 @@
+//! Terminal placement controls (milestone 14): the dock switch, the pop-out button, the panel
+//! that stands in for a popped-out terminal, and the contents of the terminal window itself.
+//!
+//! Design chosen (see `Progress\Frontend-terminal-ui-2026-11-19.md`): the terminal pane has
+//! two states. Docked it sits Bottom or Right of the agent list (`TermDock`, saved in `ui.json`).
+//! Popped out it moves to a second Iced window (daemon, multi-window) and the pane shows a short
+//! "open in its own window" panel with a Dock back button. The window holds no process: it draws
+//! the snapshot the adapter streams for that agent and sends keys through `PopKey`.
+
+use iced::widget::{canvas, column, container, row, scrollable};
+use iced::{Alignment, Element, Length, Padding};
+
+use crate::app::{App, Message, PopOut};
+use crate::model::*;
+use crate::term::TermCanvas;
+use crate::theme::*;
+use crate::ui::*;
+use crate::uiprefs::TermDock;
+
+/// True when this agent's terminal is shown in its own window.
+pub fn is_popped(app: &App, agent: &str) -> bool {
+    app.popout.as_ref().is_some_and(|p| p.agent == agent)
+}
+
+/// "Bottom | Right": where the terminal sits in the agent view.
+pub fn dock_switch<'a>(app: &App) -> Element<'a, Message> {
+    let t = app.t;
+    let on = |d: TermDock| {
+        if app.term_dock == d {
+            Btn::Selected
+        } else {
+            Btn::Ghost
+        }
+    };
+    row![
+        btn_sm(
+            &t,
+            "⬓ Bottom",
+            on(TermDock::Bottom),
+            Some(Message::TermDockSet(TermDock::Bottom))
+        ),
+        btn_sm(
+            &t,
+            "◧ Right",
+            on(TermDock::Right),
+            Some(Message::TermDockSet(TermDock::Right))
+        ),
+    ]
+    .spacing(2)
+    .into()
+}
+
+pub fn pop_button<'a>(app: &App, agent: &str) -> Element<'a, Message> {
+    btn_sm(
+        &app.t,
+        "⧉ Pop out",
+        Btn::Default,
+        Some(Message::TermPopOut(agent.to_string())),
+    )
+}
+
+/// The right-hand buttons of a terminal bar. When the pane is narrower than the buttons they
+/// scroll sideways (thin bar) instead of pushing past the pane edge.
+pub fn bar_actions<'a>(r: iced::widget::Row<'a, Message>) -> Element<'a, Message> {
+    scrollable(r.spacing(SP_2).align_y(Alignment::Center))
+        .direction(scrollable::Direction::Horizontal(
+            scrollable::Scrollbar::new().width(3).scroller_width(3),
+        ))
+        .width(Length::Shrink)
+        .into()
+}
+
+/// Stands in for the terminal pane while the terminal is in its own window.
+pub fn popped_panel<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
+    let t = app.t;
+    let bar = container(
+        row![
+            avatar(&t, a, 20.0),
+            container(bold(ellipsize(&a.name, 28), TS_SM, t.text))
+                .width(Length::Fill)
+                .clip(true),
+            btn_sm(&t, "⇲ Dock back", Btn::Primary, Some(Message::TermDockBack)),
+        ]
+        .spacing(SP_2)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([0.0, SP_3]))
+    .height(Length::Fixed(36.0))
+    .align_y(Alignment::Center)
+    .style(move |_| fill(t.bg_surface));
+    let body = container(
+        column![
+            label(
+                format!("The terminal of {} is open in its own window.", a.name),
+                TS_SM,
+                t.text_muted
+            ),
+            label(
+                "Close that window, or press Dock back, to bring it here.",
+                TS_XS,
+                t.text_faint
+            ),
+        ]
+        .spacing(SP_1)
+        .align_x(Alignment::Center),
+    )
+    .center(Length::Fill)
+    .clip(true)
+    .style(move |_| fill(t.bg_sunken));
+    column![bar, hline(&t), body].into()
+}
+
+/// Contents of the terminal window: bar, the live screen, a footer and the composer.
+pub fn window<'a>(app: &'a App, p: &'a PopOut) -> Element<'a, Message> {
+    let t = app.t;
+    let Some(a) = app.agent(&p.agent) else {
+        return container(label("Agent not found.", TS_SM, t.text_faint))
+            .center(Length::Fill)
+            .style(move |_| fill(t.bg_app))
+            .into();
+    };
+    let (cols, rows) = p.grid;
+    let who = row![
+        avatar(&t, a, 20.0),
+        bold(ellipsize(&a.name, 28), TS_SM, t.text),
+        state_badge(&t, a),
+        container(mono(a.cwd.clone(), TS_XS, t.text_faint))
+            .width(Length::Fill)
+            .clip(true),
+    ]
+    .spacing(SP_2)
+    .align_y(Alignment::Center);
+    let bar = container(
+        row![
+            container(who).width(Length::Fill).clip(true),
+            label(format!("{cols}×{rows}"), TS_XS, t.text_faint),
+            btn_sm(&t, "⇲ Dock back", Btn::Primary, Some(Message::TermDockBack)),
+        ]
+        .spacing(SP_2)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([0.0, SP_3]))
+    .height(Length::Fixed(36.0))
+    .align_y(Alignment::Center)
+    .style(move |_| fill(t.bg_surface));
+
+    let placeholder = if a.is_archived() {
+        "Process ended. Agent archived; folder and memory kept."
+    } else {
+        "Waiting for the terminal…"
+    };
+    let screen: Element<'a, Message> = canvas(TermCanvas {
+        snapshot: app.terms.get(&a.id).filter(|_| !a.is_archived()),
+        tokens: t,
+        focused: p.focused,
+        placeholder,
+        find: None,
+    })
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into();
+    // Keys, size, focus and paste of this canvas belong to the popped-out agent only.
+    let screen = screen.map(|m| match m {
+        Message::TermKey(b) => Message::PopKey(b),
+        Message::TermFocus(f) => Message::PopFocus(f),
+        Message::TermResized { cols, rows } => Message::PopResized { cols, rows },
+        Message::TermPaste => Message::PopPaste,
+        Message::TermFindOpen => Message::MainOpened,
+        other => other,
+    });
+    let foot = container(
+        row![
+            label(
+                if p.focused {
+                    format!("● Focused — keys go to {}", a.name)
+                } else {
+                    "○ Click the terminal to type into it".to_string()
+                },
+                TS_XS,
+                if p.focused { t.accent } else { t.text_faint }
+            ),
+            label(
+                "Drag to select · right-click copies · wheel or scrollbar for history · Shift+PageUp/Down",
+                TS_XS,
+                t.text_faint
+            ),
+        ]
+        .spacing(SP_3),
+    )
+    .padding(Padding::from([0.0, SP_3]))
+    .height(Length::Fixed(28.0))
+    .align_y(Alignment::Center)
+    .width(Length::Fill)
+    .clip(true)
+    .style(move |_| fill(t.bg_surface));
+    let body = container(column![
+        bar,
+        hline(&t),
+        screen,
+        hline(&t),
+        foot,
+        hline(&t),
+        super::composer::view(app, a)
+    ])
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(move |_| fill(t.bg_app));
+    match super::composer::drag_overlay(app) {
+        Some(o) => iced::widget::stack![body, o].into(),
+        None => body.into(),
+    }
+}

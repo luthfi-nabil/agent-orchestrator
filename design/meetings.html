@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meetings — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m10.css">
+<style>
+  [hidden] { display: none !important; }
+  .modal-layer { z-index: 60; }
+  .mock-toolbar { flex-wrap: wrap; align-items: center; max-width: 62vw; }
+  .mock-toolbar select { font: 12px var(--font-ui); padding: 3px 6px; border-radius: 4px; border: 1px solid #e6d27a; background: #fffbe6; color: #3a3000; }
+  .mock-toolbar .lbl { font: 12px var(--font-ui); color: #3a3000; }
+  .mock-toolbar button.on { font-weight: 700; border-color: #3a3000; }
+  .page-body { gap: var(--sp-4); padding-bottom: 96px; }
+  .mt-as { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+  .mt-back { color: var(--text-muted); font-size: var(--ts-sm); }
+  .tabs.in { border: 1px solid var(--border); border-radius: var(--r-lg) var(--r-lg) 0 0; padding: 0 var(--sp-2); margin-bottom: calc(-1 * var(--sp-4)); border-bottom: 0; }
+  .mt-seg.hit { background: var(--accent-weak); }
+</style>
+</head>
+<body>
+<div class="shell with-tabs" id="shell">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="grow"></span>
+    <span class="stat"><span style="color:var(--state-active)">●</span><b>3</b> active</span>
+    <span class="stat">tokens today <b>395k</b></span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+  <div id="recslot" style="display:contents"></div>
+  <nav class="sidebar" id="nav"></nav>
+
+  <main class="content">
+    <div class="page-head" id="head"></div>
+    <div class="page-body" id="body"></div>
+  </main>
+</div>
+
+<div class="modal-layer" id="modal" hidden></div>
+
+<div class="mock-toolbar">
+  <span class="lbl">Scenario:</span>
+  <button class="btn sm on" data-sc="list">List</button><button class="btn sm" data-sc="empty">Empty list</button>
+  <button class="btn sm" data-sc="rec">Recording now</button><button class="btn sm" data-sc="elsewhere">Recording in another tab</button>
+  <button class="btn sm" data-sc="nobuild">Built without recording</button>
+  <span class="lbl">Start dialog:</span>
+  <select id="dlgvar">
+    <option value="">pick a variant…</option><option value="normal">normal</option><option value="first">first use (the notice)</option><option value="audio">audio only</option>
+    <option value="low">little space (warning)</option><option value="nospace">no space (refused)</option><option value="nomic">no microphone (refused)</option>
+    <option value="busy">another tab is recording (refused)</option><option value="nomodel">speech model not downloaded</option>
+  </select>
+  <span class="lbl">Question:</span>
+  <select id="askvar"><option value="">pick…</option><option value="close-tab">close the tab while recording</option><option value="close-app">close the app while recording</option><option value="delete">delete a meeting</option></select>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-meetings.js"></script>
+<script>
+(function () {
+  var M = amMeet, $ = function (id) { return document.getElementById(id); };
+  var list, props, view, tab, rec, modal, scen, noteOpen = true, nextKey = 22, timers = [];
+  // view: null = the list, or a meeting id. rec: { id, secs, muted, elsewhere } while a recording runs.
+
+  function seed() {
+    list = JSON.parse(JSON.stringify(M.MEETINGS)); props = JSON.parse(JSON.stringify(M.PROPS));
+    view = null; tab = 'summary'; rec = null; modal = null; timers.forEach(clearTimeout); timers = [];
+  }
+  function find(id) { return list.filter(function (m) { return m.id === id; })[0]; }
+  function later(ms, f) { timers.push(setTimeout(f, ms)); }
+
+  // ---------- reviewer note (yellow, not part of the app) ----------
+  function review() {
+    if (!noteOpen) return '';
+    return '<div class="mt-review"><a href="#" data-note-x style="float:right">hide</a><h4>What to look at on this page (reviewer note, not part of the app)</h4><ul>' +
+      '<li><b>Try the whole flow:</b> press "● Start recording", then "Start" in the dialog. A red bar appears on top and stays on every screen. Press "■ Stop": the meeting is saved, transcribed and summarised (a few seconds here; minutes in the real app).</li>' +
+      '<li><b>Open "Weekly sync"</b> to see a finished meeting: summary, decisions, action items and proposed cards. A card is only made when you press "＋ Create card".</li>' +
+      '<li><b>What leaves this PC:</b> the sound and video never do. The transcript text goes to an AI agent only when "Write notes with an agent" is ticked (your decision of 16 Nov; ticked by default).</li>' +
+      '<li><b>Other rows</b> show a meeting without notes, a failed step, a recording cut off by a crash, and one whose recording was deleted. On a meeting page the yellow "Show as" row switches it through every state.</li>' +
+      '<li>The yellow controls at the bottom left show the empty list, the start dialog variants (little space, no microphone, …) and the closing questions. Still pictures of everything: <a href="meetings-states.html">meetings-states.html</a>.</li></ul></div>';
+  }
+
+  // ---------- list ----------
+  function listHtml() {
+    if (scen === 'nobuild') return '<div class="empty"><span class="big">◉</span><b style="color:var(--text)">Recording is not part of this build</b><span style="max-width:460px">This copy of Agent Monitor was built without the recording feature. Every other screen works as usual.</span></div>';
+    if (!list.length) return '<div class="empty"><span class="big">◉</span><b style="color:var(--text)">No meetings yet</b>' +
+      '<span style="max-width:480px">Record a meeting: your screen or one app window, the sound of this PC and your microphone. It is saved in <span class="mono">invoice-service\\meetings\\</span>.</span>' +
+      '<span style="max-width:480px">When you stop, it is transcribed on this PC and an agent can write notes and propose cards for the board.</span>' +
+      '<button class="btn primary mt-stop" data-act="start">● Start recording</button></div>';
+    var rows = list.map(function (m) {
+      var made = m.cards ? m.cards[0] : 0, all = m.cards ? m.cards[1] : 0;
+      if (m.id === 'weekly') { all = props.length; made = props.filter(function (p) { return p.card; }).length; }
+      return '<tr class="click" data-row="' + m.id + '"><td class="mono small">' + m.date + ' ' + m.time + '</td><td class="ttl">' + M.esc(m.title) + '</td>' +
+        '<td class="small">' + (m.state === 'recording' ? '<span data-rowtime>' + M.clock(rec ? rec.secs : 0) + '</span>' : M.dur(m.secs)) + '</td>' +
+        '<td class="small muted">' + (m.deleted ? '<span class="faint">recording deleted</span>' : m.mode === 'video' ? '▣ video + audio' : '♪ audio only') + '</td><td>' + M.st(m) + '</td>' +
+        '<td>' + (m.notes === 'done' ? '<span class="mt-mark on">notes</span>' : m.notes === 'off' ? '<span class="mt-mark none">no notes</span>' : m.notes === 'failed' ? '<span class="mt-mark none">notes failed</span>' : '<span class="faint xs">–</span>') + '</td>' +
+        '<td>' + (all ? '<span class="mt-mark' + (made ? ' on' : '') + '">cards ' + made + ' of ' + all + '</span>' : '<span class="faint xs">–</span>') + '</td>' +
+        '<td class="small faint" style="text-align:right">' + (m.deleted || !m.gb ? '' : m.gb + ' GB') + '</td></tr>';
+    }).join('');
+    return '<div class="panel"><table class="table mt-table"><thead><tr><th>Date</th><th>Title</th><th>Length</th><th>Recorded</th><th>State</th><th>Notes</th><th>Proposed cards</th><th style="text-align:right">Size</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<span class="faint small">Nothing is deleted by itself. Recordings (.wav, .mp4) are kept out of git; the transcript and notes (.md) are not.</span>';
+  }
+
+  // ---------- one meeting ----------
+  var AS = [['recording', 'recording'], ['finishing', 'saving'], ['transcribing', 'transcribing'], ['tr-model', 'waiting for the model'], ['writing-notes', 'writing notes'], ['notes-paused', 'notes waiting (budget)'],
+    ['done', 'done'], ['done-off', 'done, no notes'], ['f-record', 'failed: recording'], ['f-transcribe', 'failed: transcript'], ['f-notes', 'failed: notes'], ['interrupted', 'interrupted']];
+  function showAs(m, k) {
+    m.wait = null; m.failedStep = null; m.notes = 'none'; m.as = k; tab = 'summary';
+    if (k === 'tr-model') { m.state = 'transcribing'; m.wait = 'model'; }
+    else if (k === 'notes-paused') { m.state = 'writing-notes'; m.wait = 'paused'; }
+    else if (k === 'done') { m.state = 'done'; m.notes = 'done'; }
+    else if (k === 'done-off') { m.state = 'done'; m.notes = 'off'; }
+    else if (k.slice(0, 2) === 'f-') { m.state = 'failed'; m.failedStep = k.slice(2); m.notes = k === 'f-notes' ? 'failed' : 'none'; }
+    else m.state = k;
+  }
+  function meetingHtml(m) {
+    var hasTr = m.state === 'done' || m.state === 'writing-notes' || (m.state === 'failed' && m.failedStep === 'notes'), hasNotes = m.state === 'done' && m.notes === 'done';
+    var h = '<div class="mt-review mt-as"><b>Show as:</b>' + AS.map(function (a) { return '<a href="#" data-as="' + a[0] + '"' + (m.as === a[0] ? ' style="font-weight:700;text-decoration:none"' : '') + '>' + a[1] + '</a>'; }).join(' · ') + '</div>';
+    if (!hasNotes) h += M.statePanel(m);
+    var tabs = [];
+    if (m.state === 'done') tabs.push(['summary', 'Summary']);
+    if (hasTr) tabs.push(['transcript', 'Transcript']);
+    if (hasNotes) tabs.push(['notes', 'Notes']);
+    if (!tabs.length) return h;
+    if (!tabs.some(function (t) { return t[0] === tab; })) tab = tabs[0][0];
+    h += '<div class="tabs in">' + tabs.map(function (t) { return '<button class="tab' + (tab === t[0] ? ' active' : '') + '" data-mtab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>';
+    var pl = m.id === 'weekly' || m.id === 'new' ? props : M.PROPS;
+    h += tab === 'summary' ? M.summary(m, pl) : tab === 'transcript' ? M.transcript(m) : M.notes(m, pl);
+    return h;
+  }
+
+  // ---------- render ----------
+  function render() {
+    var m = view && find(view), recHere = rec && !rec.elsewhere;
+    $('nav').innerHTML = M.sidebar('meetings', !!rec);
+    $('shell').classList.toggle('has-rec', !!rec);
+    $('recslot').innerHTML = rec ? M.recbar({ title: rec.title, mode: rec.mode, source: rec.source, secs: rec.secs, muted: rec.muted, elsewhere: rec.elsewhere }) : '';
+    M.tabRec(rec ? (rec.elsewhere ? 'mob' : 'inv') : null, rec ? '● ' + M.clock(rec.secs) : null);
+    if (!m) {
+      $('head').innerHTML = '<div class="col" style="gap:2px"><h1>Meetings</h1><span class="muted small">Recordings of this folder, with their transcripts and notes. For <b>invoice-service</b> only.</span></div><span class="grow"></span>' +
+        (scen === 'nobuild' ? '' : '<a class="btn" href="media-settings.html">⚙ Recording and speech</a><button class="btn primary mt-stop" data-act="start"' + (recHere ? ' disabled title="A recording is running"' : '') + '>● Start recording</button>');
+      $('body').innerHTML = review() + listHtml();
+    } else {
+      $('head').innerHTML = '<a href="#" class="mt-back" data-act="back">← Meetings</a><h1>' + M.esc(m.title) + '</h1>' + M.st(m) +
+        '<span class="muted small">' + m.date + ' ' + m.time + ' · ' + (m.state === 'recording' ? 'running' : M.dur(m.secs)) + ' · ' + (m.mode === 'video' ? 'video + audio' : 'audio only') + '</span><span class="grow"></span>' +
+        (m.state === 'recording' || m.state === 'finishing' ? '' : '<button class="btn sm" data-open>Open folder</button><button class="btn sm danger" data-del-open>Delete…</button>');
+      $('body').innerHTML = meetingHtml(m);
+    }
+    var md = $('modal');
+    if (modal) { md.hidden = false; md.innerHTML = modal; } else { md.hidden = true; md.innerHTML = ''; }
+  }
+
+  // ---------- the recording: clock, meters, steps after the stop ----------
+  setInterval(function () {
+    if (!rec) return; rec.secs++;
+    document.querySelectorAll('[data-rectime], [data-rowtime]').forEach(function (e) { e.textContent = M.clock(rec.secs); });
+    document.querySelectorAll('[data-recdot]').forEach(function (e) { e.classList.toggle('dim', rec.secs % 2 === 1); });
+    M.tabRec(rec.elsewhere ? 'mob' : 'inv', '● ' + M.clock(rec.secs));
+  }, 1000);
+  setInterval(function () {
+    document.querySelectorAll('[data-lvl]').forEach(function (e) {
+      if (e.classList.contains('off')) return;
+      var f = e.querySelector('.fill'), p = Math.round(15 + Math.random() * 70);
+      f.style.width = p + '%'; f.classList.toggle('hot', p > 80);
+    });
+  }, 250);
+
+  function startRec(o) {
+    var m = { id: 'new', date: '2026-11-16', time: '10:00', title: o.title || 'meeting', secs: 0, mode: o.mode, state: 'recording', notes: o.notes ? 'none' : 'off', wantNotes: o.notes, cards: null, source: o.source, gb: o.mode === 'video' ? 0.3 : 0.05 };
+    list = list.filter(function (x) { return x.id !== 'new'; }); list.unshift(m);
+    props.forEach(function (p, i) { p.card = null; });
+    rec = { id: 'new', title: m.title, mode: m.mode, source: m.source, secs: 0, muted: false };
+    view = 'new'; modal = null; render();
+  }
+  function stopRec() {
+    if (!rec) return;
+    if (rec.elsewhere) { rec = null; render(); return; }
+    var m = find('new'); m.secs = Math.max(rec.secs, 60); rec = null; m.state = 'finishing'; render();
+    later(1800, function () { m.state = 'transcribing'; m.pct = 0; render(); step(); });
+    function step() {
+      m.pct += 9;
+      if (m.pct >= 100) { if (m.wantNotes) { m.state = 'writing-notes'; render(); later(3500, function () { m.state = 'done'; m.notes = 'done'; tab = 'summary'; render(); }); } else { m.state = 'done'; tab = 'summary'; render(); } return; }
+      var f = document.querySelector('[data-fill]'), p = document.querySelector('[data-pct]');
+      if (f && p) { f.style.width = m.pct + '%'; p.textContent = m.pct + ' %'; } else render();
+      later(450, step);
+    }
+  }
+
+  function scenario(name) {
+    scen = name; seed();
+    if (name === 'empty') list = [];
+    if (name === 'rec') { startRec({ title: 'Weekly sync', mode: 'video', source: 'Window: Meet · Weekly sync', notes: true }); rec.secs = 761; view = null; }
+    if (name === 'elsewhere') rec = { title: 'Release check', mode: 'audio', secs: 1267, muted: false, elsewhere: 'mobile-app' };
+    document.querySelectorAll('.mock-toolbar [data-sc]').forEach(function (b) { b.classList.toggle('on', b.dataset.sc === name); });
+    render();
+  }
+  function openDialog(v) {
+    var o = { variant: null };
+    if (v === 'first') o.first = true; else if (v === 'audio') o.mode = 'audio'; else if (v && v !== 'normal') o.variant = v;
+    if (rec && !rec.elsewhere) return;
+    if (rec && rec.elsewhere) o.variant = 'busy';
+    modal = M.dialog(o); render();
+  }
+
+  document.addEventListener('change', function (e) {
+    if (e.target.id === 'dlgvar' && e.target.value) { openDialog(e.target.value); e.target.value = ''; }
+    if (e.target.id === 'askvar' && e.target.value) { modal = M.confirm(e.target.value); render(); e.target.value = ''; }
+  });
+  document.addEventListener('click', function (e) {
+    var t, m = view && find(view);
+    if ((t = e.target.closest('.mock-toolbar [data-sc]'))) { scenario(t.dataset.sc); return; }
+    if (e.target.closest('[data-note-x]')) { e.preventDefault(); noteOpen = false; render(); return; }
+    if ((t = e.target.closest('[data-as]'))) { e.preventDefault(); showAs(m, t.dataset.as); render(); return; }
+    if ((t = e.target.closest('[data-act]'))) {
+      e.preventDefault();
+      if (t.dataset.act === 'start') openDialog(list.length ? 'normal' : 'first');
+      if (t.dataset.act === 'back') { view = null; render(); }
+      return;
+    }
+    // start dialog: mode switch redraws (the source list hides in audio mode); Start begins the recording
+    if ((t = e.target.closest('[data-dlg]'))) {
+      var k = t.dataset.dlg, d = t.closest('.dialog');
+      if (k === 'mode-video' || k === 'mode-audio') {
+        var title = d.querySelector('[data-dlg="title"]').value, notesOn = d.querySelector('[data-dlg="notes"]').classList.contains('on') !== (false);
+        later(0, function () { modal = M.dialog({ mode: k === 'mode-audio' ? 'audio' : 'video', title: title, notes: notesOn }); render(); });
+      } else if (k === 'start') {
+        var on = d.querySelector('.mt-src .it.on .nm'), win = on && on.closest('.it').querySelector('.thumb.win');
+        startRec({ title: d.querySelector('[data-dlg="title"]').value.trim(), mode: d.querySelector('[data-dlg="mode-audio"]').classList.contains('checked') ? 'audio' : 'video',
+          source: on ? (win ? 'Window: ' : '') + on.textContent : '', notes: d.querySelector('[data-dlg="notes"]').classList.contains('on') });
+      }
+      return;
+    }
+    if ((t = e.target.closest('.mt-src .it'))) { t.parentElement.querySelectorAll('.it').forEach(function (x) { x.classList.toggle('on', x === t); }); return; }
+    if ((t = e.target.closest('[data-rec]'))) {
+      if (t.dataset.rec === 'stop') stopRec();
+      if (t.dataset.rec === 'mute') { rec.muted = !rec.muted; render(); }
+      if (t.dataset.rec === 'goto') { modal = '<div class="dialog"><div class="dialog-head"><h2>Go to the meeting</h2></div><div class="dialog-body"><span>In the app this switches to the tab <b>mobile-app</b> and opens "Release check". The other tab is not drawn in this mockup.</span></div><div class="dialog-foot"><span class="grow"></span><button class="btn" data-dismiss>Close</button></div></div>'; render(); }
+      return;
+    }
+    if ((t = e.target.closest('[data-del]')) && t.dataset.del === 'next') { var all = document.querySelector('.radio-card.checked[data-del="all"]'); modal = M.confirm(all ? 'delete2' : 'delete2rec', m); render(); return; }
+    if (e.target.closest('[data-del-open]')) { modal = M.confirm('delete', m); render(); return; }
+    if (e.target.closest('[data-dismiss]')) { modal = null; render(); return; }
+    if ((t = e.target.closest('[data-mtab]'))) { tab = t.dataset.mtab; render(); return; }
+    if ((t = e.target.closest('[data-create]'))) { props[+t.dataset.create].card = 'INV-' + nextKey++; render(); return; }
+    if ((t = e.target.closest('[data-jump]'))) {
+      e.preventDefault(); tab = 'transcript'; render();
+      var want = t.dataset.jump, best = null; document.querySelectorAll('.mt-seg').forEach(function (s) { if (s.dataset.t <= want) best = s; });
+      if (best) { best.classList.add('hit'); best.scrollIntoView({ block: 'center' }); }
+      return;
+    }
+    if ((t = e.target.closest('[data-step]')) && m) {
+      var s = t.dataset.step;
+      if (s === 'stop-tr') showAs(m, 'f-transcribe'); else if (s === 'transcribe' || s === 'repair') showAs(m, 'transcribing'); else if (s === 'notes') showAs(m, 'writing-notes');
+      render(); return;
+    }
+    if (e.target.closest('a, button, input, select')) return;
+    if ((t = e.target.closest('tr[data-row]'))) { view = t.dataset.row; tab = 'summary'; var x = find(view); if (!x.as) x.as = x.state === 'done' ? (x.notes === 'off' ? 'done-off' : 'done') : x.state === 'failed' ? 'f-' + x.failedStep : x.state; render(); }
+  });
+
+  scenario('list');
+})();
+</script>
+</body>
+</html>

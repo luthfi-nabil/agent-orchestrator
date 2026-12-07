@@ -1,0 +1,122 @@
+/* =====================================================================
+   MILESTONE 7 · Chat (M7-D01, Feature 17, docs/plan-m7.md)
+   Loaded after styles.css. Prefix .ch- ; two badge variants .tb.unread
+   and .tb.rep. Same tokens, no new colours. Still rows, columns,
+   containers, scrollables and one stack (the "n new" pill, the agent
+   picker and the dialog); no gradients, shadows or animation.
+   The composer is the milestone 6 block (.cmp-) in chat mode.
+   ===================================================================== */
+:root { --w-thread: 420px; --w-boxes-two: 890px; /* both boxes side by side from this width */ }
+
+/* unread badges: You (accent) on the tab bar and the sidebar; Done reports (muted) on the sidebar only */
+.tb.unread { color: var(--accent); background: var(--accent-weak); }
+.tb.rep    { color: var(--text-muted); background: var(--bg-raised); }
+.nav-item .tb + .tb { margin-left: 4px; }
+
+/* ---------- screen (Iced: column[head, row[boxes, thread pane]]) ---------- */
+.ch-page { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+.ch-main { display: flex; flex: 1 1 auto; min-height: 0; }
+.ch-boxes { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; }
+.ch-box { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 3 1 0; overflow: hidden; }
+.ch-box.rep { flex: 2 1 0; border-left: 1px solid var(--border); }
+.ch-boxes.one .ch-box { display: none; flex: 1 1 0; border-left: 0; }
+.ch-boxes.one.show-you .ch-box.you, .ch-boxes.one.show-rep .ch-box.rep { display: flex; }
+.ch-box-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4); min-height: 44px;
+  border-bottom: 1px solid var(--border); background: var(--bg-surface); flex: none; }
+.ch-box-head .seg button, .ch-box-head .select { height: 26px; font-size: var(--ts-sm); }
+.ch-box-head .seg button { padding: 0 var(--sp-2); }
+.ch-box-head .select { width: auto; padding-right: 26px; background-position: calc(100% - 13px) 11px, calc(100% - 8px) 11px; }
+.ch-listwrap { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.ch-list { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+
+/* dividers: day, "new", "n replies" */
+.ch-day { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4); font-size: var(--ts-xs); color: var(--text-faint);
+  text-transform: uppercase; letter-spacing: .06em; font-weight: var(--fw-semibold); flex: none; }
+.ch-day::before, .ch-day::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.ch-day.new { color: var(--accent); }
+.ch-day.new::before, .ch-day.new::after { background: var(--accent); }
+.ch-older { display: flex; justify-content: center; align-items: center; gap: var(--sp-2); padding: var(--sp-3); font-size: var(--ts-sm); color: var(--text-faint); flex: none; }
+
+/* ---------- a post (Iced: row[avatar, column[header, body, chips, foot]]) ---------- */
+.ch-post { display: flex; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); flex: none; }
+.ch-post.click { cursor: pointer; }
+.ch-post.click:hover { background: var(--bg-raised); }
+.ch-post.selected, .ch-post.selected:hover { background: var(--bg-selected); box-shadow: inset 3px 0 0 var(--accent); }
+.ch-post.q-open { box-shadow: inset 3px 0 0 var(--warn); } /* Iced: 3 px amber container at the row start */
+.ch-post.q-open.selected { box-shadow: inset 3px 0 0 var(--warn); }
+.ch-post .avatar.me { border-color: var(--accent); color: var(--accent); background: var(--accent-weak); }
+.ch-post .avatar.app { border-style: dashed; }
+.ch-post.gone .avatar { opacity: .6; border-style: dashed; }
+.ch-post.gone .ch-name { color: var(--text-faint); }
+.ch-col { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.ch-hd { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; font-size: var(--ts-sm); min-height: 22px; }
+.ch-name { font-weight: var(--fw-semibold); color: var(--text); font-size: var(--ts-md); }
+.ch-time { color: var(--text-faint); font-size: var(--ts-xs); font-variant-numeric: tabular-nums; }
+.ch-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; display: inline-block; }
+.ch-tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--r-sm); font-size: var(--ts-xs);
+  font-weight: var(--fw-semibold); border: 1px solid currentColor; white-space: nowrap; }
+.ch-tag.report { color: var(--act-inform); } .ch-tag.question { color: var(--act-query); } .ch-tag.done { color: var(--act-done); }
+.ch-work { font-family: var(--font-mono); font-size: var(--ts-xs); }
+.ch-subj { font-weight: var(--fw-semibold); }
+.ch-body.cut  { max-height: 262px; overflow: hidden; } /* 12 lines, then "more" */
+.ch-body.cut6 { max-height: 131px; overflow: hidden; } /* 6 lines in Done reports */
+.ch-lnk { border: 0; background: none; color: var(--accent); font: inherit; font-size: var(--ts-xs); cursor: pointer; padding: 0; align-self: flex-start; white-space: nowrap; }
+.ch-lnk:hover { color: var(--accent-hover); text-decoration: underline; }
+.ch-atts, .ch-rcps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--sp-2); font-size: var(--ts-xs); color: var(--text-faint); }
+.ch-att { display: inline-flex; align-items: center; gap: 6px; margin-right: var(--sp-2); }
+.ch-att.expired .cmp-chip { opacity: .55; border-style: dashed; }
+.ch-att.expired .nm { text-decoration: line-through; }
+.ch-rcp { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 var(--sp-2); border: 1px solid var(--border-strong);
+  border-radius: var(--r-pill); color: var(--text); font-size: var(--ts-xs); background: var(--bg-raised); white-space: nowrap; }
+.ch-rcp.bad { border-color: var(--danger); background: var(--danger-weak); }
+.ch-foot { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--ts-xs); color: var(--text-faint); min-height: 20px; }
+.ch-foot .n { color: var(--text-muted); display: inline-flex; align-items: center; gap: 6px; }
+
+/* question parts */
+.ch-opts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ch-opt { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px var(--sp-3); border-radius: var(--r-md);
+  border: 1px solid var(--border-strong); background: var(--bg-raised); color: var(--text); font: inherit; font-size: var(--ts-sm); cursor: pointer; text-align: left; }
+.ch-opt:hover { border-color: var(--accent); }
+.ch-opt.rec { border-color: var(--accent); }
+.ch-opt .r { font-size: var(--ts-xs); color: var(--accent); font-weight: var(--fw-semibold); }
+.ch-opt.on { background: var(--accent-weak); border-color: var(--accent); }
+.ch-opt .check { width: 14px; height: 14px; font-size: 10px; pointer-events: none; }
+.ch-ans { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-raised); padding: var(--sp-2) var(--sp-3);
+  display: flex; flex-direction: column; gap: 4px; font-size: var(--ts-sm); }
+.ch-ans .hd { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; font-size: var(--ts-xs); color: var(--text-faint); }
+.ch-closed { font-size: var(--ts-sm); color: var(--text-faint); }
+
+/* "n new" pill while scrolled up (Iced: stack over the list) */
+.ch-pill { position: absolute; left: 50%; transform: translateX(-50%); bottom: var(--sp-3); height: 28px; padding: 0 var(--sp-3); border-radius: var(--r-pill);
+  border: 1px solid var(--accent); background: var(--accent); color: var(--text-on-accent); font: inherit; font-size: var(--ts-sm); font-weight: var(--fw-semibold); cursor: pointer; white-space: nowrap; }
+
+/* ---------- thread pane (Iced: right pane, fixed width) ---------- */
+.ch-thread { flex: 0 0 var(--w-thread); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.ch-thread-head { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-3) 0 var(--sp-4); min-height: 44px; border-bottom: 1px solid var(--border); background: var(--bg-surface); flex: none; }
+
+/* ---------- chat composer: the .cmp- block of milestone 6 plus one address row ---------- */
+.ch-addr { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; position: relative; font-size: var(--ts-sm); min-height: 26px; }
+.ch-to { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 3px 0 var(--sp-2); border: 1px solid var(--accent); background: var(--accent-weak);
+  border-radius: var(--r-pill); color: var(--text); font-size: var(--ts-sm); white-space: nowrap; }
+.ch-to.none { border-style: dashed; border-color: var(--border-strong); background: transparent; color: var(--text-muted); padding-right: var(--sp-2); }
+.ch-to.floor { border-color: var(--warn); background: var(--state-paused-weak); }
+.ch-to.ro { padding-right: var(--sp-2); }
+.ch-pick { position: absolute; left: 0; bottom: calc(100% + 6px); width: 340px; z-index: 30; background: var(--bg-surface); border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg); padding: var(--sp-1); display: flex; flex-direction: column; gap: 2px; }
+.ch-pick.still { position: static; }
+.ch-pick .input { height: 28px; font-size: var(--ts-sm); }
+.ch-pick .mi { display: flex; align-items: center; gap: var(--sp-2); min-height: 32px; padding: 0 var(--sp-2); border-radius: var(--r-md); cursor: pointer; font-size: var(--ts-sm); }
+.ch-pick .mi:hover { background: var(--bg-raised); }
+.ch-pick .mi.on { background: var(--accent-weak); }
+.ch-pick .avatar { width: 20px; height: 20px; font-size: 9px; }
+.ch-pick .ft { font-size: var(--ts-xs); color: var(--text-faint); padding: var(--sp-1) var(--sp-2); border-top: 1px solid var(--border); margin-top: 2px; }
+
+/* ---------- mockup-only: state gallery ---------- */
+.ch-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); align-items: start; }
+.ch-shot { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ch-shot.wide { grid-column: 1 / 3; }
+.ch-shot .cap { display: flex; align-items: baseline; gap: var(--sp-2); font-size: var(--ts-sm); }
+.ch-frame { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--bg-app); overflow: hidden; display: flex; flex-direction: column; }
+.ch-frame .ch-post:last-child { border-bottom: 0; }
+.ch-frame.still { pointer-events: none; }
+.ch-frame .modal-layer { position: static; padding: var(--sp-4); }

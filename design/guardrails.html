@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guardrails — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  .setting { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-4); border-bottom: 1px solid var(--border); }
+  .setting:last-child { border-bottom: 0; }
+  .setting .txt { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+  .setting .txt .hint { max-width: 560px; }
+  .usage { display: flex; gap: 6px; }
+  .usage span { width: 26px; height: 10px; border-radius: var(--r-sm); background: var(--bg-raised); border: 1px solid var(--border-strong); }
+  .usage span.on { background: var(--kind-temp); border-color: var(--kind-temp); }
+  .usage span.held { background: var(--warn); border-color: var(--warn); }
+  .page-body { max-width: 1100px; }
+  .off-state .needs-on { opacity: .45; }
+  .lm-row { grid-template-columns: 170px minmax(120px, 1fr) 52px 270px; }
+  .counted-line { padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--border); background: var(--bg-app); font-size: var(--ts-sm); color: var(--text-muted); }
+  #budgets thead th { white-space: nowrap; }
+  #bud-rows td, #brk-rows td { white-space: normal; }
+  #bud-rows td:last-child, #brk-rows td:last-child { white-space: nowrap; text-align: right; }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="grow"></span>
+    <span class="stat"><span style="color:var(--state-active)">●</span><b>3</b> active</span>
+    <span class="stat"><span style="color:var(--state-idle)">●</span><b>2</b> idle</span>
+    <span class="stat" id="tb-temps"><span style="color:var(--kind-temp)">●</span>temps <b>1/3</b></span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+  <!-- The orchestrator banner (.orch-banner, shared component in styles.css) is inserted here, under the tab bar, by amOrch.show() in mock-fleet.js. -->
+
+  <nav class="sidebar">
+    <div class="nav-label">Floor</div>
+    <a class="nav-item" href="floor.html"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">7</span></a>
+    <a class="nav-item" href="board.html"><span class="glyph">☰</span><span class="grow">Board</span><span class="faint xs">10</span></a>
+    <a class="nav-item" href="plan-board.html"><span class="glyph">¶</span><span class="grow">Plan</span></a>
+    <a class="nav-item" href="ask-me.html"><span class="glyph">?</span><span class="grow">Ask me</span><span class="tb ask" data-ask-count>? 3</span></a>
+    <div class="nav-label">Control</div>
+    <a class="nav-item active" href="guardrails.html"><span class="glyph">⛨</span><span class="grow">Guardrails</span></a>
+    <a class="nav-item" href="fleet.html"><span class="glyph">◉</span><span class="grow">Fleet status</span></a>
+    <a class="nav-item" href="event-log.html"><span class="glyph">≡</span><span class="grow">Event log</span></a>
+    <a class="nav-item disabled"><span class="glyph">⏱</span><span class="grow">Automations</span><span class="tag ms">M6</span></a>
+    <a class="nav-item disabled"><span class="glyph">⇄</span><span class="grow">Connections</span><span class="tag ms">M6</span></a>
+    <div class="nav-label">Settings</div>
+    <a class="nav-item" href="providers.html"><span class="glyph">⚙</span><span class="grow">Providers</span><span class="tb fail" title="1 provider not logged in">! 1</span></a>
+  </nav>
+
+  <main class="content">
+    <div class="page-head"><h1>Guardrails</h1><span class="muted small">Limits for this floor. Saved to <span class="mono">.agentmonitor\settings.json</span> and applied at once.</span></div>
+    <div class="page-body" id="page">
+
+      <!-- TEMPS (milestone 1) -->
+      <section class="panel">
+        <div class="panel-head"><h2>Temps</h2><span class="faint small">Short-lived agents the orchestrator starts for one job</span></div>
+
+        <div class="setting">
+          <div class="txt">
+            <span class="label">Allow temps</span>
+            <span class="hint">When off, new spawn requests from <span class="mono">lead</span> are held, not refused. Running temps finish their job.</span>
+          </div>
+          <span class="small muted" id="sw-label">On</span>
+          <button class="switch on" id="sw" aria-label="Allow temps"></button>
+        </div>
+
+        <div class="setting needs-on">
+          <div class="txt">
+            <span class="label">Max temps running at once</span>
+            <span class="hint">Requests above the cap wait in order and start as running temps finish.</span>
+          </div>
+          <div class="col gap-1" style="align-items:flex-end">
+            <div class="stepper" id="cap" data-min="1" data-max="10"><button data-step="-">−</button><span class="val">3</span><button data-step="+">+</button></div>
+          </div>
+        </div>
+
+        <div class="setting needs-on" style="background:var(--bg-app)">
+          <div class="txt">
+            <span class="label">In use</span>
+            <div class="row" style="margin-top:4px"><div class="usage" id="usage"></div><span class="small muted" id="usage-txt"></span></div>
+          </div>
+        </div>
+      </section>
+
+      <div class="callout warn" id="held-callout" hidden>
+        <span>⏸</span><span><b>1 request held</b> because temps are switched off. Switch them on to start it, or discard it.</span>
+      </div>
+
+      <!-- RUNNING + QUEUE -->
+      <section class="panel">
+        <div class="panel-head"><h2>Running and waiting</h2></div>
+        <table class="table">
+          <thead><tr><th>Temp</th><th>Objective</th><th>From</th><th>Isolation</th><th>Started</th><th class="th-num">Tokens</th><th>State</th><th></th></tr></thead>
+          <tbody id="running">
+            <tr>
+              <td><div class="agent-name"><span class="avatar temp">T</span><span>temp-7f3a</span></div></td>
+              <td class="ellipsis" style="max-width:260px">Add vat_rate column with migration and backfill</td>
+              <td>lead</td>
+              <td class="mono small">⎇ temp/7f3a</td>
+              <td class="small">10:46 · 6 min</td>
+              <td class="num">48.2k</td>
+              <td><span class="badge state-paused" title="Pause reason:&#10;• budget · since 10:52 · 21.3k of 20.0k counted tokens (tokenCap of its spawn request)"><span class="dot"></span>paused · budget</span></td>
+              <td><button class="btn sm term-btn" data-term="temp-7f3a" title="Live terminal">▣</button> <a class="btn sm" href="agent-detail.html">Open</a> <button class="btn sm danger">Stop</button></td>
+            </tr>
+            <tr id="held-row" hidden>
+              <td><div class="agent-name"><span class="avatar temp" style="opacity:.6">·</span><span class="muted">docs-refresh</span></div></td>
+              <td class="ellipsis" style="max-width:260px">Refresh API docs for the totals endpoint</td>
+              <td>lead</td>
+              <td class="mono small">⎇ worktree</td>
+              <td class="small faint">requested 10:55</td>
+              <td class="num faint">—</td>
+              <td><span class="badge state-paused"><span class="dot"></span>held</span></td>
+              <td><button class="btn sm">Start now</button> <button class="btn sm ghost">Discard</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- RECENT -->
+      <section class="panel">
+        <div class="panel-head"><h2>Recently finished</h2><span class="grow"></span><span class="faint xs">last 24 h</span></div>
+        <table class="table">
+          <thead><tr><th>Temp</th><th>Objective</th><th>Result</th><th>Branch</th><th>Ended</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>temp-41bc</td><td>Seed fixtures for invoice tests</td>
+              <td><span class="act done">done</span> <span class="small muted">report delivered to lead</span></td>
+              <td class="mono small">temp/41bc · 3 commits kept</td><td class="small">09:40</td>
+            </tr>
+            <tr>
+              <td>temp-2d07</td><td>Check licence headers</td>
+              <td><span class="act done">done</span> <span class="small muted">no changes</span></td>
+              <td class="small faint">worktree removed · no commits</td><td class="small">08:15</td>
+            </tr>
+            <tr>
+              <td class="faint">—</td><td>Profile slow PDF export</td>
+              <td><span class="act refuse">failed</span> <span class="small" style="color:var(--danger)">cwd not found: D:\Projects\pdf-render</span></td>
+              <td class="small faint">moved to spawn-requests\.failed</td><td class="small">07:58</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+
+      <!-- MILESTONE 5 (M5-D02): USAGE LIMITS METER -->
+      <section class="panel" id="limits">
+        <div class="panel-head"><h2>Usage limits</h2><span class="faint small">Each provider's own limit windows, read from its CLI without a model turn</span><span class="grow"></span>
+          <div class="seg" title="Mockup only: pick a meter state"><button class="on" data-meter="ok">Read</button><button data-meter="stale">Stale reading</button><button data-meter="none">No reading yet</button></div>
+          <span class="tag ms">M5</span></div>
+        <div id="lm-body"></div>
+        <div class="lm-foot">Warn and pause marks are set per provider and <b>apply to every folder</b>: the limits belong to the account, not to this floor. At the pause mark every agent on that provider (Antigravity: on that model group) pauses after its running turn, in every open tab, until the window resets. A provider that reports no limits is never paused by the meter.</div>
+      </section>
+
+      <!-- MILESTONE 5: TOKEN BUDGETS -->
+      <div class="callout danger" id="floor-over" hidden>
+        <span>⏸</span><span class="grow"><b>Floor budget crossed: every agent is paused.</b> Running turns finish; no new wakes, queues hold. <span id="floor-over-txt"></span></span>
+        <button class="btn sm primary" data-resume-floor>Raise to 2.0M and resume</button>
+        <button class="btn sm" data-resume-floor>Resume until the window clears</button>
+      </div>
+
+      <section class="panel" id="budgets">
+        <div class="panel-head"><h2>Token budgets</h2><span class="faint small" id="bud-sub"></span><span class="grow"></span><span class="tag ms">M5</span></div>
+        <div class="counted-line">Counted: output and uncached input tokens. Cache reads are not counted.</div>
+        <div class="setting">
+          <div class="txt">
+            <span class="label">Period</span>
+            <span class="hint">Rolling 5 hours: the sum of the last 5 hours, so a pause clears by itself as older use drops out. Daily: counted from 00:00 local time. Use is kept across an app restart.</span>
+          </div>
+          <div class="seg" id="period"><button data-period="rolling5h">Rolling 5 hours</button><button data-period="daily">Daily, resets 00:00</button></div>
+        </div>
+        <div class="setting">
+          <div class="txt">
+            <span class="label">Floor budget <span data-per></span></span>
+            <span class="hint">All agents on this floor together. A warning event at 80 %; at 100 % every agent is paused (the orchestrator too).</span>
+            <div style="margin-top:8px;max-width:560px"><span class="faint xs" id="floor-lbl"></span><div id="floor-bud"></div></div>
+          </div>
+          <input class="input num" style="width:130px" id="floor-limit" value="2 000 000">
+        </div>
+        <div class="setting">
+          <div class="txt">
+            <span class="label">Default budget per agent <span data-per></span></span>
+            <span class="hint">Used when an agent has no own limit. Temps use the <span class="mono">tokenCap</span> from their spawn request when set.</span>
+          </div>
+          <input class="input num" style="width:130px" value="400 000">
+        </div>
+        <div class="setting">
+          <div class="txt">
+            <span class="label">When a budget is crossed</span>
+            <span class="hint">The running turn finishes, then no wakes are sent and the queue holds. The agent shows <i>paused · budget</i> and lead gets a <span class="mono">note</span>. The pause clears by itself <span data-clears></span>.</span>
+          </div>
+        </div>
+        <table class="table">
+          <thead><tr><th style="width:17%">Agent</th><th>State</th><th style="width:36%" id="bud-col"></th><th>Limit from</th><th class="th-num">Cost (est.)</th><th></th></tr></thead>
+          <tbody id="bud-rows"></tbody>
+        </table>
+      </section>
+
+      <!-- MILESTONE 5: CIRCUIT BREAKER -->
+      <section class="panel" id="breaker">
+        <div class="panel-head"><h2>Circuit breaker</h2><span class="faint small">Watches every agent for runaway behaviour</span><span class="grow"></span><span class="tag ms">M5</span></div>
+        <div class="panel-body col gap-3">
+          <div class="ladder">
+            <div class="rung"><span class="brk steer">steer</span><span>First trip. A <span class="mono">Circuit breaker: steer</span> message, delivered at once, also in the middle of a turn.</span></div>
+            <span class="arrow">→</span>
+            <div class="rung"><span class="brk constrain">constrain</span><span>Trips again. Message, and the agent's queue holds everything except items from you and the orchestrator.</span></div>
+            <span class="arrow">→</span>
+            <div class="rung"><span class="brk stop">stop</span><span>Trips again. The process is ended; the agent shows <i>stopped</i> until you restart it.</span></div>
+          </div>
+          <span class="hint">Each new trip moves an agent one level up. A level drops back one step after 30 minutes without a new trip. <i>stop</i> never clears by itself. Reset level also lifts <i>constrain</i>. Every trip is written to the event log.</span>
+        </div>
+        <table class="table brk-rules">
+          <thead><tr><th style="width:11%">Rule</th><th>Trips when</th><th style="width:27%">Threshold</th><th style="width:24%">Covers</th></tr></thead>
+          <tbody>
+            <tr><td><b>Loop</b></td><td class="small muted">The same tool with the same input this many times in a row.</td>
+              <td><div class="thr"><div class="stepper" data-min="2" data-max="20"><button data-step="-">−</button><span class="val">5</span><button data-step="+">+</button></div><span class="small muted">in a row</span></div></td>
+              <td><span class="tag">Claude Code</span> <span class="faint xs">needs tool hooks</span></td></tr>
+            <tr><td><b>Storm</b></td><td class="small muted">This many failed tool calls within 10 minutes.</td>
+              <td><div class="thr"><div class="stepper" data-min="2" data-max="50"><button data-step="-">−</button><span class="val">8</span><button data-step="+">+</button></div><span class="small muted">in 10 min</span></div></td>
+              <td><span class="tag">Claude Code</span> <span class="faint xs">needs tool hooks</span></td></tr>
+            <tr><td><b>Repeat</b></td><td class="small muted">The same outbox message (same <span class="mono">to</span>, <span class="mono">act</span>, <span class="mono">subject</span>, <span class="mono">body</span>) 3 times in 10 minutes, or the same screen text at the end of 5 turns in a row.</td>
+              <td><div class="thr"><div class="stepper" data-min="2" data-max="20"><button data-step="-">−</button><span class="val">3</span><button data-step="+">+</button></div><span class="small muted">messages in 10 min</span></div>
+                  <div class="thr"><div class="stepper" data-min="2" data-max="20"><button data-step="-">−</button><span class="val">5</span><button data-step="+">+</button></div><span class="small muted">turns in a row</span></div></td>
+              <td><span class="tag">All providers</span></td></tr>
+            <tr><td><b>Spend</b></td><td class="small muted">More than this many counted tokens by one agent within 10 minutes.</td>
+              <td><div class="thr"><input class="input num" style="width:96px;height:28px" value="80 000"><span class="small muted">per 10 min</span></div></td>
+              <td><span class="tag">Providers with token figures</span> <span class="faint xs">Claude Code; OpenCode best effort</span></td></tr>
+            <tr><td><b>Ping-pong</b></td><td class="small muted">6 messages in 10 minutes, notes not counted. Between the same two agents, none with <span class="mono">in_reply_to</span>. Both agents trip.</td>
+              <td><div class="thr"><div class="stepper" data-min="2" data-max="30"><button data-step="-">−</button><span class="val">6</span><button data-step="+">+</button></div><span class="small muted">messages in 10 min</span></div></td>
+              <td><span class="tag">All providers</span></td></tr>
+          </tbody>
+        </table>
+        <table class="table" style="border-top:1px solid var(--border)">
+          <thead><tr><th style="width:18%">Agent</th><th>Level</th><th>Rule</th><th style="width:38%">Why it tripped</th><th>Since</th><th></th></tr></thead>
+          <tbody id="brk-rows"></tbody>
+        </table>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>Recent trips</h2><span class="grow"></span><a class="small" href="event-log.html#guard">All in event log →</a></div>
+        <table class="table">
+          <thead><tr><th>Time</th><th>Agent</th><th>Level</th><th>Rule</th><th>Detail</th></tr></thead>
+          <tbody>
+            <tr><td class="small mono">11:07</td><td>reviewer</td><td><span class="brk constrain">constrain</span></td><td class="small">loop</td><td class="small muted">Grep "unwrap\(" ×6 after steer</td></tr>
+            <tr><td class="small mono">11:04</td><td>api-dev</td><td><span class="brk steer">steer</span></td><td class="small">storm</td><td class="small muted">8 tool errors in 10 min</td></tr>
+            <tr><td class="small mono">11:02</td><td>reviewer</td><td><span class="brk steer">steer</span></td><td class="small">loop</td><td class="small muted">Grep "unwrap\(" ×5</td></tr>
+            <tr><td class="small mono">10:12</td><td>qa</td><td><span class="brk steer">steer</span></td><td class="small">repeat</td><td class="small muted">same screen text at the end of 5 turns in a row · cleared 10:42</td></tr>
+            <tr><td class="small mono">09:31</td><td>temp-51c0</td><td><span class="brk stop">stop</span></td><td class="small">spend</td><td class="small muted">96k counted tokens in 10 min after constrain · process ended</td></tr>
+            <tr><td class="small mono">08:50</td><td>ui-dev ⇄ api-dev</td><td><span class="brk steer">steer</span></td><td class="small">ping-pong</td><td class="small muted">7 messages in 10 min without in_reply_to · cleared 09:20</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="mock-note"><span class="close">✕</span><b>S7 Guardrails (M1 + M5, updated M5-D02) — reviewer notes</b>
+  <ul>
+    <li>Flip "Allow temps" off to see the held request and callout.</li>
+    <li><b>Usage limits:</b> one block per provider, one bar per window, amber from the warn mark, red from the pause mark. States drawn: ok, stale (switch in the panel head), no reading yet, n/a, not logged in, not installed.</li>
+    <li><b>Token budgets:</b> the Period control changes every label (sub-title, floor bar, column, dialog, banners). qa is budgeted by the limits meter; researcher is "not budgeted".</li>
+    <li><b>Pause chips:</b> hover a chip for all reasons; ui-dev has two (+1).</li>
+    <li><b>Scenarios</b> (bottom left): floor over, reviewer stopped, qa paused · limit (Resume anyway), and the orchestrator banner for budget, limit and breaker stop.</li>
+    <li><b>Breaker:</b> five rules with a Covers column; new ladder text.</li>
+  </ul>
+</div>
+<div class="mock-toolbar">
+  <button class="btn sm on" data-sc="normal">Normal</button><button class="btn sm" data-sc="over">Floor over</button><button class="btn sm" data-sc="stop">reviewer stopped</button><button class="btn sm" data-sc="limit">qa paused · limit</button>
+  <span class="lbl">Orchestrator banner:</span><button class="btn sm" data-sc="orch-budget">budget</button><button class="btn sm" data-sc="orch-limit">limit</button><button class="btn sm" data-sc="orch-stop">breaker stop</button>
+</div>
+
+<div class="modal-layer" id="resume-dlg" hidden>
+  <div class="dialog">
+    <div class="dialog-head"><h3 class="grow" id="rs-title">Resume</h3><button class="btn sm ghost" data-close>✕</button></div>
+    <div class="dialog-body col gap-3" id="rs-body"></div>
+    <div class="dialog-foot"><span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" data-close data-do-resume id="rs-ok">Resume</button></div>
+  </div>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-fleet.js"></script>
+<script>
+  var running = 1;
+  function sync() {
+    var on = document.getElementById('sw').classList.contains('on');
+    var cap = +document.querySelector('#cap .val').textContent;
+    document.getElementById('page').classList.toggle('off-state', !on);
+    document.getElementById('sw-label').textContent = on ? 'On' : 'Off';
+    document.getElementById('held-row').hidden = on;
+    document.getElementById('held-callout').hidden = on;
+    var h = '';
+    for (var i = 0; i < cap; i++) h += '<span class="' + (i < running ? 'on' : '') + '"></span>';
+    document.getElementById('usage').innerHTML = h;
+    document.getElementById('usage-txt').textContent = running + ' running · ' + Math.max(0, cap - running) + ' free' + (on ? '' : ' · 1 held');
+    document.getElementById('tb-temps').innerHTML = '<span style="color:var(--kind-temp)">●</span>temps <b>' + (on ? running + '/' + cap : 'off') + '</b>';
+  }
+  document.addEventListener('change', sync);
+  sync();
+
+  // ---- milestone 5 ----
+  function $(id) { return document.getElementById(id); }
+  function live() { return AM_FLEET.filter(function (a) { return a.state !== 'archived'; }); }
+  function agent(id) { return AM_FLEET.filter(function (a) { return a.id === id; })[0]; }
+  function used() { return live().reduce(function (s, a) { return s + (amFmt.cnt(a) || 0); }, 0); }
+  function who(a) { return '<div class="agent-name"><span class="avatar ' + a.cls + '">' + a.av + '</span><span>' + a.id + (a.cls === 'lead' ? ' <span class="tag lead">orchestrator</span>' : '') + '</span></div>'; }
+  function rowCls(a) { return a.cls === 'lead' ? 'is-orch' + (amOrch.kind ? ' hit' + (amOrch.kind === 'stop' ? ' stop' : '') : '') : ''; }
+
+  // usage-limits meter
+  function ageTxt(s) { return s < 60 ? 'read ' + s + ' s ago' : 'read ' + Math.round(s / 60) + ' min ago'; }
+  function drawLimits() {
+    $('lm-body').innerHTML = AM_LIMITS.map(function (p) {
+      if (p.status !== 'ok' && p.status !== 'no-reading')
+        return '<div class="lm-prov dim"><div class="lm-head"><span class="name muted">' + p.name + '</span><span class="lm-tag off">' + amLim.statusText[p.status] + '</span>' +
+          '<span class="faint small">' + p.why + '</span><span class="grow"></span>' + (p.act ? '<a class="btn sm ghost" href="' + p.href + '">' + p.act + ' →</a>' : '') + '</div></div>';
+      var st = p.status === 'no-reading' ? '<span class="lm-tag off">no reading yet</span>'
+        : p.stale ? '<span class="lm-tag stale" title="Older than 15 minutes while an agent of this provider is active">stale · ' + ageTxt(p.age) + '</span><span class="faint xs">refreshing…</span>'
+        : '<span class="lm-tag ok">ok</span><span class="faint xs">' + ageTxt(p.age) + ' · ' + p.source + '</span>';
+      var h = '<div class="lm-prov"><div class="lm-head"><span class="name">' + p.name + '</span>' + (p.plan ? '<span class="tag">' + p.plan + '</span>' : '<span class="faint xs">plan not reported</span>') + st +
+        '<span class="grow"></span><label class="lm-set">Warn at <input class="input" value="' + p.warn + '"> %</label><label class="lm-set">Pause at <input class="input" value="' + p.pause + '"> %</label>' +
+        '<button class="btn sm" title="Read the limits now (no model turn)">↻ Refresh</button></div>';
+      if (p.status === 'no-reading') return h + '<div class="lm-empty">No reading yet. The first one arrives when a ' + p.name + ' agent finishes a reply, or press Refresh. Agents are not paused by the meter until a reading exists.</div></div>';
+      p.groups.forEach(function (g) {
+        if (g.name) h += '<div class="lm-group"><b>' + g.name + '</b> · ' + g.models + '</div>';
+        g.windows.forEach(function (w) {
+          var c = amLim.cls(w.pct, p), n = live().filter(function (a) { return a.lp === p.id && (!g.name || a.lg === g.name) && amReasons.has(a, 'limit'); }).length;
+          h += '<div class="lm-row"><span>' + w.label + '</span>' + amLim.bar(w.pct, p) + '<span class="pct ' + c + '">' + w.pct + ' %</span><span class="rst">' +
+            (c === 'danger' ? '<span class="lm-tag hit">paused ' + n + ' agent' + (n === 1 ? '' : 's') + '</span> resets at ' + w.at : 'resets in ' + w.resetsIn + ' · ' + w.at) + '</span></div>';
+        });
+      });
+      return h + '</div>';
+    }).join('');
+  }
+
+  function draw() {
+    var daily = amPeriod.daily(), over = amScenario.name === 'over';
+    // labels that follow the period
+    document.querySelectorAll('[data-period]').forEach(function (b) { b.classList.toggle('on', b.dataset.period === amPeriod.get()); });
+    document.querySelectorAll('[data-per]').forEach(function (e) { e.textContent = amPeriod.per(); });
+    document.querySelectorAll('[data-clears]').forEach(function (e) { e.textContent = amPeriod.clears(); });
+    $('bud-sub').textContent = "Counted from each CLI's own token figures · window: " + (daily ? 'today, resets 00:00' : 'the last 5 hours, rolling');
+    $('bud-col').textContent = amPeriod.used() + ' / limit';
+    $('floor-lbl').textContent = amPeriod.used() + ' / limit';
+    $('floor-over-txt').textContent = daily ? 'Raise the floor budget or wait for the daily reset at 00:00.'
+      : 'Raise the floor budget, or wait: the pause clears by itself when use in the last 5 hours falls under the limit.';
+    $('floor-bud').innerHTML = amFmt.bud(used(), AM_FLOOR_BUDGET).replace('class="bud"', 'class="bud big"');
+    $('floor-limit').value = over ? '250 000' : '2 000 000';
+    $('floor-over').hidden = !over;
+    drawLimits();
+
+    $('bud-rows').innerHTML = live().map(function (a) {
+      var cnt = amFmt.cnt(a), w = amLim.forAgent(a), p = amLim.prov(a.lp), lr = amReasons.get(a, 'limit'), br = amReasons.get(a, 'budget');
+      var usedCell = cnt != null ? amFmt.bud(cnt, a.limit)
+        : w ? '<span class="lm-cell">' + amLim.bar(w.pct, p) + '<span>' + (w.group ? w.group + ' · ' : '') + w.label.toLowerCase() + ' <span class="pct ' + amLim.cls(w.pct, p) + '">' + w.pct + ' %</span></span></span> <span class="tag bymeter" title="This CLI gives no token figures; the provider\'s limit window is this agent\'s budget">budgeted by limits meter</span>'
+        : '<span class="tag nobud" title="No token figures and no limit reading: no guardrail can pause this agent for spend">not budgeted</span> <span class="faint small">no token figures, no limit reading</span>';
+      var from = cnt == null ? (w ? '<span class="small">meter</span>' : '<span class="small faint">—</span>') : a.cap ? '<span class="mono small">tokenCap</span>' : a.override ? '<span class="small">own</span>' : '<span class="small faint">default</span>';
+      var acts = '';
+      if (lr) acts += '<span class="small muted">resumes at ' + lr.until + '</span> <button class="btn sm primary" data-resume-any="' + a.id + '">Resume anyway</button> ';
+      if (br && !over) acts += '<button class="btn sm primary" data-resume="' + a.id + '">Resume…</button>';
+      if (!lr && !(br && !over)) acts += cnt != null ? '<button class="btn sm ghost">Set limit</button>' : w ? '<a class="btn sm ghost" href="#limits">Meter ↑</a>' : '';
+      return '<tr class="' + rowCls(a) + '"><td>' + who(a) + '</td><td>' + amFmt.state(a) + '</td><td>' + usedCell + '</td><td>' + from + '</td><td class="num">' + amFmt.usd(a.cost) + '</td><td>' +
+        '<button class="btn sm term-btn" data-term="' + a.id + '" title="Watch and type in the live terminal">▣</button> ' + acts + '</td></tr>';
+    }).join('');
+
+    $('brk-rows').innerHTML = live().map(function (a) {
+      var t = a.trip;
+      var act = a.brk === 'stop' ? '<button class="btn sm primary">Restart</button>' : a.brk !== 'none' ? '<button class="btn sm" title="Back to clear; also lifts constrain">Reset level</button>' : '';
+      return '<tr class="' + rowCls(a) + (a.brk === 'none' ? ' faint' : '') + '"><td>' + who(a) + '</td><td>' + amFmt.brk(a.brk) + '</td><td class="small">' + (t ? t.rule : '—') + '</td><td class="small">' +
+        (t ? t.why + (t.n > 1 ? ' <span class="faint">· trip ' + t.n + '</span>' : '') : '<span class="faint">no trips</span>') + '</td><td class="small mono">' + (t ? t.at : '') + '</td><td>' +
+        '<button class="btn sm term-btn" data-term="' + a.id + '" title="Watch and type in the live terminal">▣</button> ' + act + (t ? ' <a class="btn sm ghost" href="event-log.html#' + a.id + '">Log</a>' : '') + '</td></tr>';
+    }).join('');
+  }
+  function setScenario(s, meter) { amScenario.apply(s, meter); draw(); }
+
+  // resume dialog: budget (two choices, text follows the period) or limit ("Resume anyway")
+  function openResume(a, kind) {
+    var r = amReasons.get(a, kind), daily = amPeriod.daily(), h;
+    if (kind === 'budget') {
+      h = '<span class="small muted">Paused at <b>' + amFmt.k(amFmt.cnt(a)) + '</b> of <b>' + amFmt.k(a.limit) + '</b> counted tokens ' + (daily ? 'today' : 'in the last 5 hours') + '. Pick how it may go on:</span>' +
+        '<div class="col gap-2"><label class="radio-card checked"><b>Raise this agent\'s limit</b><span class="small muted">to <input class="input num" style="width:110px;height:26px" value="' + (a.limit * 2).toLocaleString('en').replace(/,/g, ' ') + '"> tokens ' + amPeriod.per() + '</span></label>' +
+        '<label class="radio-card"><b>Resume until the window clears</b><span class="small muted">' + (daily
+          ? 'No limit for this agent until the daily reset at 00:00; then the limit applies again.'
+          : 'No limit for this agent until its use in the last 5 hours is back under the limit (15:52 at the latest); then the limit applies again.') + '</span></label></div>' +
+        '<span class="hint">Queued items are delivered again from the top once it resumes. Other pause reasons of this agent stay as they are.</span>';
+    } else {
+      h = '<span class="small muted">Paused by the usage-limits meter: <b>' + r.detail + '</b>. It resumes by itself at <b>' + r.until + '</b>, or sooner when a new reading is under the pause mark.</span>' +
+        '<div class="callout warn"><span>⚠</span><span><b>Resume anyway</b> lets ' + a.id + ' work until the window resets at ' + r.until + '. The provider may refuse requests in the meantime.</span></div>' +
+        '<span class="hint">Applies to this agent only. Other pause reasons of this agent stay as they are.</span>';
+    }
+    $('rs-title').textContent = 'Resume ' + a.id; $('rs-body').innerHTML = h; $('rs-ok').textContent = kind === 'budget' ? 'Resume' : 'Resume anyway';
+    $('resume-dlg').dataset.id = a.id; $('resume-dlg').dataset.kind = kind; $('resume-dlg').hidden = false;
+  }
+  document.addEventListener('click', function (e) {
+    var b;
+    if ((b = e.target.closest('.mock-toolbar [data-sc]'))) { setScenario(b.dataset.sc); return; }
+    if ((b = e.target.closest('[data-meter]'))) { setScenario(amScenario.name, b.dataset.meter); return; }
+    if ((b = e.target.closest('[data-period]'))) { amPeriod.set(b.dataset.period); amOrch.show(amOrch.kind); draw(); return; }
+    if ((b = e.target.closest('[data-resume]'))) { openResume(agent(b.dataset.resume), 'budget'); return; }
+    if ((b = e.target.closest('[data-resume-any]'))) { openResume(agent(b.dataset.resumeAny), 'limit'); return; }
+    if (e.target.closest('[data-do-resume]')) {
+      var d = $('resume-dlg'), a = agent(d.dataset.id);
+      a.reasons = a.reasons.filter(function (r) { return r.reason !== d.dataset.kind; });
+      if (d.dataset.kind === 'budget') a.limit = a.limit * 2;
+      if (!a.reasons.some(function (r) { return r.reason !== 'constrain'; })) a.state = 'idle';
+      if (a.cls === 'lead') amOrch.show(null);
+      draw();
+    }
+    if (e.target.closest('[data-close]')) $('resume-dlg').hidden = true;
+    if (e.target.closest('[data-resume-floor]') || e.target.closest('[data-orch-act]')) setScenario('normal');
+  });
+  setScenario('normal');
+</script>
+</body>
+</html>

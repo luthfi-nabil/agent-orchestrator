@@ -1,0 +1,798 @@
+//! S9 Folder tabs (mockup: design/folder-tabs.html): the tab bar under the title bar, its two
+//! dropdowns ("⋯ n" overflow and "＋" add / reopen), the open-folder dialog and the close-tab
+//! confirmation. Fixed-width tabs keep the dropdown positions predictable.
+
+use iced::widget::{
+    button, column, container, mouse_area, row, scrollable, text_input, tooltip, Space,
+};
+use iced::{Alignment, Color, Element, Length, Padding};
+
+use crate::app::{App, Message, TabKey, TabMenu};
+use crate::model::*;
+use crate::theme::*;
+use crate::ui::*;
+
+pub const H_TABBAR: f32 = 36.0;
+const TAB_W: f32 = 190.0;
+const TAB_GAP: f32 = 2.0;
+const CLOSE_W: f32 = 22.0;
+/// Space the bar keeps for the "⋯", "＋" buttons and the tab counter.
+const BAR_RESERVED: f32 = 8.0 + 60.0 + 40.0 + 110.0;
+
+/// A small coloured badge (running, questions, failures).
+pub fn pill<'a>(s: String, fg: Color, bg: Color) -> Element<'a, Message> {
+    container(label(s, TS_XS, fg).font(UI_BOLD))
+        .padding(Padding::from([1.0, 6.0]))
+        .style(move |_| boxed(bg, bg, R_PILL))
+        .into()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct TabStats {
+    pub running: usize,
+    pub ask: usize,
+    pub failed: usize,
+    /// Unread posts in the You box of the chat.
+    pub unread: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotifySeverity {
+    Danger,
+    Accent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CombinedNotify {
+    pub total: usize,
+    pub severity: NotifySeverity,
+    pub badge_text: String,
+    pub tooltip: String,
+}
+
+/// Combine `failed`, `ask`, and `unread` counts into a single unified badge + breakdown tooltip (M17).
+pub(crate) fn combine_notifications(s: TabStats) -> Option<CombinedNotify> {
+    let total = s.failed + s.ask + s.unread;
+    if total == 0 {
+        return None;
+    }
+    let count_str = if total > 99 {
+        "99+".to_string()
+    } else {
+        total.to_string()
+    };
+    let severity = if s.failed > 0 {
+        NotifySeverity::Danger
+    } else {
+        NotifySeverity::Accent
+    };
+    let badge_text = match severity {
+        NotifySeverity::Danger => format!("! {count_str}"),
+        NotifySeverity::Accent => count_str,
+    };
+    let mut parts = Vec::new();
+    if s.failed > 0 {
+        parts.push(format!("{} failed", s.failed));
+    }
+    if s.ask > 0 {
+        parts.push(if s.ask == 1 {
+            "1 question".to_string()
+        } else {
+            format!("{} questions", s.ask)
+        });
+    }
+    if s.unread > 0 {
+        parts.push(format!("{} unread", s.unread));
+    }
+    Some(CombinedNotify {
+        total,
+        severity,
+        badge_text,
+        tooltip: parts.join(" · "),
+    })
+}
+
+/// Character budget for a tab title so the close button stays pinned on the right (M17).
+pub(crate) fn tab_title_max_chars(has_notify: bool, ready: bool) -> usize {
+    if !ready || has_notify {
+        10
+    } else {
+        14
+    }
+}
+
+/// Counts for the badges of tab `i`: agents running, open questions (milestone 3) and things
+/// that need the user: a failed queue item, brief unconfirmed, not logged in.
+fn stats(app: &App, i: usize) -> TabStats {
+    let Some(f) = app.tab_snapshot(i) else {
+        return TabStats::default();
+    };
+    let running = f.agents.iter().filter(|a| !a.is_archived()).count();
+    let failed = f
+        .agents
+        .iter()
+        .filter(|a| {
+            a.queue.failed > 0
+                || a.queue.pause == QueuePause::AfterFailure
+                || !matches!(a.health, Health::Ok | Health::LoginChecking)
+        })
+        .count();
+    TabStats {
+        running,
+        ask: f.board.open_asks(),
+        failed,
+        unread: f.chat_unread.0,
+    }
+}
+
+fn badges<'a>(app: &'a App, i: usize) -> iced::widget::Row<'a, Message> {
+    let t = app.t;
+    let tab = &app.tabs[i];
+    let mut r = row![].spacing(SP_1).align_y(Alignment::Center);
+    if !tab.ready {
+        return r.push(label("starting…", TS_XS, t.text_faint));
+    }
+    if app.records_in(i) {
+        if let Some(rec) = &app.media.data.recording {
+            r = r.push(pill(rec.tab_mark(), t.danger, t.danger_weak));
+        }
+    }
+    let s = stats(app, i);
+    r = r.push(if s.running > 0 {
+        pill(
+            format!("● {}", s.running),
+            t.state_active,
+            t.state_active_weak,
+        )
+    } else {
+        pill("● 0".into(), t.text_faint, t.bg_raised)
+    });
+    if let Some(notify) = combine_notifications(s) {
+        let (fg, bg) = match notify.severity {
+            NotifySeverity::Danger => (t.danger, t.danger_weak),
+            NotifySeverity::Accent => (t.accent, t.accent_weak),
+        };
+        let tip = tooltip(
+            pill(notify.badge_text, fg, bg),
+            label(notify.tooltip, TS_XS, t.text),
+            tooltip::Position::Bottom,
+        )
+        .style(move |_| boxed(t.bg_raised, t.border_strong, R_SM))
+        .padding(SP_1);
+        r = r.push(tip);
+    }
+    r
+}
+
+/// Indexes of the tabs shown in the bar: the first ones that fit, plus the front tab.
+fn visible(app: &App) -> Vec<usize> {
+    let room = ((app.window_w - BAR_RESERVED) / (TAB_W + TAB_GAP)).floor();
+    let n = (room as usize).clamp(1, MAX_TABS);
+    let mut v: Vec<usize> = (0..app.tabs.len().min(n)).collect();
+    if app.active >= n && app.active < app.tabs.len() {
+        v.push(app.active);
+    }
+    v
+}
+
+fn hidden(app: &App) -> Vec<usize> {
+    let v = visible(app);
+    (0..app.tabs.len()).filter(|i| !v.contains(i)).collect()
+}
+
+pub fn bar(app: &App) -> Element<'_, Message> {
+    let t = app.t;
+    let mut r = row![].spacing(TAB_GAP).align_y(Alignment::End);
+    for i in visible(app) {
+        let tab = &app.tabs[i];
+        let front = i == app.active;
+        let dragging = app.drag == Some(tab.key);
+        let key: TabKey = tab.key;
+        let accent = if front { t.accent } else { Color::TRANSPARENT };
+        let (bg, fg) = if front {
+            (t.bg_surface, t.text)
+        } else {
+            (t.bg_app, t.text_muted)
+        };
+        let s = stats(app, i);
+        let has_notify = combine_notifications(s).is_some();
+        let max_chars = tab_title_max_chars(has_notify, tab.ready);
+        let title = container(
+            label(ellipsize(&tab.name, max_chars), TS_SM, fg)
+                .wrapping(iced::widget::text::Wrapping::None),
+        )
+        .width(Length::Fill)
+        .clip(true);
+        let close = button(
+            container(label("✕", TS_XS, t.text_faint))
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
+        )
+        .width(Length::Fixed(CLOSE_W))
+        .height(Length::Fixed(22.0))
+        .padding(0)
+        .style(move |_, s| {
+            let mut st = button_style(&t, Btn::Ghost, s);
+            st.border.width = 0.0;
+            st
+        })
+        .on_press(Message::TabClose(key));
+        let inner = row![title, badges(app, i), close]
+            .spacing(SP_1)
+            .width(Length::Fill)
+            .align_y(Alignment::Center);
+        let body = column![
+            container(Space::new())
+                .width(Length::Fill)
+                .height(Length::Fixed(2.0))
+                .style(move |_| fill(accent)),
+            container(inner)
+                .width(Length::Fill)
+                .padding(Padding::from([0.0, SP_1]))
+                .height(Length::Fixed(H_TABBAR - 3.0))
+                .align_y(Alignment::Center),
+        ];
+        let line = if dragging { t.accent } else { t.border };
+        // The recording tab grows by the width of the mark; its name is not cut.
+        let w = if app.records_in(i) {
+            TAB_W + 96.0
+        } else {
+            TAB_W
+        };
+        let cell = container(body)
+            .width(Length::Fixed(w))
+            .style(move |_| boxed(bg, line, 0.0));
+        r = r.push(crate::app::tab_area(cell, key));
+    }
+    let hid = hidden(app);
+    if !hid.is_empty() {
+        r = r.push(
+            container(btn_sm(
+                &t,
+                format!("⋯ {}", hid.len()),
+                Btn::Ghost,
+                Some(Message::TabMenu(Some(TabMenu::More))),
+            ))
+            .padding(Padding::from([5.0, 0.0])),
+        );
+    }
+    r = r.push(
+        container(btn_sm(
+            &t,
+            "＋",
+            Btn::Ghost,
+            Some(Message::TabMenu(Some(TabMenu::Add))),
+        ))
+        .padding(Padding::from([5.0, 0.0])),
+    );
+    let bg = t.bg_app;
+    container(
+        row![
+            r,
+            grow(),
+            container(label(
+                format!("{} of {} tabs", app.tabs.len(), MAX_TABS),
+                TS_XS,
+                t.text_faint
+            ))
+            .padding(Padding::from([0.0, SP_2]))
+            .align_y(Alignment::Center)
+            .height(Length::Fixed(H_TABBAR)),
+        ]
+        .align_y(Alignment::End),
+    )
+    .padding(Padding::from([0.0, SP_2]))
+    .height(Length::Fixed(H_TABBAR))
+    .width(Length::Fill)
+    .style(move |_| fill(bg))
+    .into()
+}
+
+// ---- dropdowns ----------------------------------------------------------------------------------
+
+fn menu_item<'a>(
+    t: &Tokens,
+    content: impl Into<Element<'a, Message>>,
+    msg: Option<Message>,
+) -> Element<'a, Message> {
+    let t = *t;
+    button(vcenter(content))
+        .width(Length::Fill)
+        .height(Length::Fixed(32.0))
+        .padding(Padding::from([0.0, SP_3]))
+        .style(move |_, s| {
+            let mut st = button_style(&t, Btn::Row, s);
+            st.border.width = 0.0;
+            st.border.radius = 0.into();
+            st
+        })
+        .on_press_maybe(msg)
+        .into()
+}
+
+fn menu_label<'a>(t: &Tokens, s: &'a str) -> Element<'a, Message> {
+    container(label(s.to_uppercase(), TS_XS, t.text_faint))
+        .padding(Padding::from([SP_2, SP_3]))
+        .into()
+}
+
+/// The open dropdown, placed under the bar. A full-window catcher closes it on any click.
+pub fn menu_layer(app: &App, menu: TabMenu) -> Element<'_, Message> {
+    let t = app.t;
+    let vis = visible(app).len() as f32;
+    let top = H_TITLEBAR + 1.0 + H_TABBAR + 1.0 + 2.0;
+    let more_left = SP_2 + vis * (TAB_W + TAB_GAP);
+    let (left, panel): (f32, Element<'_, Message>) = match menu {
+        TabMenu::More => {
+            let mut c = column![menu_label(&t, "More tabs")];
+            for i in hidden(app) {
+                let tab = &app.tabs[i];
+                c = c.push(menu_item(
+                    &t,
+                    row![
+                        label(tab.name.clone(), TS_SM, t.text),
+                        grow(),
+                        badges(app, i)
+                    ]
+                    .spacing(SP_2)
+                    .align_y(Alignment::Center),
+                    Some(Message::TabPress(tab.key)),
+                ));
+            }
+            (more_left, c.into())
+        }
+        TabMenu::Add => {
+            let hid = hidden(app).len();
+            let left = more_left + if hid > 0 { 60.0 } else { 0.0 };
+            let mut c = column![menu_item(
+                &t,
+                row![
+                    label("Open folder…", TS_SM, t.text),
+                    grow(),
+                    label("Ctrl+T", TS_XS, t.text_faint)
+                ]
+                .align_y(Alignment::Center),
+                Some(Message::OpenFolderDialog),
+            )];
+            c = c.push(hline(&t));
+            c = c.push(menu_label(&t, "Reopen closed tab · Ctrl+Shift+T"));
+            if app.closed.is_empty() {
+                c = c.push(
+                    container(label("Nothing closed yet.", TS_XS, t.text_faint))
+                        .padding(Padding::from([SP_2, SP_3])),
+                );
+            }
+            for p in app.closed.iter().take(10) {
+                let name = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| p.display().to_string());
+                c = c.push(menu_item(
+                    &t,
+                    row![
+                        label(name, TS_SM, t.text),
+                        mono(ellipsize(&p.display().to_string(), 28), TS_XS, t.text_faint)
+                    ]
+                    .spacing(SP_2)
+                    .align_y(Alignment::Center),
+                    Some(Message::ReopenClosed(p.clone())),
+                ));
+            }
+            (left, c.into())
+        }
+    };
+    let panel = container(panel)
+        .width(Length::Fixed(320.0))
+        .style(move |_| boxed(t.bg_surface, t.border_strong, R_MD));
+    let catcher = mouse_area(
+        container(Space::new())
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
+    .on_press(Message::TabMenu(None));
+    iced::widget::stack![
+        catcher,
+        container(panel).padding(Padding {
+            top,
+            left,
+            right: 0.0,
+            bottom: 0.0
+        })
+    ]
+    .into()
+}
+
+// ---- dialogs ------------------------------------------------------------------------------------
+
+/// "Open a folder in a new tab": path, Browse, recent list, the 8-tab limit.
+pub fn open_dialog<'a>(app: &'a App, path: &'a str) -> Element<'a, Message> {
+    let t = app.t;
+    let full = app.tabs.len() >= MAX_TABS;
+    let p = std::path::PathBuf::from(path.trim());
+    let typed_ok = !path.trim().is_empty() && p.is_dir();
+    let already = app.tabs.iter().any(|x| x.path == p);
+
+    let mut body = column![].spacing(SP_4);
+    if full {
+        body = body.push(callout(
+            &t,
+            CalloutKind::Warn,
+            "⚠",
+            label(
+                format!("{MAX_TABS} of {MAX_TABS} tabs are open (the limit). Close a tab first."),
+                TS_SM,
+                t.text,
+            ),
+        ));
+    }
+    body = body.push(
+        column![
+            bold("Folder", TS_SM, t.text),
+            row![
+                text_input("D:\\Projects\\my-project", path)
+                    .on_input(Message::OpenFolderPath)
+                    .on_submit(Message::OpenFolderGo(p.clone()))
+                    .font(MONO)
+                    .size(TS_MD)
+                    .padding(Padding::from([6.0, SP_3]))
+                    .style(move |_, s| input_style(&t, s, !path.trim().is_empty() && !typed_ok)),
+                btn(&t, "Browse…", Btn::Default, Some(Message::OpenFolderBrowse)),
+            ]
+            .spacing(SP_2),
+            row![
+                label("The folder gets its own floor in ", TS_SM, t.text_faint),
+                mono(".agentmonitor\\", TS_SM, t.text_faint),
+                label(" and its own orchestrator.", TS_SM, t.text_faint),
+            ],
+        ]
+        .spacing(6),
+    );
+    let mut recent = column![].spacing(0);
+    for r in &app.recent {
+        let open = app.tabs.iter().any(|x| x.path == r.path);
+        let action: Element<'_, Message> = if open {
+            row![
+                tag("already open", t.text_muted),
+                btn_sm(
+                    &t,
+                    "Go to tab",
+                    Btn::Default,
+                    Some(Message::OpenFolderGo(r.path.clone()))
+                )
+            ]
+            .spacing(SP_2)
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            btn_sm(
+                &t,
+                "Open",
+                Btn::Default,
+                (!full && r.exists).then(|| Message::OpenFolderGo(r.path.clone())),
+            )
+        };
+        recent = recent.push(
+            container(
+                row![
+                    label(r.name.clone(), TS_SM, t.text),
+                    mono(
+                        ellipsize(&r.path.display().to_string(), 40),
+                        TS_XS,
+                        t.text_faint
+                    ),
+                    grow(),
+                    action,
+                ]
+                .spacing(SP_2)
+                .align_y(Alignment::Center),
+            )
+            .height(Length::Fixed(34.0))
+            .align_y(Alignment::Center),
+        );
+    }
+    body = body.push(
+        column![
+            label("RECENT", TS_XS, t.text_faint).font(UI_BOLD),
+            scrollable(recent).height(Length::Fixed(150.0)),
+        ]
+        .spacing(SP_1),
+    );
+    let go_label = if already { "Go to tab" } else { "Open" };
+    let foot = row![
+        label(
+            "A folder that is already open is brought to the front, never opened twice.",
+            TS_XS,
+            t.text_faint
+        ),
+        grow(),
+        btn(&t, "Cancel", Btn::Default, Some(Message::CloseModal)),
+        btn(
+            &t,
+            go_label,
+            Btn::Primary,
+            (typed_ok && (already || !full)).then(|| Message::OpenFolderGo(p.clone())),
+        ),
+    ]
+    .spacing(SP_2)
+    .align_y(Alignment::Center);
+    dialog_frame(&t, "Open a folder in a new tab", body.into(), foot.into())
+}
+
+/// Confirmation before closing a tab whose agents are running.
+pub fn close_dialog(app: &App, key: TabKey) -> Element<'_, Message> {
+    let t = app.t;
+    let Some(i) = app.tabs.iter().position(|x| x.key == key) else {
+        return label("Tab not found.", TS_SM, t.text_faint).into();
+    };
+    let tab = &app.tabs[i];
+    let n = app.tab_snapshot(i).map_or(0, |f| {
+        f.agents
+            .iter()
+            .filter(|a| a.state == AgentState::Active)
+            .count()
+    });
+    let body = column![
+        label(
+            format!(
+                "{n} agent{} active on this floor. Closing the tab stops their processes.",
+                if n == 1 { " is" } else { "s are" }
+            ),
+            TS_MD,
+            t.text
+        ),
+        label(
+            "• Sessions stay resumable. Reopening the tab starts them again.",
+            TS_SM,
+            t.text_muted
+        ),
+        label(
+            "• Queued items stay in each agent's queue.",
+            TS_SM,
+            t.text_muted
+        ),
+        label("• Other tabs keep running.", TS_SM, t.text_muted),
+    ]
+    .spacing(SP_2);
+    let foot = row![
+        grow(),
+        btn(&t, "Cancel", Btn::Default, Some(Message::CloseModal)),
+        btn(
+            &t,
+            "Stop agents and close",
+            Btn::Danger,
+            Some(Message::CloseTabConfirmed(key))
+        ),
+    ]
+    .spacing(SP_2);
+    dialog_frame(
+        &t,
+        &format!("Close {}?", tab.name),
+        body.into(),
+        foot.into(),
+    )
+}
+
+pub(crate) fn dialog_frame<'a>(
+    t: &Tokens,
+    title: &str,
+    body: Element<'a, Message>,
+    foot: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let t = *t;
+    let head = container(
+        row![
+            bold(title.to_string(), TS_LG, t.text),
+            grow(),
+            btn_sm(&t, "✕", Btn::Ghost, Some(Message::CloseModal)),
+        ]
+        .spacing(SP_2)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([SP_4, SP_6]));
+    container(column![
+        head,
+        hline(&t),
+        container(body).padding(SP_6),
+        hline(&t),
+        container(foot).padding(Padding::from([SP_3, SP_6])),
+    ])
+    .width(Length::Fixed(W_DIALOG))
+    .style(move |_| boxed(t.bg_surface, t.border_strong, R_LG))
+    .into()
+}
+
+/// Same visual frame as [`dialog_frame`], with a bounded outer height and a `Fill` scrollable
+/// body so header and footer stay pinned and visible while only the body scrolls.
+pub(crate) fn scrollable_dialog_frame<'a>(
+    t: &Tokens,
+    title: &str,
+    body: Element<'a, Message>,
+    foot: Element<'a, Message>,
+    height: f32,
+) -> Element<'a, Message> {
+    let t = *t;
+    let head = container(
+        row![
+            bold(title.to_string(), TS_LG, t.text),
+            grow(),
+            btn_sm(&t, "✕", Btn::Ghost, Some(Message::CloseModal)),
+        ]
+        .spacing(SP_2)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([SP_4, SP_6]));
+    container(
+        column![
+            head,
+            hline(&t),
+            scrollable(container(body).padding(SP_6).width(Length::Fill))
+                .width(Length::Fill)
+                .height(Length::Fill),
+            hline(&t),
+            container(foot).padding(Padding::from([SP_3, SP_6])),
+        ]
+        .height(Length::Fill),
+    )
+    .width(Length::Fixed(W_DIALOG))
+    .height(Length::Fixed(height))
+    .style(move |_| boxed(t.bg_surface, t.border_strong, R_LG))
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{App, Tab};
+    use crate::fake::FakeBackend;
+
+    #[test]
+    fn combine_notifications_merges_categories_severity_and_99_cap() {
+        assert_eq!(
+            combine_notifications(TabStats {
+                running: 3,
+                ask: 0,
+                failed: 0,
+                unread: 0
+            }),
+            None
+        );
+
+        let accent = combine_notifications(TabStats {
+            running: 2,
+            ask: 1,
+            failed: 0,
+            unread: 3,
+        })
+        .unwrap();
+        assert_eq!(accent.total, 4);
+        assert_eq!(accent.severity, NotifySeverity::Accent);
+        assert_eq!(accent.badge_text, "4");
+        assert_eq!(accent.tooltip, "1 question · 3 unread");
+
+        let danger = combine_notifications(TabStats {
+            running: 2,
+            ask: 2,
+            failed: 1,
+            unread: 3,
+        })
+        .unwrap();
+        assert_eq!(danger.total, 6);
+        assert_eq!(danger.severity, NotifySeverity::Danger);
+        assert_eq!(danger.badge_text, "! 6");
+        assert_eq!(danger.tooltip, "1 failed · 2 questions · 3 unread");
+
+        let capped = combine_notifications(TabStats {
+            running: 1,
+            ask: 50,
+            failed: 2,
+            unread: 60,
+        })
+        .unwrap();
+        assert_eq!(capped.total, 112);
+        assert_eq!(capped.badge_text, "! 99+");
+    }
+
+    #[test]
+    fn tab_title_budget_shrinks_when_notified_or_starting() {
+        assert_eq!(tab_title_max_chars(false, true), 14);
+        assert_eq!(tab_title_max_chars(true, true), 10);
+        assert_eq!(tab_title_max_chars(false, false), 10);
+    }
+
+    #[test]
+    fn tab_bar_and_overflow_render_long_names_and_nonblocking_failures_without_panic() {
+        let (mut app, _) = App::new(Box::new(FakeBackend::new()));
+        app.window_w = 500.0;
+        let long_name = "very-long-workspace-folder-name-that-exceeds-forty-characters";
+        let mut t1 = Tab::new(1, std::path::PathBuf::from(long_name));
+        t1.id = Some(1);
+        t1.ready = true;
+        let mut t2 = Tab::new(2, std::path::PathBuf::from("second-very-long-project-folder"));
+        t2.id = Some(2);
+        t2.ready = true;
+        let mut snap = FloorSnapshot {
+            folder_name: long_name.into(),
+            folder_path: std::path::PathBuf::from(long_name),
+            ticket_prefix: "APP".into(),
+            agents: vec![],
+            messages: vec![],
+            temps: TempSettings {
+                allowed: true,
+                cap: 3,
+            },
+            held: vec![],
+            finished: vec![],
+            tokens_today: 0,
+            queues: std::collections::HashMap::new(),
+            board: BoardData::default(),
+            plan: PlanData::default(),
+            guard: GuardData::default(),
+            chat_unread: (4, 0),
+            chat_confirm: false,
+        };
+        snap.agents.push(AgentInfo {
+            id: "api-dev".into(),
+            name: "api-dev".into(),
+            role: "dev".into(),
+            goal: String::new(),
+            kind: AgentKind::Agent,
+            provider: Provider::ClaudeCode,
+            model: "sonnet-5.5".into(),
+            cwd: ".".into(),
+            permission: PermissionMode::Ask,
+            skip_override: None,
+            skip_effective: true,
+            skip_launched: Some(true),
+            state: AgentState::Idle,
+            state_age_min: Some(0),
+            last_tool: None,
+            tokens: Some(0),
+            cost_usd: Some(0.0),
+            context_pct: Some(0),
+            branch: None,
+            objective: None,
+            from: None,
+            inbox_waiting: 0,
+            queue: QueueSummary {
+                waiting: 2,
+                failed: 1,
+                pause: QueuePause::Running,
+            },
+            health: Health::Ok,
+        });
+        snap.board.asks.push(AskItem {
+            card: "APP-1".into(),
+            card_title: "t".into(),
+            card_status: CardStatus::Blocked,
+            index: 0,
+            agent: "api-dev".into(),
+            q: "q?".into(),
+            options: vec![],
+            recommended: None,
+            multi: false,
+            asked_at: None,
+            answer: None,
+            answered_at: None,
+            chosen: vec![],
+            delivery: None,
+            proof: None,
+            chat: false,
+            post: None,
+        });
+        t2.snap = Some(snap.clone());
+        app.tabs = vec![t1, t2];
+        app.active = 0;
+        app.floor = Some(snap);
+
+        let s = stats(&app, 0);
+        assert_eq!(s.failed, 1);
+        assert_eq!(s.ask, 1);
+        assert_eq!(s.unread, 4);
+        let combined = combine_notifications(s).unwrap();
+        assert_eq!(combined.badge_text, "! 6");
+        assert_eq!(combined.tooltip, "1 failed · 1 question · 4 unread");
+
+        let _ = bar(&app);
+        let _ = menu_layer(&app, TabMenu::More);
+    }
+}

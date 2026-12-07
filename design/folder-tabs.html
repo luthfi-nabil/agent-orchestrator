@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folder tabs — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  .spec { display: grid; grid-template-columns: 200px 1fr; gap: var(--sp-2) var(--sp-4); font-size: var(--ts-sm); align-items: center; }
+  .spec dt { color: var(--text-faint); }
+  .spec dd { margin: 0; display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+  .sample { display: flex; align-items: stretch; height: var(--h-tabbar); background: var(--bg-app); border: 1px solid var(--border); border-radius: var(--r-md); padding: 0 var(--sp-2); }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="grow"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+  <nav class="sidebar">
+    <div class="nav-label">Floor</div>
+    <a class="nav-item" href="floor.html"><span class="glyph">▦</span><span class="grow">Agents</span></a>
+    <div class="nav-label">Settings</div>
+    <a class="nav-item" href="providers.html"><span class="glyph">⚙</span><span class="grow">Providers</span></a>
+  </nav>
+  <main class="content">
+    <div class="page-head"><div class="col" style="gap:2px"><h1>Folder tabs · states</h1><span class="muted small">The live bar above is the same component used on every screen. This page lists its states. Front tab: <b data-floor-name>invoice-service</b> <span class="mono faint xs" data-floor-path></span></span></div></div>
+    <div class="page-body">
+      <div class="panel"><div class="panel-head"><h3>Tab anatomy</h3></div><div class="panel-body col gap-4">
+        <div class="sample">
+          <div class="ftab active"><span class="fname">invoice-service</span><span class="tb run">● 3</span><span class="tb ask">? 1</span><span class="tb fail">! 1</span><span class="ftab-x">✕</span></div>
+          <div class="ftab"><span class="fname">docs-site</span><span class="tb off">● 0</span><span class="ftab-x">✕</span></div>
+          <div class="ftab starting"><span class="fname">infra-terraform</span><span class="tb off">starting…</span><span class="ftab-x">✕</span></div>
+          <div class="ftab drop-before"><span class="fname">ml-eval</span><span class="tb run">● 1</span><span class="ftab-x">✕</span></div>
+          <button class="ftab-more">⋯ 2</button><button class="ftab-add">＋</button>
+        </div>
+        <dl class="spec">
+          <dt>Name</dt><dd>Folder name; full path in the tooltip. Ellipsis past 220 px.</dd>
+          <dt><span class="tb run">● 3</span></dt><dd>Agents running on that floor (grey <span class="tb off">● 0</span> when none).</dd>
+          <dt><span class="tb ask">? 1</span></dt><dd>Open questions on that floor's <a href="ask-me.html">Ask me</a> screen. Hidden at 0.</dd>
+          <dt><span class="tb fail">! 1</span></dt><dd>Failed things needing you: failed queue item, brief unconfirmed, not logged in. Hidden at 0.</dd>
+          <dt><span class="tb off">starting…</span></dt><dd>Restored after an app restart or reopened; the floor starts in the background.</dd>
+          <dt>Accent bar on top</dt><dd>The tab in front. Its floor fills the window; the other floors keep running.</dd>
+          <dt>Blue line before a tab</dt><dd>Drop position while dragging to reorder.</dd>
+          <dt>⋯ 2</dt><dd>Overflow menu for tabs that do not fit (the front tab always stays visible).</dd>
+          <dt>＋</dt><dd>Menu: Open folder… (Ctrl+T) and Reopen closed tab (last 10, Ctrl+Shift+T).</dd>
+          <dt>Keys</dt><dd><span class="kbd">Ctrl+T</span> open · <span class="kbd">Ctrl+W</span> close · <span class="kbd">Ctrl+Tab</span> / <span class="kbd">Ctrl+Shift+Tab</span> switch · <span class="kbd">Ctrl+Shift+T</span> reopen</dd>
+        </dl>
+      </div></div>
+
+      <div class="panel"><div class="panel-head"><h3>Dialogs and rules</h3></div><div class="panel-body col gap-3">
+        <div class="row"><button class="btn" onclick="amTabs.addDialog()">Open folder dialog</button><span class="muted small">A folder already open shows "already open · Go to tab"; it is never opened twice. At 8 of 8 tabs the dialog explains the limit.</span></div>
+        <div class="row"><button class="btn" onclick="amTabs.askClose('inv')">Close a tab with active agents</button><span class="muted small">Asks first; stops that floor's agents; sessions and queues are kept. A tab with no active agent closes at once.</span></div>
+        <div class="callout info"><span>ⓘ</span><span>After a restart the same tabs return in the same order with the same tab in front. Every tab shows at once; the front floor starts first, the rest show <i>starting…</i> until ready. Closing the last tab shows the Welcome screen.</span></div>
+      </div></div>
+    </div>
+  </main>
+</div>
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+</body>
+</html>

@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connections — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m8.css">
+<style>
+  [hidden] { display: none !important; }
+  .say { font-size: var(--ts-sm); color: var(--text-muted); }
+  .limits { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="grow"></span>
+    <span class="stat"><span style="color:var(--state-active)">●</span><b>3</b> active</span>
+    <span class="stat">tokens today <b>395k</b></span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+  <nav class="sidebar" id="nav"></nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Connections</h1>
+        <span class="muted small">Secrets for commands, and the listener that receives webhook calls. Both are for this PC, shared by every open folder.</span>
+      </div>
+      <span class="grow"></span>
+      <span class="say" id="say"></span>
+    </div>
+    <div class="page-body">
+      <div class="au-conn">
+        <div class="col gap-4" id="left"></div>
+        <div class="col gap-4" id="right"></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="modal-layer" id="modal" hidden></div>
+
+<div class="mock-toolbar">
+  <span class="lbl">Scenario:</span>
+  <button class="btn sm on" data-sc="normal">Listening · 4 secrets</button><button class="btn sm" data-sc="off">Listener off</button>
+  <button class="btn sm" data-sc="busy">Port in use</button><button class="btn sm" data-sc="empty">No secrets</button>
+  <button class="btn sm" data-sc="apikey">Add · API-key name</button><button class="btn sm" data-sc="errors">Add · errors</button>
+</div>
+
+<div class="mock-note"><span class="close">✕</span><b>S11 Connections (M8) · reviewer notes</b>
+  <ul>
+    <li>A secret's value is write-only: the list shows names only. Replace asks for a new value; Delete asks first.</li>
+    <li>Add a secret: a name such as OPENAI_API_KEY shows the API-key warning and can still be saved. A bad name or a value under 8 characters is refused.</li>
+    <li>The listener binds to 127.0.0.1 only. It runs while one webhook or more is switched on, in any open folder. The app never picks another port by itself.</li>
+    <li>Port box: try 80 (refused) or 4319 with scenario "Port in use", then another port to restart the listener.</li>
+    <li>No Slack part: it is not in version 1.</li>
+  </ul>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-automations.js"></script>
+<script>
+(function () {
+  var A = amAuto, $ = function (id) { return document.getElementById(id); };
+  var s, secrets, form, say, portDraft, portErr;
+  var LIST = 'agent-monitor secret list', RUN = 'agent-monitor secret run GITHUB_TOKEN -- gh pr list';
+
+  function reset() { s = A.seed(); secrets = A.secrets(); form = null; say = ''; portDraft = String(s.port); portErr = ''; }
+  function live() { return s.webhooks.filter(function (w) { return w.enabled && w.approval === 'approved'; }).length; }
+  function cmd(text, key) { return '<div class="au-addr"><code>' + A.esc(text) + '</code><button class="btn sm" data-act="copy" data-v="' + key + '">Copy</button></div>'; }
+
+  function secretsPanel() {
+    var h = '<div class="panel"><div class="panel-head"><b>Secrets</b><span class="faint small">' + secrets.length + ' saved · kept in Windows Credential Manager, never in a file</span><span class="grow"></span>' +
+      '<button class="btn sm primary" data-act="add">＋ Add secret</button></div>';
+    if (!secrets.length) return h + '<div class="empty" style="padding:var(--sp-6) var(--sp-4)"><span class="big">⚿</span><b style="color:var(--text)">No secrets saved</b>' +
+      '<span style="max-width:440px">A secret is a named value, such as a token for a command line tool. An agent runs a command with it and never sees the value.</span>' +
+      '<button class="btn primary" data-act="add">＋ Add secret</button></div></div>';
+    h += '<table class="table au-table"><thead><tr><th>Name</th><th>Saved</th><th>Last used</th><th></th></tr></thead><tbody>' + secrets.map(function (x) {
+      return '<tr><td><div class="au-two"><span class="l1 mono">' + x.name + (x.api ? '<span class="tag" style="color:var(--warn);border-color:var(--warn)" title="A provider CLI started with this name would bill the API, not your subscription. An agent\'s own CLI never gets it.">API-key name</span>' : '') + '</span>' +
+        '<span class="l2">value hidden · cannot be shown again</span></div></td>' +
+        '<td class="nw muted small">' + x.saved + '</td>' +
+        '<td>' + (x.used ? '<div class="au-two"><span class="nw small">' + x.used + '</span><span class="l2">' + x.by + ' ran <span class="mono">' + x.prog + '</span></span></div>' : '<span class="faint">never</span>') + '</td>' +
+        '<td class="acts"><button class="btn sm" data-act="replace" data-id="' + x.name + '">Replace…</button><button class="btn sm danger" data-act="delete" data-id="' + x.name + '">Delete…</button></td></tr>';
+    }).join('') + '</tbody></table>';
+    return h + '</div>';
+  }
+  function helperPanel() {
+    return '<div class="panel"><div class="panel-head"><b>How an agent uses a secret</b><span class="faint small">two helper commands · also in the agents\' protocol file</span></div><div class="panel-body col gap-3">' +
+      '<div class="col gap-2"><span class="section-label">List the names</span>' + cmd(LIST, 'list') + '<span class="hint">Prints names only.</span></div>' +
+      '<div class="col gap-2"><span class="section-label">Run one command with a secret</span>' + cmd(RUN, 'run') +
+        '<span class="hint">The command after <span class="mono">--</span> starts with <span class="mono">GITHUB_TOKEN</span> set in its own environment only. Several names: <span class="mono">NAME,NAME2</span>. The helper never prints a value, also not in an error. Each use is recorded in the event log by name and program.</span></div>' +
+      '</div></div>';
+  }
+  function limitsPanel() {
+    return '<div class="callout warn"><div class="col gap-2 grow"><b>What the app cannot protect</b><ul class="limits">' +
+      '<li>A command that prints its own secret shows it in the terminal pane and the scrollback. The app hides secret values in the event log, not in terminal output.</li>' +
+      '<li>Any agent on this PC, in any folder, can use any secret saved here.</li>' +
+      '<li>Only you can add, replace or delete a secret. An agent that needs one asks the orchestrator, which asks you.</li></ul></div></div>';
+  }
+  function listenerPanel() {
+    var n = live(), st = s.listener, addr = 'http://127.0.0.1:' + s.port;
+    var tag = st === 'on' ? '<span class="au-lstate on">listening</span>' : st === 'busy' ? '<span class="au-lstate bad">port in use</span>' : '<span class="au-lstate off">off</span>';
+    var why = st === 'on' ? n + ' webhook' + (n === 1 ? ' is' : 's are') + ' switched on.'
+      : st === 'busy' ? 'Port ' + s.port + ' is in use by another program. No webhook receives calls.'
+      : 'No webhook is switched on. The listener starts by itself when one is.';
+    var h = '<div class="panel"><div class="panel-head"><b>Webhook listener</b>' + tag + '<span class="grow"></span><a class="btn sm ghost" href="automations.html">Webhooks ↗</a></div><div class="panel-body col gap-3">';
+    if (st === 'busy') h += '<div class="callout danger"><span class="grow"><b>The listener could not start.</b> Another program holds port ' + s.port + '. Close it, or choose another port below and point your tunnel at the new one. The app does not pick a port by itself.</span><button class="btn sm" data-act="retry">Try again</button></div>';
+    h += '<dl class="kv"><dt>State</dt><dd>' + tag + ' <span class="muted small">' + why + '</span></dd>' +
+      '<dt>Address</dt><dd><div class="au-addr"><code' + (st === 'on' ? '' : ' style="color:var(--text-faint)"') + '>' + addr + '/hook/&lt;webhook id&gt;</code><button class="btn sm" data-act="copy" data-v="addr">Copy</button></div></dd>' +
+      '<dt>Bound to</dt><dd><span class="mono">127.0.0.1</span> <span class="muted small">and no other address</span></dd></dl>' +
+      '<div class="field"><label>Port</label><div class="row gap-2"><input class="input mono' + (portErr ? ' invalid' : '') + '" id="port" style="width:110px" value="' + A.esc(portDraft) + '" inputmode="numeric">' +
+        '<button class="btn" data-act="save-port">Save</button><span class="hint">1024 to 65535 · the listener restarts at once, with no app restart</span></div>' +
+        (portErr ? '<span class="error-text">' + portErr + '</span>' : '') + '</div>' +
+      '<div class="callout info"><span class="grow"><b>This PC only.</b> Nothing outside this PC can reach the listener. For an outside service, run your own tunnel and point it at port ' + s.port + '; every call still needs the webhook\'s secret.</span></div>';
+    return h + '</div></div>';
+  }
+
+  function render() {
+    $('nav').innerHTML = A.sidebar('connections', A.counts(s).all);
+    $('say').textContent = say;
+    $('left').innerHTML = secretsPanel() + helperPanel();
+    $('right').innerHTML = listenerPanel() + limitsPanel();
+    var m = $('modal');
+    if (form) { m.hidden = false; m.innerHTML = form.html(); } else { m.hidden = true; m.innerHTML = ''; }
+  }
+  function secretForm(st) { return { st: st, html: function () { return A.secretForm(st); } }; }
+  function sync() { var el = document.querySelector('#modal [data-form="secret"]'); if (el && form && form.st) { form.st.name = el.querySelector('[data-f="name"]').value.trim(); form.st.value = el.querySelector('[data-f="value"]').value; } }
+  function names() { return secrets.map(function (x) { return x.name; }); }
+
+  function scenario(name) {
+    reset();
+    if (name === 'off') { s.webhooks.forEach(function (w) { w.enabled = false; }); s.listener = 'off'; }
+    if (name === 'busy') s.listener = 'busy';
+    if (name === 'empty') secrets = [];
+    if (name === 'apikey') form = secretForm({ name: 'ANTHROPIC_API_KEY', value: '' });
+    if (name === 'errors') { var st = { name: 'github-token', value: 'abc12' }; st.errors = A.validateSecret(st.name, st.value, names(), false); form = secretForm(st); }
+    document.querySelectorAll('.mock-toolbar [data-sc]').forEach(function (b) { b.classList.toggle('on', b.dataset.sc === name); });
+    render();
+  }
+
+  document.addEventListener('click', function (e) {
+    var t;
+    if ((t = e.target.closest('.mock-toolbar [data-sc]'))) { scenario(t.dataset.sc); return; }
+    if (!(t = e.target.closest('[data-act]'))) return;
+    var act = t.dataset.act, id = t.dataset.id;
+    if (act === 'add') form = secretForm({ name: '', value: '' });
+    else if (act === 'replace') form = secretForm({ replace: true, name: id, value: '' });
+    else if (act === 'delete') form = { html: function () { return A.confirm({ title: 'Delete the secret ' + id + '?', ok: 'Delete', danger: true, act: 'delete-yes', id: id,
+      html: 'The value is removed from Windows Credential Manager and cannot be brought back. A command run with <span class="mono">secret run ' + id + '</span> fails from now on.' }); } };
+    else if (act === 'delete-yes') { secrets = secrets.filter(function (x) { return x.name !== id; }); form = null; say = id + ' deleted.'; }
+    else if (act === 'cancel') form = null;
+    else if (act === 'save-secret') {
+      sync(); var st = form.st, er = A.validateSecret(st.name, st.value, names(), st.replace);
+      if (Object.keys(er).length) st.errors = er;
+      else {
+        var x = secrets.filter(function (q) { return q.name === st.name; })[0];
+        if (x) x.saved = 'today 11:20'; else secrets.push({ name: st.name, saved: 'today 11:20', used: null, api: A.isApiKey(st.name) });
+        form = null; say = st.name + (st.replace ? ' replaced.' : ' saved.') + ' Agents can use it at once.';
+      }
+    }
+    else if (act === 'copy') say = 'Copied: ' + (t.dataset.v === 'list' ? LIST : t.dataset.v === 'run' ? RUN : 'http://127.0.0.1:' + s.port + '/hook/');
+    else if (act === 'retry') say = 'Port ' + s.port + ' is still in use.';
+    else if (act === 'save-port') {
+      portDraft = $('port').value.trim(); var p = +portDraft;
+      if (!/^\d+$/.test(portDraft) || p < 1024 || p > 65535) portErr = 'Enter a port from 1024 to 65535.';
+      else {
+        portErr = ''; var was = s.port; s.port = p;
+        if (s.listener === 'busy' && p !== was) s.listener = live() ? 'on' : 'off';
+        say = p === was ? (s.listener === 'busy' ? 'Port ' + p + ' is still in use.' : 'Port unchanged.') : 'Port saved. ' + (s.listener === 'on' ? 'The listener restarted on ' + p + '. Point your tunnel at the new port.' : 'The listener is off.');
+      }
+    }
+    render();
+  });
+  // the API-key warning shows as soon as the name is typed
+  document.addEventListener('change', function (e) {
+    if (e.target.matches && e.target.matches('#modal [data-form="secret"] [data-f="name"]')) { sync(); form.st.errors = null; render(); }
+  });
+
+  reset(); render();
+})();
+</script>
+</body>
+</html>

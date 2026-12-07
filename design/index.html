@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockups — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  .wrap { max-width: 1040px; margin: 0 auto; padding: var(--sp-8) var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-6); }
+  .screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--sp-4); }
+  .screen { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-4); color: var(--text); }
+  .screen:hover { border-color: var(--accent); text-decoration: none; }
+  .screen.todo { opacity: .5; pointer-events: none; }
+  .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--sp-2); }
+  .sw { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--ts-xs); }
+  .sw i { width: 28px; height: 28px; border-radius: var(--r-sm); border: 1px solid var(--border-strong); flex: none; }
+  .sw code { font-family: var(--font-mono); color: var(--text-muted); }
+  .scale { display: flex; flex-direction: column; gap: var(--sp-2); }
+  .spc { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--ts-xs); }
+  .spc i { height: 10px; background: var(--accent); border-radius: 2px; }
+  ol.decisions li { margin-bottom: var(--sp-2); }
+  .terms { display: flex; flex-wrap: wrap; gap: 4px; }
+  .terms i { width: 22px; height: 22px; border-radius: var(--r-sm); border: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="row">
+    <span class="brand-mark" style="width:32px;height:32px">AM</span>
+    <div class="col gap-1 grow"><h1>Agent Monitor — UI mockups, milestones 1 to 5</h1><span class="muted small">M1-D01, M2-D01 (12 Nov 2026) M3-D01, M4-D01 and M5-D01 (14 Nov 2026) · Designer · static HTML, open any file by double-click</span></div>
+    <button class="btn" data-theme-toggle>◐ Dark / light</button>
+  </div>
+
+  <section class="col gap-3">
+    <h2>Screens</h2>
+    <div class="screens">
+      <a class="panel screen" href="welcome.html"><span class="faint xs">S1</span><h3>Welcome / open folder</h3><span class="muted small">Recent folders, provider check, open button.</span><span class="xs faint">F1.4</span></a>
+      <a class="panel screen" href="floor.html"><span class="faint xs">S2</span><h3>Floor</h3><span class="muted small">Agent list grouped by orchestrator / agents / temps / archived, live state, last tool, tokens, cost, context %; selected agent's terminal below.</span><span class="xs faint">F1.3, F1.4, F11.1</span></a>
+      <a class="panel screen" href="agent-form.html"><span class="faint xs">S3</span><h3>New / edit agent</h3><span class="muted small">Name, id, working folder, provider, model, role, goal, permission mode. Edit mode and validation errors via the bottom-left buttons.</span><span class="xs faint">F1.1</span></a>
+      <a class="panel screen" href="agent-detail.html"><span class="faint xs">S4</span><h3>Agent detail</h3><span class="muted small">Terminal and Messages tabs (inbox + sent, wake status, failed delivery, raw JSON, composer). Memory, Skills and Clear added in M4.</span><span class="xs faint">F1.2, F1.3, F3.1, F3.2, F11.1</span></a>
+      <a class="panel screen" href="guardrails.html"><span class="faint xs">S7</span><h3>Guardrails</h3><span class="muted small">Allow-temps switch, concurrency cap, running / held / finished temps. Budgets and breaker added in M5.</span><span class="xs faint">F2.2, F2.3</span></a>
+      <div class="panel screen todo"><span class="faint xs">S10–S11</span><h3>Later milestones</h3><span class="muted small">Automations, Connections (M6).</span></div>
+    </div>
+  </section>
+
+  <section class="col gap-3">
+    <h2>Milestone 2 <span class="faint small" style="font-weight:400">· message queue, folder tabs, providers (Features 9, 12–15)</span></h2>
+    <div class="screens">
+      <a class="panel screen" href="floor.html"><span class="faint xs">S2 · updated</span><h3>Floor with folder tab bar</h3><span class="muted small">Tab bar under the title bar: switch, ✕ close (confirm when agents run), ＋ add / reopen closed, drag to reorder, ⋯ overflow, badges for running / questions / failed. New Queue column; rows show <i>brief unconfirmed</i> and <i>not logged in</i>; cost marked (est.).</span><span class="xs faint">F9.1, F12.2, F13.3, F14.1–F14.3, F15.3, F15.4</span></a>
+      <a class="panel screen" href="folder-tabs.html"><span class="faint xs">S8 · new</span><h3>Folder tabs · states</h3><span class="muted small">Tab anatomy, badge meanings, starting state after restart, drag marker, overflow, keys, open-folder and close-tab dialogs.</span><span class="xs faint">F14.1–F14.4</span></a>
+      <a class="panel screen" href="agent-detail.html#queue"><span class="faint xs">S4 · updated</span><h3>Agent detail · Queue tab</h3><span class="muted small">Ordered list (position, source, preview, age, state), add prompt (end or top), edit own prompts, cancel any, ⤒ ▲ ▼ reorder, pause / resume, failed item with reason and retry, history. Scenario switch: normal / paused / failed.</span><span class="xs faint">F12.2, F12.3, F12.5</span></a>
+      <a class="panel screen" href="agent-form.html"><span class="faint xs">S3 · updated</span><h3>New agent · provider picker</h3><span class="muted small">Seven providers with installed, login and adapter state; model list and launch preview follow the choice; not-logged-in blocks the start.</span><span class="xs faint">F13.2, F15.1, F15.3</span></a>
+      <a class="panel screen" href="providers.html"><span class="faint xs">S12 · new</span><h3>Providers settings</h3><span class="muted small">Per provider: command, skip-permission flag, default model, extra args, stripped API variables, login check with "Test login", brief-delivery check with "Test brief", capability record.</span><span class="xs faint">F13.2, F15.2, F15.3, F15.4, F15.5</span></a>
+    </div>
+  </section>
+
+  <section class="col gap-3">
+    <h2>Milestone 3 <span class="faint small" style="font-weight:400">· task board, plan board, questions for the user (Features 4–5)</span></h2>
+    <div class="screens">
+      <a class="panel screen" href="board.html"><span class="faint xs">S5 · new</span><h3>Board</h3><span class="muted small">Kanban with To do / Doing / Blocked / Done. App-given keys (INV-12), priority, assignee, dependencies, open-question flag. Card detail on the right: status, assignee, priority, deps, questions, history, raw JSON. Done cards keep their assignee, also for archived agents and ended temps. New card dialog, key prefix setting, on-disk change notice.</span><span class="xs faint">F4.1, F4.2</span></a>
+      <a class="panel screen" href="plan-board.html"><span class="faint xs">S13 · new</span><h3>Plan</h3><span class="muted small">board.md rendered or as source, read only with a banner naming the orchestrator as the only writer. "Ask lead to change…" sends a request. Revisions list and refused edits (reverted and logged). Scenarios: refused edit, no orchestrator, empty plan.</span><span class="xs faint">F4.3</span></a>
+      <a class="panel screen" href="ask-me.html"><span class="faint xs">S6 · new</span><h3>Ask me</h3><span class="muted small">Open questions (oldest first) and answered history. Question rendered as markdown with its card, earlier Q&amp;A on the card, quick replies, Write / Preview answer box. Sending saves the answer on the card and sends it through the asker's queue; the sidebar and tab-bar badges drop live.</span><span class="xs faint">F5.1, F5.2</span></a>
+    </div>
+  </section>
+
+  <section class="col gap-3">
+    <h2>Milestone 4 <span class="faint small" style="font-weight:400">· memory and skills (Features 6–7)</span></h2>
+    <div class="screens">
+      <a class="panel screen" href="agent-detail.html#memory"><span class="faint xs">S4 · updated</span><h3>Agent detail · Memory tab</h3><span class="muted small">Files on the left with size against the cap: memory.md (Rules pinned and locked, notes oldest first, "moves next" marker), handoff.md (newest first, 12 of 12, "moves out at #13"), memory-archive.md index and the raw files, read only, word for word. Sections / Source view, search across all files, cap setting. States: near cap, just archived, new agent.</span><span class="xs faint">F6.1, F6.2</span></a>
+      <a class="panel screen" href="agent-detail.html#clear"><span class="faint xs">S4 · new dialog</span><h3>Clear agent</h3><span class="muted small">Confirm with context and timing, then three confirmed steps: save summary (handoff + memory, 3 min limit) → /clear → start brief. Live progress in the header badge; done shows what was saved and context before / after. Timed-out state keeps the context and offers wait, open terminal or clear without summary.</span><span class="xs faint">F6.3, F2.1</span></a>
+      <a class="panel screen" href="agent-detail.html#skills"><span class="faint xs">S4 · updated</span><h3>Agent detail · Skills tab</h3><span class="muted small">Installed list with source (app, folder, catalogue) and flags (next start, update). Details: source, path, size, files, SKILL.md, loaded state. Install from a folder (checks SKILL.md, name, description, size, name clash → replace) or from the catalogue (library + other agents on this floor). Remove with confirm; app skill locked.</span><span class="xs faint">F7.1</span></a>
+    </div>
+  </section>
+
+  <section class="col gap-3">
+    <h2>Milestone 5 <span class="faint small" style="font-weight:400">· guardrails and monitoring (Features 8, 11)</span></h2>
+    <div class="screens">
+      <a class="panel screen" href="guardrails.html"><span class="faint xs">S7 · finished</span><h3>Guardrails</h3><span class="muted small">Temps switch and cap (M1), then token budgets: floor bar with 80 % mark, default and per-agent limits (temps use tokenCap), pause on crossing, Resume dialog (raise limit or until reset). Circuit breaker: steer → constrain → stop ladder, four rules with thresholds (loop, storm, spend, ping-pong), per-agent level with why it tripped, Reset / Restart, recent trips. Scenarios: floor over, reviewer stopped.</span><span class="xs faint">F2.2, F2.3, F8.1, F8.2</span></a>
+      <a class="panel screen" href="fleet.html"><span class="faint xs">S14 · new</span><h3>Fleet status</h3><span class="muted small">Every agent from fleet.json, refreshed every 3 s with changed cells flashing: state, breaker level, last tool, tokens with budget bar, cost (est.), context %, inbox and queue backlog, last active. Totals tiles, sort by column, live switch, raw fleet.json, stale-file warning.</span><span class="xs faint">F8.3, F1.3, F11.1</span></a>
+      <a class="panel screen" href="event-log.html"><span class="faint xs">S9 · new</span><h3>Event log</h3><span class="muted small">log.jsonl newest first with live tail. Filter by kind group or single kind (app, agents, temps, messages, guardrails), by agent and time range; text search with highlight. Detail pane with fields, raw JSON and links (terminal, agent, card). Rotation status at the foot.</span><span class="xs faint">F11.2</span></a>
+      <a class="panel screen" href="floor.html"><span class="faint xs">S2 · updated</span><h3>Floor · breaker and budget badges</h3><span class="muted small">Breaker chip next to the last tool (steer / constrain / stop) and <i>paused · budget</i> state, both linking to Guardrails. Sidebar gains Fleet status and Event log on every screen.</span><span class="xs faint">F8.1, F8.2</span></a>
+      <a class="panel screen" href="fleet.html"><span class="faint xs">all screens</span><h3>Live terminal drawer</h3><span class="muted small">▣ on every agent row (Fleet, Guardrails budgets and breaker, Event log detail) opens the agent's live terminal in a bottom drawer: watch output and type into the PTY; Esc closes, "Open detail" goes to the full view. On the Floor the row click already shows it below.</span><span class="xs faint">F11.1</span></a>
+    </div>
+  </section>
+
+  <section class="col gap-3">
+    <h2>Milestone 6 <span class="faint small" style="font-weight:400">· composer: queued and forced messages with attachments (Feature 16)</span></h2>
+    <div class="screens">
+      <a class="panel screen" href="composer.html"><span class="faint xs">S15 · new</span><h3>Composer · states</h3><span class="muted small">The box under every agent's terminal: text (6 lines, then scrolls), ＋ File or image, ＋ Folder, the label ("delivers when idle" / "delivers now"), the Send and Steer switch, the send button. No microphone. A working box with a Situation panel, then 31 still states: Send and Steer on idle and busy agents per provider, chips and refused chips, drag target, copying, Steer held / failed / refused (5 reasons), send off (4 reasons), and the orchestrator's composer.</span><span class="xs faint">F16.1–F16.4</span></a>
+      <a class="panel screen" href="agent-detail.html"><span class="faint xs">S4 · updated</span><h3>Agent detail · composer and Queue tab</h3><span class="muted small">Terminal tab: the composer under the terminal. Queue tab: the add box is replaced by a hint line; rows show attachment chips (a count above 2) and a steer tag; Edit opens a dialog with the text and the chips (add, remove). Scenario "Steer held".</span><span class="xs faint">F16.1, F16.2f, F16.5a</span></a>
+      <a class="panel screen" href="floor.html"><span class="faint xs">S2 · updated</span><h3>Floor · composer under the terminal</h3><span class="muted small">The selected agent's composer under its terminal; the draft is kept per agent when another row is chosen. Rows show Steer refused (budget, paused by you, failed delivery) and send off (brief unconfirmed, not started, archived).</span><span class="xs faint">F16.1, F16.2f</span></a>
+      <a class="panel screen" href="providers.html#steer"><span class="faint xs">S12 · updated</span><h3>Providers · during a turn (Steer)</h3><span class="muted small">Per provider: text typed during a turn (Join the running turn / Interrupt first), the key sent after Enter (Alt+M for Antigravity), the proof of submit, and the verified or unverified mark. New "Mid-turn text" column.</span><span class="xs faint">F16.2c–F16.2e</span></a>
+    </div>
+  </section>
+
+  <section class="col gap-3">
+    <h2>Milestone 7 <span class="faint small" style="font-weight:400">· Chat: the shared inbox (Feature 17) · styles in m7.css</span></h2>
+    <div class="screens">
+      <a class="panel screen" href="chat.html"><span class="faint xs">S16 · new</span><h3>Chat</h3><span class="muted small">Two boxes: You (your posts, posts to you, every question) and Done reports (every agent's done). Threads in a pane on the right, address chips (one agent, several, whole floor, none = the orchestrator), filters, unread counts, "n new" pill, load older. Working mock with scenario buttons.</span><span class="xs faint">F17.1–F17.7</span></a>
+      <a class="panel screen" href="chat-states.html"><span class="faint xs">S17 · new</span><h3>Chat · every state</h3><span class="muted small">Still pictures: posts, the six question states, threads, the chat composer, the whole-floor dialog, Done reports rows, empty and loading states. Also the changes to the tab bar (unread badge), the sidebar, Ask me (questions with no card, "Open in chat") and the Messages tab, and the <b>14 defaults chosen</b> (section 9).</span><span class="xs faint">F17.1–F17.9</span></a>
+    </div>
+  </section>
+
+  <section class="col gap-3">
+    <h2>Milestone 8 <span class="faint small" style="font-weight:400">· Automations and connections (Feature 10) · styles in m8.css</span></h2>
+    <div class="screens">
+      <a class="panel screen" href="automations.html"><span class="faint xs">S10 · new</span><h3>Automations</h3><span class="muted small">The approval setting (Ask me first, No approval), the pending banner with Run now and Skip, and two tabs: Missions and Webhooks. Rows with state, forms for add and edit, a history pane with the last 20 runs or calls, the webhook secret (Reveal, Copy, Rotate). Working mock with scenario buttons.</span><span class="xs faint">F10.1, F10.3–F10.5</span></a>
+      <a class="panel screen" href="connections.html"><span class="faint xs">S11 · new</span><h3>Connections</h3><span class="muted small">Secrets by name with a write-only value (add, replace, delete), the API-key warning, the two helper commands, the stated limits. The webhook listener: state, address, port box, "this PC only". No Slack part. Working mock.</span><span class="xs faint">F10.2, F10.6</span></a>
+      <a class="panel screen" href="automations-states.html"><span class="faint xs">S10–S11 · new</span><h3>Automations · every state</h3><span class="muted small">Still pictures: every row state, form errors, dialogs, empty states. Also the changes to Ask me (Allow and Refuse, Deliver and Drop), the sidebar and floor banner, the Queue tab and the Event log, and the <b>16 defaults chosen</b> (section 12).</span><span class="xs faint">F10.1–F10.6</span></a>
+    </div>
+  </section>
+
+  <section class="col gap-3">
+    <h2>Milestone 10 <span class="faint small" style="font-weight:400">· meeting recorder and voice input (Feature 18, Feature 16 voice) · styles in m10.css · for your review</span></h2>
+    <div class="screens">
+      <a class="panel screen" href="meetings.html"><span class="faint xs">S18 · new</span><h3>Meetings</h3><span class="muted small">The list of a folder's meetings, the start dialog (video + audio or audio only, which screen or app, notes by an agent, space check), the red recording bar, and one meeting through every state to its summary, transcript, notes and proposed cards. Working mock: start, stop and create a card.</span><span class="xs faint">F18.1, F18.3, F18.5–F18.9</span></a>
+      <a class="panel screen" href="media-settings.html"><span class="faint xs">S19 · new</span><h3>Recording and speech</h3><span class="muted small">App-wide settings: speech model list with download, the graphics card line, language and the mixed-speech note, video, audio output and microphone with a test, notes agent, push-to-talk shortcut, storage, the recording notice. The five settings of Feature 18 are marked.</span><span class="xs faint">F18.2, F18.4, F16.8</span></a>
+      <a class="panel screen" href="meetings-states.html"><span class="faint xs">S18–S19 · new</span><h3>Meetings · every state</h3><span class="muted small">Still pictures: every dialog variant, bar hint and meeting state, delete and close questions, and the <b>voice input (push-to-talk)</b> states of the composer. Also the changes to the tab bar, sidebar, Chat and Event log, and the <b>20 defaults chosen</b> (section 12).</span><span class="xs faint">F18.1–F18.10, F16.8</span></a>
+    </div>
+  </section>
+
+  <section class="col gap-3">
+    <h2>Milestone 9 <span class="faint small" style="font-weight:400">· hardening and release (criteria H1–H9) · styles in m9.css</span></h2>
+    <div class="screens">
+      <a class="panel screen" href="states.html"><span class="faint xs">S20 · new</span><h3>States, errors, recovery and About</h3><span class="muted small">The empty state of all 12 lists and the error state of a screen (reason and Retry, seven cases). Error toast with Details, the new status bar with the error count, the error drawer (newest 50). The red engine-stopped banner, the recovery notice after a start, the About dialog with the data folders, "Clear without a summary?", the window rules, and the <b>18 defaults chosen</b> (section 9). Buttons at the bottom left show the live parts.</span><span class="xs faint">H2a, H2f, H3f, H3g, H4e, H4h, H6c–H6g</span></a>
+      <a class="panel screen" href="shortcuts.html"><span class="faint xs">S21 · new</span><h3>Keyboard and focus</h3><span class="muted small">The shortcut sheet on F1, the focus ring on a button, field, list row, tab and card, the focus order of a screen, focus held inside a dialog, what works while the terminal has the focus, and the jump box on Ctrl+K. F1 and Ctrl+K work on the page. <b>9 defaults chosen</b> (section 7).</span><span class="xs faint">H6a, H6b</span></a>
+      <a class="panel screen" href="m9-changes.html"><span class="faint xs">S4, S5, S6, S12 · changes</span><h3>Changes to earlier screens</h3><span class="muted small">Still pictures: the Skills tab <b>without the catalogue</b> ("not loaded by this CLI", install off with its reason), "Find" on every terminal header, handoff in time order, Providers (skills folder Verified / Unverified / Not supported, the custom provider's mid-turn settings, the API keys line), Board (column choice, dependencies), Ask me (sender, proof label, "not sent" with Resend). Section 7 lists what is <b>removed</b> from the older mockups above.</span><span class="xs faint">H5b–H5d, F6.3, F7.1, F4.1, F5.2</span></a>
+    </div>
+  </section>
+
+  <section class="col gap-3">
+    <h2>Milestone 11 <span class="faint small" style="font-weight:400">· meeting assist, Realtime (Feature 19) · styles in m11.css · for your review</span></h2>
+    <div class="screens">
+      <a class="panel screen" href="meeting-live.html"><span class="faint xs">S22 · new</span><h3>Meeting, Realtime</h3><span class="muted small">The page of a meeting while it records in Realtime: live text on the left (You and Others), the topic line and the assistant's suggestions on the right, with Pin, Dismiss, Copy, Pause, "Ask the assistant" and Detach. Working mock: run the meeting, every assistant state, live transcript only, the chip on the recording bar.</span><span class="xs faint">F19.2, F19.3, F19.4a, F19.6b, F19.8a</span></a>
+      <a class="panel screen" href="overlay.html"><span class="faint xs">S23 · new</span><h3>Suggestions window (overlay)</h3><span class="muted small">The small always-on-top, see-through window over a picture of a desktop: drag, size, see-through slider, Lock, the mark that says whether screen sharing shows it, sizes and variants, "Meeting ended", and what the other people in a call see with the hide switch off (default) and on.</span><span class="xs faint">F19.4b–F19.4g, F19.7a, F19.7b</span></a>
+      <a class="panel screen" href="meeting-live-states.html"><span class="faint xs">S22–S23, S18, S19 · new</span><h3>Meeting assist · every state</h3><span class="muted small">Still pictures: the five kinds of suggestion, the 14 assistant states, notes in the live text, the changes to milestone 10's screens (<b>start dialog with the assistant picked per meeting</b>, a past meeting's Suggestions tab, the "Meeting assistant" settings), rules, and the <b>20 defaults chosen</b> (section 13).</span><span class="xs faint">F19.1–F19.8</span></a>
+    </div>
+  </section>
+
+  <section class="col gap-3">
+    <h2>Milestone 12 <span class="faint small" style="font-weight:400">· agent activity log (Feature 20) · styles in m12.css · core, defaults stand</span></h2>
+    <div class="screens">
+      <a class="panel screen" href="activity.html"><span class="faint xs">S4 · new tab</span><h3>Activity tab</h3><span class="muted small">On the agent detail page after Queue: turns with their tool calls, messages, queue deliveries, files changed, guardrail events and gaps, newest at the bottom. Working mock: kind chips, Failed only, search and Search all history, open a turn or a call (stored input, error, Copy, masked <span class="mono">***</span>), Files changed pane, Load older, the "n new" pill while new entries arrive, and the partial, hooks-silent, orchestrator, off, empty and error states.</span><span class="xs faint">F20.1, F20.2, F20.3d</span></a>
+      <a class="panel screen" href="activity-states.html"><span class="faint xs">S4 · new</span><h3>Activity · every state</h3><span class="muted small">Still pictures: glyphs and result marks, turn rows (running, interrupted, end not known, from the screen), open rows, restart and hooks-silent gaps, a <b>partial Antigravity agent</b>, off / empty / no match / error, search results, files, paging, the tab strip and the orchestrator, changes to the F1 sheet and floor settings, and the <b>19 defaults chosen</b> (section 10).</span><span class="xs faint">F20.1–F20.4</span></a>
+    </div>
+  </section>
+
+  <section class="col gap-3">
+    <h2>Design tokens<span class="faint small" style="font-weight:400">(styles.css → am-app/src/theme.rs)</span></h2>
+    <div class="panel panel-body col gap-4">
+      <div class="swatches" id="sw"></div>
+      <div class="col gap-1"><span class="label">Terminal ANSI palette (same in both themes)</span><div class="terms" id="ansi"></div></div>
+      <div class="grid-2">
+        <div class="scale">
+          <span class="label">Type</span>
+          <span style="font-size:var(--ts-2xl)">28 · welcome heading</span>
+          <span style="font-size:var(--ts-xl);font-weight:600">20 · screen title</span>
+          <span style="font-size:var(--ts-lg);font-weight:600">16 · section title</span>
+          <span style="font-size:var(--ts-md)">14 · body and controls (default)</span>
+          <span style="font-size:var(--ts-sm)">12 · secondary, table meta</span>
+          <span style="font-size:var(--ts-xs)">11 · tags, labels</span>
+          <span class="mono" style="font-size:var(--ts-term)">13 mono · terminal cells (Cascadia Mono)</span>
+        </div>
+        <div class="scale">
+          <span class="label">Spacing (4 px grid)</span>
+          <div class="spc"><i style="width:4px"></i>sp-1 · 4</div><div class="spc"><i style="width:8px"></i>sp-2 · 8</div>
+          <div class="spc"><i style="width:12px"></i>sp-3 · 12</div><div class="spc"><i style="width:16px"></i>sp-4 · 16</div>
+          <div class="spc"><i style="width:20px"></i>sp-5 · 20</div><div class="spc"><i style="width:24px"></i>sp-6 · 24</div>
+          <div class="spc"><i style="width:32px"></i>sp-8 · 32</div>
+          <span class="label" style="margin-top:8px">Radius · sizes</span>
+          <span class="small muted">4 tags · 6 buttons, inputs · 8 panels, dialogs · title bar 44 · sidebar 208 · control 32 · row 40 · dialog 560</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="col gap-3">
+    <h2>State language</h2>
+    <div class="panel panel-body row gap-3" style="flex-wrap:wrap">
+      <span class="badge state-active"><span class="dot"></span>active</span>
+      <span class="badge state-idle"><span class="dot"></span>idle · 4 min</span>
+      <span class="badge state-archived"><span class="dot"></span>archived</span>
+      <span class="badge state-paused"><span class="dot"></span>paused / held</span>
+      <span class="tag lead">orchestrator</span><span class="tag temp">temp</span><span class="tag">generic</span><span class="tag ms">M2</span>
+      <span class="act request">request</span><span class="act inform">inform</span><span class="act note">note</span><span class="act query">query</span><span class="act done">done</span><span class="act refuse">refuse</span>
+      <div class="meter"><div class="track"><div class="fill" style="width:32%"></div></div><span class="small">32%</span></div>
+      <div class="meter"><div class="track"><div class="fill warn" style="width:71%"></div></div><span class="small">≥60%</span></div>
+      <div class="meter"><div class="track"><div class="fill danger" style="width:88%"></div></div><span class="small">≥80%</span></div>
+    </div>
+    <div class="panel panel-body row gap-3" style="flex-wrap:wrap">
+      <span class="faint xs" style="width:100%">Milestone 2</span>
+      <span class="tb run">● 3</span><span class="tb ask">? 1</span><span class="tb fail">! 1</span><span class="tb off">starting…</span>
+      <span class="qcount">☰ 2</span><span class="qcount paused">⏸ 1</span><span class="qcount fail">! 1 · 3</span>
+      <span class="src user">you</span><span class="src agent">lead</span><span class="src app">app</span><span class="src auto">automation</span>
+      <span class="qstate queued">queued</span><span class="qstate held">paused</span><span class="qstate delivering">delivering</span><span class="qstate delivered">delivered · hook</span><span class="qstate failed">failed</span><span class="qstate cancelled">cancelled</span>
+      <span class="pstat ok">logged in</span><span class="pstat warn">unverified</span><span class="pstat bad">not logged in</span><span class="pstat none">not installed</span>
+      <span class="badge state-error"><span class="dot"></span>brief unconfirmed</span>
+    </div>
+    <div class="panel panel-body row gap-3" style="flex-wrap:wrap">
+      <span class="faint xs" style="width:100%">Milestone 3</span>
+      <span class="prio p1">P1</span><span class="prio p2">P2</span><span class="prio p3">P3</span>
+      <span class="dep">⛓ INV-14</span><span class="dep open">⛓ INV-16</span>
+      <span class="qflag">? 1</span><span class="qflag answered">✓ 1</span>
+      <span class="who"><span class="avatar">AD</span>api-dev</span><span class="who gone"><span class="avatar">PL</span>planner</span><span class="who none">unassigned</span>
+      <span class="ro">read only</span>
+    </div>
+    <div class="panel panel-body row gap-3" style="flex-wrap:wrap">
+      <span class="faint xs" style="width:100%">Milestone 4</span>
+      <span class="mtag lock">never moved</span><span class="mtag out">moves next</span><span class="mtag new">new</span>
+      <span class="mtag app">app</span><span class="mtag folder">folder</span><span class="mtag cat">catalogue</span><span class="mtag load">next start</span>
+    </div>
+    <div class="panel panel-body row gap-3" style="flex-wrap:wrap">
+      <span class="faint xs" style="width:100%">Milestone 5</span>
+      <span class="brk none">clear</span><span class="brk steer">steer</span><span class="brk constrain">constrain</span><span class="brk stop">stop</span>
+      <span class="badge state-paused"><span class="dot"></span>paused · budget</span><span class="badge state-stopped"><span class="dot"></span>stopped</span>
+      <div class="bud" style="width:180px"><div class="track"><div class="fill" style="width:40%"></div><div class="mark" style="left:80%"></div></div><span class="txt">160k / 400k</span></div>
+      <div class="bud" style="width:180px"><div class="track"><div class="fill warn" style="width:86%"></div><div class="mark" style="left:80%"></div></div><span class="txt">344k / 400k</span></div>
+      <div class="bud" style="width:180px"><div class="track"><div class="fill over" style="width:100%"></div><div class="mark" style="left:80%"></div></div><span class="txt">21.3k / 20k</span></div>
+      <span class="ek app">app-start</span><span class="ek life">spawn</span><span class="ek temp">temp-done</span><span class="ek msg">message</span><span class="ek guard">breaker</span><span class="ek err">queue-fail</span>
+    </div>
+  </section>
+
+  <section class="col gap-3">
+    <h2>Decisions for the user</h2>
+    <div class="panel panel-body">
+      <ol class="decisions small">
+        <li><b>Theme:</b> dark by default with a matching light theme (toggle in the title bar). Ship both, or dark only for M1?</li>
+        <li><b>Floor layout:</b> agent list on top, selected terminal below (draggable split). Alternative: list on the left, terminal on the right.</li>
+        <li><b>Fonts:</b> Segoe UI for the interface and Cascadia Mono for terminals (both ship with Windows 11). Bundle Inter + JetBrains Mono instead for identical look on macOS/Linux?</li>
+        <li><b>Accent colour:</b> cyan <span class="mono">#38BDF8</span>; temps purple, orchestrator cyan.</li>
+        <li><b>Messaging from the user:</b> the "✉ Message" button on agent detail sends a message from <span class="mono">user</span>. Keep it, or limit the user to typing into the terminal?</li>
+        <li><b>Permission mode</b> in the agent form offers Ask / Accept edits / Bypass (plan assumption A4, default Ask). Hide Bypass?</li>
+        <li><b>Held temps:</b> with the switch off, requests are held (not refused) and can be started or discarded by hand.</li>
+        <li><b>Archived agents</b> stay in the floor list, collapsed at the bottom, rather than on a separate screen.</li>
+        <li><b>Floor-wide message view:</b> not in the plan, so not drawn; messages are per agent only. Add one?</li>
+      </ol>
+      <h3 style="margin:16px 0 8px">Milestone 2 decisions <span class="faint small" style="font-weight:400">(drawn on plan defaults B1–B8)</span></h3>
+      <ol class="decisions small">
+        <li><b>Tab bar position:</b> its own 36 px row under the title bar, full width. Alternative: tabs inside the title bar (saves height, less room for names).</li>
+        <li><b>Tab badges:</b> running agents, open questions, failed items (failed queue item, brief unconfirmed, not logged in). The plan also mentions an unread-messages badge; left out to keep tabs narrow. Add it?</li>
+        <li><b>Overflow:</b> tabs that do not fit go into a "⋯ n" menu; the front tab always stays visible. Limit 8 tabs (B6).</li>
+        <li><b>Closing the last tab</b> shows the Welcome screen rather than closing the app.</li>
+        <li><b>Queue "Add to top":</b> a second button next to "Add to queue". B1 says no automatic priority; this is a manual shortcut. Keep or drop?</li>
+        <li><b>Failed delivery</b> pauses the whole queue for that agent (plan 3.6), with a red row, the reason and Retry / Edit / Cancel. Alternative: skip the failed item and carry on.</li>
+        <li><b>Queue history:</b> last 20 delivered and cancelled items, collapsed under the list, with how each delivery was confirmed (hook, screen, .ack). Not in the plan; keep?</li>
+        <li><b>Agent messages are not editable</b> in the queue (B3), only cancelled; a cancelled one moves to <span class="mono">inbox\.cancelled\</span> and the sender is not told.</li>
+        <li><b>Provider picker:</b> providers that are not installed (Codex, Cursor Agent on this PC) are shown greyed with "How to install", not hidden.</li>
+        <li><b>Not logged in:</b> the agent is saved but not started, and "Start now" is blocked, rather than refusing to save the form.</li>
+        <li><b>Providers screen is app-wide</b> (one <span class="mono">app.json</span> for all tabs), under a new Settings group in the sidebar. Per-floor overrides would be a later addition.</li>
+        <li><b>"Test brief"</b> starts a throwaway agent in a temp folder, which uses a little of your subscription quota each run. Acceptable?</li>
+        <li>Version numbers and model names for Antigravity, Gemini, OpenCode, Codex and Cursor are samples until spike M2-B08 records the real ones.</li>
+      </ol>
+      <h3 style="margin:16px 0 8px">Milestone 3 decisions <span class="faint small" style="font-weight:400">(pre-approved by the user; defaults picked by the Designer, change any)</span></h3>
+      <ol class="decisions small">
+        <li><b>Moving cards:</b> ◀ ▶ buttons on hover and a Status list in the detail, no drag between columns (Iced has no built-in drag and drop; it can be added later with a custom widget).</li>
+        <li><b>The user may move, reassign and create cards.</b> A new card starts in To do and lead gets a <span class="mono">note</span>. Keys are always given by the app; the New card dialog shows the next key.</li>
+        <li><b>Card fields</b> are the plan's model only: title, status, assignee, priority (P1–P3), deps, humanQA. No description field. Add one?</li>
+        <li><b>Card history</b> is built from <span class="mono">log.jsonl</span> events for that key (created, assigned, moved, asked, answered), newest on top. tasks.json itself stays small.</li>
+        <li><b>Done column</b> shows the 6 newest and "Show n older"; done cards of archived agents or ended temps keep the name, drawn dashed.</li>
+        <li><b>Plan board is its own screen</b> (sidebar "Plan") instead of a panel inside the Board; the Board has a "¶ Plan" button to it.</li>
+        <li><b>No edit control on the plan for the user.</b> Changes go through "Ask lead to change…" (a request through lead's queue). Older revisions (last 10) are viewable, read only.</li>
+        <li><b>Refused edits</b> to board.md by other agents are reverted, logged and listed on the Plan screen; the agent gets a <span class="mono">note</span>.</li>
+        <li><b>Ask me order:</b> open questions oldest first, answered below (newest first). One badge count = open questions, on the sidebar item and on the folder tab.</li>
+        <li><b>Markdown</b> limited to what the Iced markdown widget draws: headings, paragraphs, bold, italic, inline code, code blocks, lists, task lists, quotes, links. No tables, no images, no raw HTML.</li>
+        <li><b>Quick replies</b> are taken from the question's numbered list, checklist items or a "yes / no" ask; they only fill the answer box, you still press Send.</li>
+        <li><b>Answers are final</b> once sent; "Send a follow-up" sends a new message about the card instead of editing the stored answer.</li>
+        <li><b>The asking agent unblocks the card</b>, not the app. Answering does not move the card.</li>
+        <li><b>Answer delivery</b> uses the milestone 2 queue, so the answer shows "queued" while the asker is busy and "delivered · hook / screen" after. If the asker is an ended temp, the answer goes to lead.</li>
+        <li><b>Ticket prefix</b> is edited from the sidebar footer; a new prefix applies to new cards only, old keys never change.</li>
+      </ol>
+      <h3 style="margin:16px 0 8px">Milestone 4 decisions <span class="faint small" style="font-weight:400">(pre-approved by the user; defaults picked by the Designer, change any)</span></h3>
+      <ol class="decisions small">
+        <li><b>Memory and Skills are tabs on agent detail</b> (plan S4), not separate screens. Clear is a dialog opened from the header "Clear…" button.</li>
+        <li><b>Memory files are read only in the app.</b> The agent is their only writer (single-writer rule); "Open in editor" opens the system editor for the rare manual fix. No in-app editing.</li>
+        <li><b>memory.md shown as sections:</b> Rules pinned on top with a lock, then notes oldest first, because the oldest move first. A "Source" switch shows the raw file.</li>
+        <li><b>Size meter</b> uses the same colours as context: green under 60%, amber from 60%, red from 80% of the cap. The tab label shows the % too.</li>
+        <li><b>Cap is a floor setting</b> (default 32 KB, plan M4-B01), changed from the Memory tab foot. Lowering it moves notes on the next write, not at once. No manual "archive now" button.</li>
+        <li><b>New raw archive file</b> (memory-archive-raw-N.md) starts when the current one passes 256 KB. Not in the plan; Designer default.</li>
+        <li><b>handoff.md newest first</b> in the view (by _touched_), with the 12th marked "moves out at #13". One archive for both files; the index says which file each entry came from.</li>
+        <li><b>Search is plain text</b> across memory, handoff and archive (semantic search is out of scope, A10). Clicking a hit opens the file at that section.</li>
+        <li><b>Clear goes to the front of the queue</b> and runs at the end of the current turn; waiting items follow after the brief.</li>
+        <li><b>Summary timeout default: stop and keep the context</b> (3 minutes, plan 3.5). "Clear anyway" is opt-in per run. Cancel is allowed only during step 1.</li>
+        <li><b>Summary proof</b> = handoff.md or memory.md changed during step 1 (shown as what changed). If neither changed, it counts as "no summary" even if the turn ended.</li>
+        <li><b>Skills catalogue</b> = a local library folder (%APPDATA%AgentMonitorskills) plus skills other agents on this floor have. No internet catalogue.</li>
+        <li><b>Install copies the folder</b> into the agent's .claudeskills; the source is never touched. "Update from source" shows when the source folder changed. Remove deletes only the agent's copy.</li>
+        <li><b>A skill installed mid-session loads at the next start or clear</b> (flag "next start", with a "Clear now…" link). Whether Claude Code picks up new skills live is unverified, so the safe wording is used.</li>
+        <li><b>App skill locked:</b> the app's own floor-basics skill cannot be removed from the Skills tab.</li>
+        <li><b>Other providers:</b> skills are drawn for Claude Code. For providers that do not read .claudeskills, the plan should say whether the app lists skills in the brief instead; not drawn.</li>
+      </ol>
+      <h3 style="margin:16px 0 8px">Milestone 5 decisions <span class="faint small" style="font-weight:400">(pre-approved by the user; defaults picked by the Designer, change any)</span></h3>
+      <ol class="decisions small">
+        <li><b>Budgets are daily token budgets</b> (reset 00:00 local), counted from each CLI's own token figures. Defaults: floor 2 000 000, per agent 400 000; temps use <span class="mono">tokenCap</span> from their spawn request when set. Agents without telemetry (screen adapters) show "n/a" and are not counted.</li>
+        <li><b>Crossing a budget pauses gently:</b> the running turn finishes, then no wakes, the queue holds, state <i>paused · budget</i>, lead gets a <span class="mono">note</span>. The process is not killed. A warning event is written at 80 %.</li>
+        <li><b>The floor budget pauses everyone, the orchestrator too.</b> Ask me stays open. Resume = raise the limit, or "resume until the daily reset".</li>
+        <li><b>Resume always asks how</b> (raise limit or until reset) so a resumed agent does not pause again on its next token.</li>
+        <li><b>Breaker defaults:</b> loop = same tool + same input 5 in a row; storm = 8 tool errors in 10 min; spend = 80 000 tokens in 10 min; ping-pong = 6 messages without <span class="mono">in_reply_to</span> (both agents steered). All editable on Guardrails.</li>
+        <li><b>Escalation is per agent:</b> each new trip moves one level up (steer → constrain → stop). A level drops one step after 30 min without a trip; <i>stop</i> never clears by itself and needs Restart. Reset level is manual.</li>
+        <li><b>Breaker chip sits next to the last tool</b> on the Floor (not a new column) to keep the table width; the State column keeps showing paused / stopped.</li>
+        <li><b>Fleet status is its own screen</b> (sidebar "Fleet status") showing fleet.json as the app writes it, so you see what the orchestrator sees. Stale warning after 10 s without an update.</li>
+        <li><b>Live terminal from any row:</b> a ▣ button opens a bottom drawer (watch and type) over the current screen, so you never lose your place. On the Floor the existing lower pane does this; the drawer is the same widget.</li>
+        <li><b>Typing is held while a permission prompt waits</b> (F15.5), shown in the drawer footer.</li>
+        <li><b>Event log kinds</b> drawn: app-start, app-stop, settings, spawn, exit, archive, restore, clear, brief, temp-start, temp-done, temp-held, message, wake, queue-fail, breaker, budget, pause, resume. Backend may add more; each needs a group for the filter.</li>
+        <li><b>Event log live tail</b> is on by default; while you scroll or have a row selected new events collect under an "n new" bar instead of moving the list. Search is plain text over the raw line.</li>
+        <li><b>Rotation</b> at 10 MB to <span class="mono">log.1.jsonl</span> (plan M5-B04); the time range "All files" reads older files too. Keep 3 older files (Designer default).</li>
+      </ol>
+    </div>
+  </section>
+
+  <p class="faint xs">Neutral control-room look; sample project "invoice-service" (prefix INV) and agents lead, api-dev, ui-dev, qa, reviewer, researcher, temp-7f3a, temp-51c0, planner, docs-writer and cards INV-6 to INV-20 are invented. Yellow sticky notes and bottom-left buttons are reviewer aids, not part of the UI.</p>
+</div>
+<script src="mock.js"></script>
+<script>
+  var names = ['bg-app','bg-surface','bg-raised','bg-selected','bg-sunken','border','border-strong','text','text-muted','text-faint','accent','accent-weak',
+    'state-active','state-idle','state-paused','state-archived','kind-lead','kind-temp','ok','warn','danger','act-query'];
+  function draw() {
+    var cs = getComputedStyle(document.documentElement);
+    document.getElementById('sw').innerHTML = names.map(function (n) {
+      var v = cs.getPropertyValue('--' + n).trim();
+      return '<div class="sw"><i style="background:' + v + '"></i><div class="col" style="gap:0"><span>' + n + '</span><code>' + v + '</code></div></div>';
+    }).join('');
+    var a = ''; for (var i = 0; i < 16; i++) a += '<i title="ansi-' + i + ' ' + cs.getPropertyValue('--ansi-' + i).trim() + '" style="background:var(--ansi-' + i + ')"></i>';
+    document.getElementById('ansi').innerHTML = a;
+  }
+  draw();
+  new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+</script>
+</body>
+</html>

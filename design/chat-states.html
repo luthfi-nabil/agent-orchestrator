@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat states — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m7.css">
+<style>
+  .rules td { white-space: normal; height: auto; padding-top: var(--sp-2); padding-bottom: var(--sp-2); vertical-align: top; }
+  .rules td:first-child { white-space: nowrap; color: var(--text-muted); width: 190px; }
+  .tabs-sample { display: flex; align-items: stretch; height: var(--h-tabbar); background: var(--bg-app); border: 1px solid var(--border); border-radius: var(--r-md); padding: 0 var(--sp-2); }
+  .spec { display: grid; grid-template-columns: 150px 1fr; gap: var(--sp-2) var(--sp-4); font-size: var(--ts-sm); align-items: center; margin: 0; }
+  .spec dt { color: var(--text-faint); } .spec dd { margin: 0; }
+  .boxshot { height: 250px; }
+  .boxshot .ch-box { flex: 1 1 auto; }
+  ol.decisions { margin: 0; padding-left: 20px; } ol.decisions li { margin-bottom: var(--sp-2); }
+  .side-sample { width: var(--w-sidebar); background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-2); display: flex; flex-direction: column; gap: 2px; }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span><span class="grow"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+
+  <nav class="sidebar">
+    <div class="nav-label">Floor</div>
+    <a class="nav-item" href="floor.html"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">7</span></a>
+    <a class="nav-item active" href="chat.html"><span class="glyph">✉</span><span class="grow">Chat</span><span class="tb unread">3</span><span class="tb rep">2</span></a>
+    <a class="nav-item" href="board.html"><span class="glyph">☰</span><span class="grow">Board</span><span class="faint xs">10</span></a>
+    <a class="nav-item" href="plan-board.html"><span class="glyph">¶</span><span class="grow">Plan</span></a>
+    <a class="nav-item" href="ask-me.html"><span class="glyph">?</span><span class="grow">Ask me</span><span class="tb ask">? 4</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#posts"><span class="grow">1 · Posts</span></a>
+    <a class="nav-item" href="#questions"><span class="grow">2 · Questions</span></a>
+    <a class="nav-item" href="#threads"><span class="grow">3 · Threads</span></a>
+    <a class="nav-item" href="#composer"><span class="grow">4 · Chat composer</span></a>
+    <a class="nav-item" href="#reports"><span class="grow">5 · Done reports</span></a>
+    <a class="nav-item" href="#boxes"><span class="grow">6 · Box states</span></a>
+    <a class="nav-item" href="#others"><span class="grow">7 · Other screens</span></a>
+    <a class="nav-item" href="#rules"><span class="grow">8 · Rules</span></a>
+    <a class="nav-item" href="#defaults"><span class="grow">9 · Defaults chosen</span></a>
+    <div class="sidebar-foot">Component page. The screen itself: <a href="chat.html">chat.html</a></div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Chat · every state</h1>
+        <span class="muted small">Still pictures of the parts of the Chat screen, one per state in the task list (plan-m7.md section 4), and the changes to four other screens. Feature 17 · milestone 7 · card AMN-24. Not clickable.</span>
+      </div>
+      <span class="grow"></span>
+      <a class="btn primary" href="chat.html">Open the live screen ↗</a>
+    </div>
+
+    <div class="page-body">
+      <section class="col gap-3" id="posts"><div class="row"><h2>1 · Posts</h2><span class="muted small">One row shape for every sender. Header: who, time, tag, card. Then the text as markdown, attachment chips, and for your own posts who got it.</span></div><div class="ch-gallery" id="g-posts"></div></section>
+      <section class="col gap-3" id="questions"><div class="row"><h2>2 · Questions</h2><span class="muted small">An open question has an amber edge. It is open here exactly when it is open on Ask me.</span></div><div class="ch-gallery" id="g-q"></div></section>
+      <section class="col gap-3" id="threads"><div class="row"><h2>3 · Threads</h2><span class="muted small">In a box only the first post is a row. The thread opens in a pane on the right, 420 px wide.</span></div><div class="ch-gallery" id="g-th"></div></section>
+      <section class="col gap-3" id="composer"><div class="row"><h2>4 · Chat composer</h2><span class="muted small">The milestone 6 box with one address row and no Send and Steer switch: a chat post is always delivered when idle.</span></div><div class="ch-gallery" id="g-cmp"></div></section>
+      <section class="col gap-3" id="reports"><div class="row"><h2>5 · Done reports box</h2><span class="muted small">Read-only. Every done of every agent and temp, whoever it was sent to. The text is cut at 6 lines.</span></div><div class="ch-gallery" id="g-rep"></div></section>
+
+      <section class="col gap-3" id="boxes">
+        <div class="row"><h2>6 · Box states</h2></div>
+        <div class="ch-gallery">
+          <div class="ch-shot"><div class="cap"><b>First run: You box empty</b><span class="grow"></span><span class="faint xs">F17.8</span></div>
+            <div class="ch-frame still boxshot"><div class="ch-box"><div class="ch-box-head"><h3>You</h3></div>
+              <div class="empty"><span class="big">✉</span><b style="color:var(--text)">No posts yet</b><span class="small">Write below to give the orchestrator a task, or pick agents with ＋ Agent.<br>Agents answer here, and their questions also show on Ask me.</span></div></div></div></div>
+          <div class="ch-shot"><div class="cap"><b>First run: Done reports empty</b><span class="grow"></span><span class="faint xs">F17.8</span></div>
+            <div class="ch-frame still boxshot"><div class="ch-box"><div class="ch-box-head"><h3>Done reports</h3></div>
+              <div class="empty"><span class="big">✓</span><b style="color:var(--text)">No done reports yet</b><span class="small">When an agent or a temp finishes a piece of work, its report lands here,<br>whoever it was sent to.</span></div></div></div></div>
+          <div class="ch-shot"><div class="cap"><b>Top of the list: older posts</b><span class="grow"></span><span class="faint xs">F17.2a</span></div>
+            <div class="ch-frame still">
+              <div class="ch-older"><button class="btn sm">Load 100 older posts</button><span>showing the newest 100 of 214</span></div>
+              <div class="ch-older" style="border-top:1px solid var(--border)"><span class="qstate delivering">loading older posts…</span></div>
+              <div class="ch-older" style="border-top:1px solid var(--border)">Beginning of the chat</div></div></div>
+          <div class="ch-shot"><div class="cap"><b>Scrolled up: "n new" pill, "new" line</b><span class="grow"></span><span class="faint xs">F17.6b</span></div>
+            <div class="ch-frame still boxshot"><div class="ch-box"><div class="ch-box-head"><h3>You</h3><span class="tb unread">2 new</span></div>
+              <div class="ch-listwrap"><div class="ch-list" id="s-pill" style="overflow:hidden"></div><button class="ch-pill">2 new ↓</button></div></div></div></div>
+          <div class="ch-shot"><div class="cap"><b>Box heads with filters</b><span class="grow"></span><span class="faint xs">F17.4c</span></div>
+            <div class="ch-frame still">
+              <div class="ch-box-head"><h3>You</h3><span class="tb unread">3 new</span><span class="grow"></span>
+                <div class="seg"><button>All</button><button class="on">Open questions <b>4</b></button><button>Questions</button><button>Reports</button><button>Done</button></div>
+                <select class="select"><option>api-dev</option></select></div>
+              <div class="ch-box-head"><h3>Done reports</h3><span class="tb rep">2 new</span><span class="grow"></span>
+                <select class="select"><option>All agents</option></select><select class="select"><option>INV-13</option></select></div>
+              <div class="empty" style="padding:var(--sp-4)"><b style="color:var(--text)">Nothing matches the filter</b><button class="btn sm">Show all</button></div></div></div>
+          <div class="ch-shot"><div class="cap"><b>Under 890 px for the boxes: one at a time</b><span class="grow"></span><span class="faint xs">O1</span></div>
+            <div class="ch-frame still"><div class="page-head" style="padding:var(--sp-3) var(--sp-4);border-bottom:0"><h1>Chat</h1><span class="grow"></span>
+              <div class="seg"><button class="on">You <b>3</b></button><button>Done reports <b>2</b></button></div></div>
+              <div class="ch-older" style="border-top:1px solid var(--border);justify-content:flex-start;padding:var(--sp-2) var(--sp-4)">The switch replaces the second box. It also shows when the thread pane leaves less than 890 px, for example on a 1440 px window.</div></div></div>
+        </div>
+      </section>
+
+      <section class="col gap-3" id="others">
+        <div class="row"><h2>7 · Changes to other screens</h2><span class="muted small">Drawn here, not edited into those files: three Designers work on the mockups at once.</span></div>
+        <div class="ch-gallery">
+          <div class="ch-shot wide"><div class="cap"><b>Folder tabs: the new "unread" badge</b><span class="faint xs">folder-tabs.html</span><span class="grow"></span><span class="faint xs">F17.6a</span></div>
+            <div class="panel"><div class="panel-body col gap-4">
+              <div class="tabs-sample">
+                <div class="ftab active"><span class="fname">invoice-service</span><span class="tb run">● 3</span><span class="tb unread">✉ 3</span><span class="tb ask">? 4</span><span class="tb fail">! 1</span><span class="ftab-x">✕</span></div>
+                <div class="ftab"><span class="fname">data-pipeline</span><span class="tb run">● 2</span><span class="tb unread">✉ 5</span><span class="ftab-x">✕</span></div>
+                <div class="ftab"><span class="fname">mobile-app</span><span class="tb run">● 1</span><span class="tb ask">? 2</span><span class="ftab-x">✕</span></div>
+                <div class="ftab"><span class="fname">docs-site</span><span class="tb off">● 0</span><span class="ftab-x">✕</span></div>
+              </div>
+              <dl class="spec">
+                <dt><span class="tb unread">✉ 3</span></dt><dd>Unread posts and replies in that floor's You box. Hidden at 0. Counts in background tabs too. Unread Done reports never raise it.</dd>
+                <dt><span class="tb ask">? 4</span></dt><dd>Unchanged look. It now counts every open question, with or without a card.</dd>
+                <dt>Order</dt><dd>running, unread, questions, failures. A tab can show all four.</dd>
+              </dl></div></div></div>
+          <div class="ch-shot"><div class="cap"><b>Sidebar entry "Chat"</b><span class="faint xs">floor.html and every screen</span><span class="grow"></span><span class="faint xs">F17.6a</span></div>
+            <div class="panel"><div class="panel-body row gap-4" style="align-items:flex-start">
+              <div class="side-sample">
+                <a class="nav-item"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">7</span></a>
+                <a class="nav-item active"><span class="glyph">✉</span><span class="grow">Chat</span><span class="tb unread">3</span><span class="tb rep">2</span></a>
+                <a class="nav-item"><span class="glyph">☰</span><span class="grow">Board</span><span class="faint xs">10</span></a>
+                <a class="nav-item"><span class="glyph">¶</span><span class="grow">Plan</span></a>
+                <a class="nav-item"><span class="glyph">?</span><span class="grow">Ask me</span><span class="tb ask">? 4</span></a>
+              </div>
+              <div class="col small muted"><span>Second in the Floor group, under Agents.</span><span><span class="tb unread">3</span> unread in You, accent.</span><span><span class="tb rep">2</span> unread Done reports, muted.</span><span>Each number is hidden at 0.</span></div>
+            </div></div></div>
+          <div class="ch-shot"><div class="cap"><b>Agent detail · Messages tab</b><span class="faint xs">agent-detail.html</span><span class="grow"></span><span class="faint xs">2.11</span></div>
+            <div class="panel"><div class="tabs"><span class="tab">Terminal</span><span class="tab">Queue</span><span class="tab active">Messages</span><span class="tab">Memory</span></div>
+              <div class="panel-body col gap-3">
+                <div class="row"><span class="small muted grow">To write to api-dev, use the composer under its terminal or post in the <a href="chat.html">Chat</a>.</span></div>
+                <span class="faint xs">The "New message" button and its dialog are removed. Inbox and Sent stay as they are.</span>
+              </div></div></div>
+          <div class="ch-shot wide"><div class="cap"><b>Ask me: a question with no card, "Open in chat" on every row</b><span class="faint xs">ask-me.html</span><span class="grow"></span><span class="faint xs">F17.5d, F17.5e, F17.5f</span></div>
+            <div class="panel" style="display:flex;overflow:hidden">
+              <div style="flex:0 0 340px;border-right:1px solid var(--border)">
+                <div class="ch-box-head" style="min-height:32px;font-size:var(--ts-xs);color:var(--text-faint);text-transform:uppercase;letter-spacing:.06em;font-weight:600;background:var(--bg-app)">Open · 4</div>
+                <div class="ask-item open"><div class="row"><span class="avatar lead" style="width:20px;height:20px;font-size:9px">LD</span><span class="subj">lead</span><span class="mono xs faint">INV-20</span><span class="grow"></span><span class="xs" style="color:var(--act-query)">2 h ago</span></div><div class="small ellipsis">Release plan for v0.4</div><div class="preview">Can v0.4 ship without PDF export (INV-17)?</div></div>
+                <div class="ask-item open selected"><div class="row"><span class="avatar temp" style="width:20px;height:20px;font-size:9px">T</span><span class="subj">temp-7f3a</span><span class="tag ms">from the chat</span><span class="grow"></span><span class="xs" style="color:var(--act-query)">44 min ago</span></div><div class="small ellipsis faint">No card</div><div class="preview">Quick one: may I drop the old vat column in the same migration, or keep it for one release?</div></div>
+                <div class="ask-item open"><div class="row"><span class="avatar" style="width:20px;height:20px;font-size:9px">RV</span><span class="subj">reviewer</span><span class="mono xs faint">INV-11</span><span class="grow"></span><span class="xs" style="color:var(--act-query)">41 min ago</span></div><div class="small ellipsis">Invoice number format</div><div class="preview">The spec says invoice numbers are sequential, but the code uses INV-{year}-{uuid8}.</div></div>
+              </div>
+              <div class="grow col" style="gap:0">
+                <div class="ch-box-head"><span class="tag ms">from the chat</span><b>Question with no card</b><span class="grow"></span><span class="who small">asked by <span class="avatar temp">T</span>temp-7f3a</span><a class="btn sm" href="chat.html#p6">Open in chat ↗</a></div>
+                <div style="padding:var(--sp-4) var(--sp-5)" class="col gap-3">
+                  <div class="md">Quick one: may I drop the old <code>vat</code> column in the same migration, or keep it for one release?</div>
+                  <span class="faint xs">No quick replies: options need a card. Your answer is posted as a reply in the thread, sent to temp-7f3a through its queue, and closes the question on both screens.</span>
+                  <textarea class="textarea" rows="3" placeholder="Your answer to temp-7f3a…"></textarea>
+                  <div class="row"><span class="grow"></span><button class="btn ghost">Dismiss</button><button class="btn primary">Send answer</button></div>
+                </div>
+              </div>
+            </div></div>
+        </div>
+      </section>
+
+      <section class="col gap-3" id="rules">
+        <h2>8 · Rules the picture cannot show</h2>
+        <div class="panel"><table class="table rules"><tbody>
+          <tr><td>Which box</td><td>Worked out from the post, never chosen. You: your posts, posts addressed to you, every question. Done reports: every <span class="mono">done</span>. A done sent to you shows in both and counts as unread once, in You. Agent-to-agent messages are in neither; they stay on the Messages screen.</td></tr>
+          <tr><td>Order and paging</td><td>Newest at the bottom. A box opens with the newest 100; "Load 100 older posts" adds 100 and keeps your place.</td></tr>
+          <tr><td>Read</td><td>A box is marked read only when it is on screen, the window has focus and the list is at the bottom. A reply is read when its thread pane is open.</td></tr>
+          <tr><td>Keys</td><td>Enter posts, Shift+Enter adds a line, Esc closes the agent picker, then the thread pane.</td></tr>
+          <tr><td>Delivery chips</td><td><span class="qstate queued">queued</span> <span class="qstate delivered">delivered</span> <span class="qstate failed">failed</span> (with the reason) <span class="qstate cancelled">cancelled</span> (cancelled in that agent's Queue tab; the post stays). Read live from the message index, not saved in the post.</td></tr>
+          <tr><td>Tags</td><td><span class="ch-tag report">report</span> <span class="ch-tag question">question</span> <span class="ch-tag done">done</span> come from the agent's act. Your own posts have no tag.</td></tr>
+          <tr><td>Markdown</td><td>Headings, lists, quotes, code blocks, inline code, bold, italic, links (open in the browser). Tables, images and HTML show as plain text.</td></tr>
+          <tr><td>Attachments</td><td>Chip with name and size, "Open" and "Show in folder". No picture is drawn in the chat. After 30 days the copy is removed and the chip reads "expired".</td></tr>
+          <tr><td>Not possible</td><td>Editing or deleting a post, Steer from the chat, voice, search in the text. A queued delivery can still be cancelled in the agent's Queue tab.</td></tr>
+          <tr><td>Draft</td><td>Kept per target (the chat, each thread) while the app runs, like the composer of milestone 6.</td></tr>
+        </tbody></table></div>
+      </section>
+
+      <section class="col gap-3" id="defaults">
+        <h2>9 · Defaults chosen by the Designer <span class="faint small" style="font-weight:400">(no review gate for Feature 17; change any)</span></h2>
+        <div class="panel"><div class="panel-body"><ol class="decisions small">
+          <li><b>Two boxes side by side</b>, You about 60 %, when the boxes have 890 px or more together (a window of about 1100 px). Below that a two-part switch in the page head shows one box at a time.</li>
+          <li><b>The thread pane is on the far right, 420 px.</b> On a 1440 px window it leaves less than 890 px, so the boxes go to one at a time while a thread is open. Under about 800 px the pane takes the whole width.</li>
+          <li><b>One row shape for every post</b>, left aligned, no chat bubbles: it maps to plain Iced rows and stays readable with long markdown.</li>
+          <li><b>"Chat" is second in the sidebar</b>, under Agents, with two numbers: You in the accent colour, Done reports muted.</li>
+          <li><b>The tab badge is <span class="tb unread">✉ n</span></b>, between the running and the question badge. It counts the You box only.</li>
+          <li><b>A click on a row opens its thread.</b> "Reply" does the same and puts the cursor in the thread's composer.</li>
+          <li><b>A done report you replied to also shows in the You box</b>, because the thread now holds a post of yours. Its reply count and unread dot show in both boxes.</li>
+          <li><b>The address of a new post is cleared after posting</b> (back to "the orchestrator"), so a later post never goes to yesterday's agents by accident. In a thread the address is kept.</li>
+          <li><b>"Whole floor" is a single amber chip</b> and replaces agent chips. The dialog names the count, how many are busy, and has "Do not ask again".</li>
+          <li><b>Option buttons answer at once</b> (one choice). With several choices the buttons become check boxes with "Send answer". The recommended option has an accent border and the word "recommended".</li>
+          <li><b>The first reply in the thread answers an open question.</b> "Dismiss" exists only for a question with no card.</li>
+          <li><b>Long text is cut</b> at 12 lines in You and 6 lines in Done reports, with "more". In the thread pane a post is never cut.</li>
+          <li><b>A removed, archived or ended agent keeps its name</b>, greyed with a dashed avatar and the reason next to it. A reply in its thread goes to the orchestrator.</li>
+          <li><b>The app's own questions</b> (guardrails) show as sender "Agent Monitor" with a dashed avatar.</li>
+        </ol></div></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-md.js"></script>
+<script src="mock-board-data.js"></script>
+<script src="mock-composer.js"></script>
+<script src="mock-chat.js"></script>
+<script>
+  var K = amChat, C = amComposer, S = C.SAMPLES, seed = K.seed();
+  function P(id, patch) { var p = seed.filter(function (x) { return x.id === id; })[0], o = {}; for (var k in p) o[k] = p[k]; for (k in (patch || {})) o[k] = patch[k]; return o; }
+  function shot(t, code, html, wide) { return '<div class="ch-shot' + (wide ? ' wide' : '') + '"><div class="cap"><b>' + t + '</b><span class="grow"></span><span class="faint xs">' + code + '</span></div><div class="ch-frame still">' + html + '</div></div>'; }
+  function post(p, o) { o = o || {}; o.box = o.box || 'you'; o.still = true; return K.postHtml(p, o); }
+  function put(id, list) { document.getElementById(id).innerHTML = list.join(''); }
+  function chips() { return Array.prototype.map.call(arguments, function (k) { return C.copy(S[k]); }); }
+  K.tabUnread('inv', 3); K.tabUnread('data', 5);
+
+  put('g-posts', [
+    shot('Your post, no address: to the orchestrator', 'F17.1a, F17.3d', post(P('y1'))),
+    shot('Your post to several agents, with attachments', 'F17.3b, F17.2c', post(P('p3'), { replies: 3, newReply: true })),
+    shot('Your post to the whole floor: every delivery state', 'F17.3c, F17.3f', post(P('p7'))),
+    shot('Just posted: still queued', 'F17.3a', post(P('y1', { t: '11:31', to: ['api-dev'], body: 'Also add an index on `invoices(customer_id)` in the same migration.', dl: [{ a: 'api-dev', s: 'queued' }] }))),
+    shot('An agent\'s report to you', 'F17.1b, F17.4b', post(P('p3a'))),
+    shot('Unread post from an agent', 'F17.6a', post(P('p3c'))),
+    shot('Long markdown: cut at 12 lines with "more"', 'F17.2b', post(P('p4')), true),
+    shot('Attachments expired after 30 days', 'F17.9', post({ id: 'o2', t: '13 Oct 16:30', from: 'ui-dev', to: ['user'], tag: 'report', work: 'INV-9', body: 'Two layouts for the line items table are attached.', att: chips('file', 'image'), expired: true })),
+    shot('Agent removed: the name is kept, greyed', '2.3', post(P('p8', { unread: false }))),
+    shot('Agent archived', '2.3', post({ id: 'o3', t: 'yesterday 15:10', from: 'planner', gone: 'archived', to: ['user'], tag: 'report', work: 'INV-8', body: 'The plan is in `docs/plan.md`.' })),
+    shot('From the app itself', '2.3', post({ id: 'o4', t: '11:40', from: 'app', to: ['user'], tag: 'report', body: 'Whole-floor post delivered to 5 of 7 agents. 2 wait in a paused queue.' }))
+  ]);
+
+  var multi = P('p11', { multi: true, opts: [{ l: 'Keep the UUID suffix', on: true }, { l: 'Add a per-year counter', on: true, rec: true }, { l: 'Backfill old invoices' }], body: 'Which of these should the invoice number change include? Pick any.' });
+  put('g-q', [
+    shot('Open, with options: one choice, recommended marked', 'F17.5c', post(P('p5', { body: 'Which currency do EU invoices use? The customer table has `country` but no currency.' }))),
+    shot('Open, with options: several choices', 'F17.5c', post(multi)),
+    shot('Open, no card: answered by a reply, or dismissed', 'F17.5d', post(P('p6'))),
+    shot('Open, on a card, no options', 'F17.5a', post(P('p9', { opts: null, unread: false, body: 'Can v0.4 ship **without** PDF export (INV-17)?' }))),
+    shot('Answered in the thread', 'F17.5a', post(P('p5', { q: 'answered', body: 'Which currency do EU invoices use?', ans: { text: 'Customer setting.', t: '10:14', dl: 'delivered' } }), { replies: 1 })),
+    shot('Answered on Ask me: shows here too', 'F17.5b', post(P('y2'), { replies: 1 })),
+    shot('Answer still queued for the agent', 'F17.5a', post(P('p6', { q: 'answered', ans: { text: 'Keep it for one release.', t: '10:26', dl: 'queued' } }), { replies: 1 })),
+    shot('Dismissed (only without a card)', 'F17.5d', post(P('p6', { q: 'dismissed' }))),
+    shot('Answered on the card by an agent', 'F17.5f', post(P('p11', { q: 'card-answered', opts: null, body: 'Should invoice numbers be gap-free per year?' }))),
+    shot('Card removed', 'F17.5f', post(P('p11', { q: 'card-removed', opts: null, work: null, ask: { card: 'INV-21' }, body: 'Do we still need the CSV export?' }))),
+    shot('A guardrail question from the app', '2.7', post({ id: 'o5', t: '11:42', from: 'app', to: ['user'], tag: 'question', work: 'INV-18', ask: { card: 'INV-18' }, q: 'open',
+      body: '**api-dev** crossed its daily token budget (400 000). It is paused.', opts: [{ l: 'Raise to 600 000', rec: true }, { l: 'Resume until the reset' }, { l: 'Keep paused' }] }), true)
+  ]);
+
+  var th = function (first, rs, cmp) {
+    return '<div style="width:420px;align-self:center;border-left:1px solid var(--border);border-right:1px solid var(--border);display:flex;flex-direction:column">' +
+      '<div class="ch-thread-head"><b>Thread</b>' + (first.work ? '<span class="ch-work" style="color:var(--accent)">' + first.work + '</span>' : '') +
+      '<span class="faint small ellipsis grow">started by ' + (first.from === 'user' ? 'you' : first.from) + ' · ' + first.t + '</span><button class="btn ghost sm">✕</button></div>' +
+      post(first, { box: 'first' }) + (rs.length ? '<div class="ch-day">' + rs.length + (rs.length === 1 ? ' reply' : ' replies') + '</div>' : '<div class="ch-older">No replies yet.</div>') +
+      rs.map(function (r) { return post(r, { box: 'reply' }); }).join('') + K.composerHtml(K.cstate(cmp)) + '</div>';
+  };
+  put('g-th', [
+    shot('Row in the box: reply count and unread dot', 'F17.2d', post(P('p3'), { replies: 3, newReply: true })),
+    shot('Row of the open thread: selected', 'F17.2d', post(P('p3', { att: null }), { replies: 3, sel: true })),
+    shot('Thread pane: first post, replies oldest first, its composer', 'F17.2d', th(P('p3'), [P('p3a'), P('p3b'), P('p3c')], { thread: true, to: ['api-dev', 'ui-dev'] })),
+    shot('Thread pane on an open question: the reply answers it', 'F17.5d', th(P('p6'), [], { thread: true, to: ['temp-7f3a'], text: 'Keep it for one release.' }))
+  ]);
+
+  var TEXT = 'The gross total is off by 0.01 for invoices with more than one VAT rate.';
+  put('g-cmp', [
+    shot('Empty: no address, goes to the orchestrator', 'F17.3d', K.composerHtml(K.cstate({}))),
+    shot('One agent', 'F17.3a', K.composerHtml(K.cstate({ to: ['api-dev'], text: TEXT }))),
+    shot('Several agents', 'F17.3b', K.composerHtml(K.cstate({ to: ['api-dev', 'ui-dev', 'qa'], text: TEXT }))),
+    shot('Whole floor', 'F17.3c', K.composerHtml(K.cstate({ floor: true, text: 'Freeze: no pushes to main until the release is tagged.' }))),
+    shot('Agent picker with search', 'F17.3a', K.composerHtml(K.cstate({ to: ['api-dev'], pick: true, pq: '' }), { still: true })),
+    shot('Agent picker: search "dev"', 'F17.3a', K.composerHtml(K.cstate({ to: ['api-dev'], pick: true, pq: 'dev' }), { still: true })),
+    shot('Chips as in the composer of milestone 6', 'F17.2c', K.composerHtml(K.cstate({ to: ['api-dev', 'ui-dev'], text: TEXT, chips: chips('image', 'file', 'folder') }))),
+    shot('Refused chips: the limits of milestone 6', 'F17.2c', K.composerHtml(K.cstate({ to: ['api-dev'], text: 'Check these.', chips: chips('image', 'big', 'gone') }))),
+    shot('Copying: "attaching 2 of 3"', 'F17.3e', K.composerHtml(K.cstate({ to: ['api-dev', 'ui-dev'], text: TEXT, chips: chips('image', 'file', 'log'), copying: { done: 2, total: 3 } }))),
+    shot('Copy failed: nothing posted, nothing delivered', 'F17.3e', K.composerHtml(K.cstate({ to: ['api-dev'], text: TEXT, chips: chips('image', 'file'), copyFailed: true }))),
+    shot('Refusal line', '2.11', K.composerHtml(K.cstate({ to: ['planner'], text: 'Update the plan with the new dates.', refused: 'planner was archived a moment ago. Remove the chip or pick another agent.' }))),
+    shot('Drag target', 'F17.2c', K.composerHtml(K.cstate({ to: ['api-dev'], text: TEXT, drag: true }))),
+    shot('Posted', 'F17.1a', K.composerHtml(K.cstate({ sent: '<b>Posted</b> · queued for api-dev, ui-dev. Each one gets it when idle.' }))),
+    shot('In a thread: the address starts as the author', 'F17.2d', K.composerHtml(K.cstate({ thread: true, to: ['researcher'] }))),
+    shot('Whole-floor confirmation dialog', 'F17.3c', '<div class="modal-layer">' + K.floorDialogHtml() + '</div>', true)
+  ]);
+
+  put('g-rep', [
+    shot('Report of a temp, sent to the orchestrator: cut at 6 lines', 'F17.7b', post(P('d5'), { box: 'rep' })),
+    shot('Report with an attachment', 'F17.7b', post(P('d2'), { box: 'rep' })),
+    shot('Agent-to-agent done: still listed', 'F17.7b', post(P('d6'), { box: 'rep' })),
+    shot('Done sent to you: also in the You box, unread counted once', 'F17.7d', post(P('p8'), { box: 'rep' })),
+    shot('Archived agent', 'F17.7b', post(P('d1'), { box: 'rep' })),
+    shot('Replied to: opens as a thread', 'F17.2d', post(P('d3'), { box: 'rep', replies: 2 }))
+  ]);
+
+  document.getElementById('s-pill').innerHTML = post(P('p3a')) + '<div class="ch-day new">new</div>' + post(P('p3c')) + post(P('p8'));
+  C.fit(document);
+</script>
+</body>
+</html>

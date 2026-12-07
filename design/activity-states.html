@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Activity tab · every state — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m9.css">
+<link rel="stylesheet" href="m12.css">
+<style>
+  .page-body { gap: var(--sp-8); padding-bottom: 64px; }
+  .page-body > section { display: flex; flex-direction: column; gap: var(--sp-3); scroll-margin-top: var(--sp-4); }
+  .page-body > section > h2 { margin: 0; display: flex; align-items: baseline; gap: var(--sp-2); }
+  .page-body > section > p { margin: 0; color: var(--text-muted); font-size: var(--ts-sm); max-width: 960px; }
+  .ac-frame .ac-wrap { min-height: 0; }
+  .ac-frame .ac-files { max-height: 420px; }
+  .ac-frame .h9-empty, .ac-frame .h9-err { min-height: 220px; }
+  .fake-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); background: var(--bg-surface); }
+  .fake-head .avatar { width: 32px; height: 32px; }
+  .table.wrap td { white-space: normal; }
+  .h9-key { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 4px; font-size: var(--ts-xs); font-family: var(--font-mono); }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span><span class="grow"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+  <nav class="sidebar">
+    <div class="nav-label">Milestone 12</div>
+    <a class="nav-item" href="activity.html"><span class="glyph">◆</span><span class="grow">Activity tab (live)</span></a>
+    <a class="nav-item active" href="activity-states.html"><span class="glyph">▤</span><span class="grow">Every state</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#kinds"><span class="grow">1 · Kinds and marks</span></a>
+    <a class="nav-item" href="#turns"><span class="grow">2 · Turn rows</span></a>
+    <a class="nav-item" href="#open"><span class="grow">3 · Open rows</span></a>
+    <a class="nav-item" href="#gaps"><span class="grow">4 · Gaps and restart</span></a>
+    <a class="nav-item" href="#partial"><span class="grow">5 · Partial agent</span></a>
+    <a class="nav-item" href="#states"><span class="grow">6 · Off, empty, error</span></a>
+    <a class="nav-item" href="#find"><span class="grow">7 · Search, files, paging</span></a>
+    <a class="nav-item" href="#tabs"><span class="grow">8 · Tab strip, orchestrator</span></a>
+    <a class="nav-item" href="#other"><span class="grow">9 · Changes elsewhere</span></a>
+    <a class="nav-item" href="#defaults"><span class="grow">10 · Defaults chosen</span></a>
+    <div class="sidebar-foot">Still pictures. The working screen: <a href="activity.html">activity.html</a></div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Activity tab · every state</h1>
+        <span class="muted small">Still pictures for Feature 20 (plan-m12.md section 4, items 6 to 8, and more). Section 9 draws changes to earlier screens here so those files stay as they are.</span>
+      </div>
+    </div>
+    <div class="page-body">
+      <div class="ac-review">
+        <h4>What to look at on this page (reviewer note, not part of the app)</h4>
+        <ul>
+          <li>Nothing here is clickable. See the tab working first: <a href="activity.html">activity.html</a>.</li>
+          <li><b>Section 1:</b> one glyph per kind and five result marks. <b>Section 2:</b> how a running, interrupted, unknown-end and screen-timed turn look.</li>
+          <li><b>Section 5:</b> the partial agent: one yellow line says why, Tools and Files are greyed with the reason.</li>
+          <li><b>Section 10</b> lists the choices made (no review gate: they stand unless you change them).</li>
+        </ul>
+      </div>
+
+      <section id="kinds"><h2>1 · Kinds and marks <span class="tag f20">F20.1</span></h2>
+        <p>Every row: time (hook time for Claude Code), glyph, what happened, result mark, duration. Rows inside a turn are indented under it with a guide line. Glyphs are plain text, as in the rest of the app.</p>
+        <div class="ac-gallery">
+          <div class="ac-shot"><div class="cap"><b>Glyphs per kind</b></div>
+            <div class="ac-frame pad panel-body" style="padding:var(--sp-4)"><div class="ac-legend">
+              <span class="g">◆</span><b>Turn</b><span class="muted small">a row with ▸ / ▾; prompt to end of answer</span>
+              <span class="g">⚙</span><b>Tool call</b><span class="muted small">tool name, short input, files it changed</span>
+              <span class="g" style="color:var(--accent)">↗ ↙</span><b>Message sent / received</b><span class="muted small">same arrows as the Messages tab</span>
+              <span class="g" style="color:var(--state-active)">⇣</span><b>Queue delivery</b><span class="muted small">source, kind, mode, proof, outcome</span>
+              <span class="g">✎</span><b>File changed</b><span class="muted small">a label on the call: ✎ edited, ＋ written</span>
+              <span class="g" style="color:var(--warn)">⛨</span><b>Guardrail</b><span class="muted small">breaker, budget, limit, pause, resume, denied Steer</span>
+              <span class="g">⏻</span><b>Session</b><span class="muted small">start, resume, clear, exit, restart, archive, restore</span>
+              <span class="g">⋯</span><b>Gap</b><span class="muted small">no capture: app closed, hooks silent, log off</span>
+              <span class="g">·</span><b>Unknown entry</b><span class="muted small">a kind from a newer version, shown as it is</span>
+            </div></div></div>
+          <div class="ac-shot"><div class="cap"><b>Result marks</b></div>
+            <div class="ac-frame" style="padding:var(--sp-4)"><div class="ac-legend" style="grid-template-columns:120px 0 1fr">
+              <span class="ac-res ok">✓ ok</span><span></span><span class="muted small">ended without an error (no box: the common case stays quiet)</span>
+              <span class="ac-res fail">✕ failed</span><span></span><span class="muted small">PostToolUseFailure; a refused message; a failed delivery</span>
+              <span class="ac-res run">● running</span><span></span><span class="muted small">the call or turn is still open</span>
+              <span class="ac-res int">⏹ interrupted</span><span></span><span class="muted small">stopped by Esc or a Steer; not counted as failed</span>
+              <span class="ac-res unk">? not known</span><span></span><span class="muted small">still open when its turn ended or the app closed</span>
+            </div></div></div>
+          <div class="ac-shot wide"><div class="cap"><b>One row of each kind</b><span class="faint">outside a turn, then inside one</span></div>
+            <div class="ac-frame still" id="s-rows"></div></div>
+        </div>
+      </section>
+
+      <section id="turns"><h2>2 · Turn rows <span class="tag f20">F20.1b</span></h2>
+        <p>Number, start time, how it started, the prompt in italics, counts (tools, failed, files, tokens), duration. Turns start closed except the running one. The left edge tells the end: blue running, yellow interrupted, dashed grey not known.</p>
+        <div class="ac-frame still" id="s-turns"></div>
+      </section>
+
+      <section id="open"><h2>3 · Open rows <span class="tag f20">F20.2b–d</span></h2>
+        <p>A click opens a row under itself. The stored input is shown in full (2,000 characters at most, marked “cut” when longer); the row itself shows 120. Masked values read <span class="ac-mask">***</span> everywhere: they were replaced before the line was written.</p>
+        <div class="ac-gallery">
+          <div class="ac-shot"><div class="cap"><b>A cut input</b><span class="faint">longer than 2,000 characters</span></div><div class="ac-frame still" id="s-cut"></div></div>
+          <div class="ac-shot"><div class="cap"><b>A masked secret</b><span class="faint">saved secret and the fixed patterns</span></div><div class="ac-frame still" id="s-mask"></div></div>
+          <div class="ac-shot"><div class="cap"><b>A failed delivery</b><span class="faint">with its reason and a link to the Queue tab</span></div><div class="ac-frame still" id="s-deliv"></div></div>
+          <div class="ac-shot"><div class="cap"><b>An interrupted call</b><span class="faint">yellow, not red</span></div><div class="ac-frame still" id="s-int"></div></div>
+        </div>
+      </section>
+
+      <section id="gaps"><h2>4 · Gaps and restart <span class="tag f20">F20.3c, F20.4c</span></h2>
+        <p>After a restart the timeline shows what it showed before. A turn and a call left open are closed as “not known”; a gap box marks the closed time; a session row says what happened. When Claude Code's hooks go silent, a yellow gap box marks the stretch and its turns come from the screen.</p>
+        <div class="ac-gallery">
+          <div class="ac-shot"><div class="cap"><b>The app was closed mid-turn</b></div><div class="ac-frame still" id="s-restart"></div></div>
+          <div class="ac-shot"><div class="cap"><b>Hooks silent for 7 minutes</b></div><div class="ac-frame still" id="s-lost"></div></div>
+        </div>
+      </section>
+
+      <section id="partial"><h2>5 · A partial agent (Antigravity) <span class="tag f20">F20.3b, F20.3d</span></h2>
+        <p>The label comes from the provider, not its name. One yellow line under the head says why; Tools and Files chips and “Files changed” are greyed with the reason in their tooltip. Turns carry “from the screen” and show n/a for tools and tokens.</p>
+        <div class="ac-frame still" id="s-partial"></div>
+      </section>
+
+      <section id="states"><h2>6 · Off, empty, no match, error <span class="tag f20">F20.4f</span></h2>
+        <p>Empty and error states use milestone 9's pattern: glyph, title, one sentence, the one button. A read error raises the status bar's error count once.</p>
+        <div class="ac-gallery">
+          <div class="ac-shot"><div class="cap"><b>Log off</b><span class="faint">floor setting activityOn</span></div><div class="ac-frame still" id="s-off"></div></div>
+          <div class="ac-shot"><div class="cap"><b>Nothing yet</b></div><div class="ac-frame still" id="s-empty"></div></div>
+          <div class="ac-shot"><div class="cap"><b>No entries match</b></div><div class="ac-frame still" id="s-nomatch"></div></div>
+          <div class="ac-shot"><div class="cap"><b>Read error</b></div><div class="ac-frame still" id="s-error"></div></div>
+          <div class="ac-shot wide"><div class="cap"><b>Turned on again</b><span class="faint">the gap box for the time it was off</span></div><div class="ac-frame still" id="s-offgap"></div></div>
+        </div>
+      </section>
+
+      <section id="find"><h2>7 · Search, files, paging <span class="tag f20">F20.2a, F20.2f, F20.4g</span></h2>
+        <div class="ac-gallery">
+          <div class="ac-shot wide"><div class="cap"><b>Filter on: Failed only</b><span class="faint">turn rows stay as headings of their matching entries</span></div><div class="ac-frame still" id="s-failed"></div></div>
+          <div class="ac-shot wide"><div class="cap"><b>Search all history</b><span class="faint">a flat list per file, newest first, at most 500; a match in the oldest rotated file</span></div><div class="ac-frame still" id="s-found"></div></div>
+          <div class="ac-shot wide"><div class="cap"><b>Files changed</b><span class="faint">right pane, loaded range, newest first</span></div><div class="ac-frame still" id="s-files"></div></div>
+          <div class="ac-shot"><div class="cap"><b>Scrolled up while entries arrive</b><span class="faint">the pill; a click goes to the bottom</span></div><div class="ac-frame still" id="s-pill"></div></div>
+          <div class="ac-shot"><div class="cap"><b>Top of the list</b><span class="faint">Load older, then the start of history</span></div><div class="ac-frame still" id="s-older"></div></div>
+        </div>
+      </section>
+
+      <section id="tabs"><h2>8 · The tab strip, and the orchestrator <span class="tag f20">F20.1a</span></h2>
+        <p>Activity sits after Queue on every agent's detail page and on the orchestrator's. While a turn runs the tab carries a small blue mark with its number; otherwise no count.</p>
+        <div class="ac-gallery">
+          <div class="ac-shot wide"><div class="cap"><b>An agent's tabs</b></div><div class="ac-frame still">
+            <div class="tabs"><span class="tab">Terminal</span><span class="tab">Messages <span class="count">2</span></span><span class="tab">Queue <span class="qcount">4</span></span><span class="tab active">Activity <span class="ac-tabmark">turn 14</span></span><span class="tab">Memory <span class="faint xs">87%</span></span><span class="tab">Skills <span class="count">5</span></span></div></div></div>
+          <div class="ac-shot wide"><div class="cap"><b>The orchestrator's detail page</b><span class="faint">same tab, idle (no mark)</span></div><div class="ac-frame still" id="s-orch"></div></div>
+        </div>
+      </section>
+
+      <section id="other"><h2>9 · Changes to earlier screens</h2>
+        <p>Drawn here; the milestone 9 shortcut sheet and the settings pages are not edited.</p>
+        <div class="ac-gallery">
+          <div class="ac-shot"><div class="cap"><b>Shortcut sheet (F1): new rows</b><span class="faint">group “Activity tab”</span></div>
+            <div class="ac-frame" style="padding:var(--sp-4)"><table class="table wrap"><tbody>
+              <tr><td style="width:120px"><span class="h9-key">/</span></td><td>Focus the search box</td></tr>
+              <tr><td><span class="h9-key">Enter</span></td><td>Open or close the turn or row that has the focus</td></tr>
+              <tr><td><span class="h9-key">Esc</span></td><td>In the search box: clear it</td></tr>
+              <tr><td><span class="h9-key">↑</span> <span class="h9-key">↓</span></td><td>Move between rows</td></tr>
+              <tr><td><span class="h9-key">End</span></td><td>Go to the newest entry (same as the “n new” pill)</td></tr>
+            </tbody></table></div></div>
+          <div class="ac-shot"><div class="cap"><b>Floor settings: new group “Activity log”</b><span class="faint">after “Memory”</span></div>
+            <div class="ac-frame" style="padding:var(--sp-4);gap:var(--sp-3)">
+              <div class="row"><span class="switch on"></span><div class="col" style="gap:2px"><b class="small">Record activity on this floor</b><span class="faint xs">activityOn · every agent's Activity tab. Off: nothing is written.</span></div></div>
+              <div class="field"><label>Stored input length</label><div class="row"><input class="input" style="width:100px" value="2000"><span class="muted small">characters per tool input (activityInputChars)</span></div></div>
+              <span class="hint small faint">Each agent keeps up to 10 MB plus 3 older files (40 MB). Secrets you saved, keys and passwords are masked before writing. The log may still hold other text an agent typed.</span>
+            </div></div>
+          <div class="ac-shot wide"><div class="cap"><b>Unknown entry</b><span class="faint">a newer version's kind loads as a plain row (F20.4e)</span></div><div class="ac-frame still" id="s-unknown"></div></div>
+        </div>
+      </section>
+
+      <section id="defaults"><h2>10 · Defaults chosen</h2><p>No user review gate for milestone 12: these stand unless you change them.</p>
+        <div class="panel panel-body"><ol class="ac-defaults">
+          <li><b>Glyphs per kind:</b> ◆ turn, ⚙ tool, ↗ / ↙ message sent / received, ⇣ delivery, ✎ / ＋ file edited / written, ⛨ guardrail, ⏻ session, ⋯ gap, · unknown.</li>
+          <li><b>Result marks:</b> ✓ ok (green text, no box), ✕ failed (red box), ● running (blue box), ⏹ interrupted (yellow box), ? not known (dashed grey box). A failed row also gets a red tint.</li>
+          <li><b>A running turn:</b> blue left edge, light blue fill, duration in blue as “running 3 m 12 s”, open by default; its running call shows ● running with its time so far. No animation.</li>
+          <li><b>How a turn ended:</b> nothing extra for a normal stop; a yellow edge and “⏹ interrupted”; a dashed edge and “? end not known” when the app closed.</li>
+          <li><b>Closed turn row wording:</b> “Turn 12 · via queue · [you] prompt · “prompt…” · ⚙ 8 tools ✕ 1 failed ✎ 2 files 22.6k tokens · 11 m 58 s”. Typed prompts read “typed in the terminal”. Zero counts are dimmed, not hidden.</li>
+          <li><b>Chip order:</b> Turns, Tools, Messages, Queue, Files, Guardrails, Session, each with its count in the loaded range; “Failed only” at the right end of the same line.</li>
+          <li><b>Tools off, Files on</b> keeps only the calls that changed a file. Failed only keeps failed calls, failed deliveries and refused messages (not interrupted calls).</li>
+          <li><b>Search</b> filters as you type and highlights matches in yellow; “Search all history” is a button next to it and is enabled only with text in the box.</li>
+          <li><b>Search all history results:</b> a flat list grouped by file (activity.jsonl first, the oldest last), each row with its turn number; a blue line on top with “← Back to timeline”.</li>
+          <li><b>Files changed</b> is a 360 px pane on the right of the tab (not a dialog), so the timeline stays in view; a click on a file filters the timeline to it. Its foot says shell commands are not counted.</li>
+          <li><b>Message rows</b> end with a “Messages ↗” link; guardrail rows with “Guardrails ↗”; a delivery opens to its details with a link to the Queue tab.</li>
+          <li><b>Prompt text</b> of a turn shows in italics, first 120 characters (200 stored, masked).</li>
+          <li><b>“n new” pill:</b> a solid blue pill centred at the bottom of the timeline; it goes away when you reach the bottom.</li>
+          <li><b>Load older</b> is a bar at the top with the range shown (“Showing turns 9–14 · newest 500 entries”); at the end it reads “Start of history · oldest file activity.3.jsonl reached”.</li>
+          <li><b>Tab mark:</b> “● turn 14” in blue while a turn runs; no count on the tab otherwise (Messages and Queue keep theirs).</li>
+          <li><b>Export</b> saves what is shown, with the filter applied, through the save dialog; file name “&lt;agent&gt;-activity-&lt;date&gt;.jsonl”.</li>
+          <li><b>Off state</b> keeps the head with greyed chips and puts the switch in the middle of the tab; the switch is also in floor settings, group “Activity log”.</li>
+          <li><b>Screen-timed turns</b> carry a dashed “from the screen” label and a dashed guide line.</li>
+          <li><b>Keyboard:</b> <span class="h9-key">/</span> search, <span class="h9-key">Enter</span> open or close, <span class="h9-key">Esc</span> clears the search, <span class="h9-key">End</span> to the newest; added to the F1 sheet as group “Activity tab”.</li>
+        </ol></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-activity.js"></script>
+<script>
+(function () {
+  var A = amActivity;
+  function put(id, h) { document.getElementById(id).innerHTML = h; }
+  function S(o) { return A.state(o); }
+  function scroll(h) { return '<div class="ac-scroll" style="padding-bottom:var(--sp-2)">' + h + '</div>'; }
+  var full = A.full();
+  function turnN(n) { return full.filter(function (e) { return e.k === 'turn' && e.n === n; })[0]; }
+  var t12 = turnN(12), t13 = turnN(13), t14 = turnN(14), t9 = turnN(9), t11 = turnN(11), t10 = turnN(10);
+
+  // 1 · rows of each kind
+  var row = function (e, st, o) { return A.row(e, st || S(), o || { top: true }); };
+  put('s-rows', scroll(
+    row(full[0]) + row(full[1]) + row(full.filter(function (e) { return e.k === 'session'; })[0]) +
+    A.turnRow(Object.assign({}, t12, { allKids: t12.kids, kids: [t12.kids[2], t12.kids[3], t12.kids[4], t12.kids[7], t12.kids[9]] }), S({ expanded: { 12: true } }), {}) +
+    A.turnRow(Object.assign({}, t13, { allKids: t13.kids, kids: t13.kids.slice(5) }), S({ expanded: { 13: true } }), {}) +
+    A.turnRow(Object.assign({}, t14, { allKids: t14.kids, kids: t14.kids.slice(4) }), S(), { turnFor: '3 m 12 s', runFor: '1 m 12 s' })
+  ));
+
+  // 2 · turn rows
+  var sc = A.partial().filter(function (e) { return e.k === 'turn'; })[1];
+  put('s-turns', scroll(
+    A.turnRow(t9, S(), {}) + A.turnRow(t10, S(), {}) +
+    A.turnRow(t11, S({ expanded: { 11: true } }), {}) +
+    A.turnRow(t13, S(), {}) +
+    A.turnRow(sc, S({ expanded: { 2: true } }), {}) +
+    A.turnRow(t14, S(), { turnFor: '3 m 12 s', runFor: '1 m 12 s' })
+  ));
+
+  // 3 · open rows
+  var o = {}; o[t9.kids[7].seq] = true;
+  put('s-cut', scroll(row(t9.kids[7], S({ open: o }), { top: true })));
+  o = {}; o[t12.kids[6].seq] = true;
+  put('s-mask', scroll(row(t12.kids[6], S({ open: o }), { top: true })));
+  var fd = full.filter(function (e) { return e.k === 'delivery' && e.outcome === 'failed'; })[0];
+  o = {}; o[fd.seq] = true;
+  put('s-deliv', scroll(row(fd, S({ open: o }), { top: true })));
+  o = {}; o[t13.kids[6].seq] = true;
+  put('s-int', scroll(row(t13.kids[6], S({ open: o }), { top: true })));
+
+  // 4 · gaps
+  var i11 = full.indexOf(t11);
+  put('s-restart', scroll(A.turnRow(t11, S({ expanded: { 11: true } }), {}) + A.gapRow(full[i11 + 1]) + row(full[i11 + 2])));
+  put('s-lost', scroll(A.timeline(A.fallback(), S({ expanded: { 21: true } }), {})));
+
+  // 5 · partial
+  var pi = A.partial();
+  put('s-partial', A.panel(pi, S({ partial: true, expanded: { 2: true } }), { agent: 'docs-writer', sum: '9 entries loaded', turnFor: '1 m 10 s', noOlder: true }));
+
+  // 6 · states
+  put('s-off', A.panel([], S({ off: true }), {}));
+  put('s-empty', A.panel([], S({ empty: true }), { agent: 'reviewer' }));
+  put('s-nomatch', A.panel(full, S({ q: 'kubectl' }), { sum: '61 entries loaded', noOlder: true }));
+  put('s-error', A.panel([], S({ error: 'agents\\api-dev\\activity.jsonl: Access is denied. (os error 5)' }), {}));
+  put('s-offgap', scroll(A.turnRow(t10, S(), {}) + A.gapRow(A.gap('off', '10:09:44', '16:30:02', 'off')) + row(A.session('16:30:02', 'start', 'Activity log turned on by you'))));
+
+  // 7 · find
+  put('s-failed', A.panel(full, S({ failedOnly: true }), { sum: '61 entries loaded', turnFor: '3 m 12 s' }));
+  put('s-found', A.panel(full, S({ q: 'totals', found: 'totals' }), { sum: '61 entries loaded' }));
+  put('s-files', A.panel(full.slice(-3), S({ filesOpen: true }), { sum: '61 entries loaded', turnFor: '3 m 12 s', runFor: '1 m 12 s', noOlder: true }));
+  put('s-pill', '<div class="ac-main">' + scroll(A.turnRow(t12, S(), {}) + row(full[full.indexOf(t12) + 1]) + row(full[full.indexOf(t12) + 2])) +
+    '<div style="display:flex;justify-content:center;padding:var(--sp-2) 0 var(--sp-3)"><span class="ac-pill still">↓ 3 new</span></div></div>');
+  put('s-older', scroll('<div class="ac-older"><span>Showing turns 9–14 · newest 500 entries</span><button class="btn sm">↑ Load older (500)</button></div>' +
+    '<div class="ac-older"><span class="muted">Loading older entries…</span></div>' +
+    '<div class="ac-older end">Start of history · oldest file <span class="mono">activity.3.jsonl</span> reached · turns 1–14</div>' +
+    A.timeline(A.older(2).slice(0, 3), S(), {})));
+
+  // 8 · orchestrator
+  document.getElementById('s-orch').innerHTML =
+    '<div class="fake-head"><span class="avatar lead">LD</span><div class="col" style="gap:0"><b>lead <span class="tag lead">orchestrator</span></b><span class="muted xs">Plans work, starts temps · Claude Code · opus-5.5</span></div><span class="badge state-idle"><span class="dot"></span>idle</span></div>' +
+    '<div class="tabs"><span class="tab">Terminal</span><span class="tab">Messages</span><span class="tab">Queue <span class="qcount zero">0</span></span><span class="tab active">Activity</span><span class="tab">Memory <span class="faint xs">41%</span></span><span class="tab">Skills <span class="count">3</span></span></div>' +
+    A.panel(A.orch(), S({ expanded: { 31: true } }), { agent: 'lead', sum: '11 entries loaded', noOlder: true });
+
+  // 9 · unknown
+  put('s-unknown', scroll(row(t14.kids[0]) + row(A.unknown())));
+})();
+</script>
+</body>
+</html>

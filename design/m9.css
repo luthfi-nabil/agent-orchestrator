@@ -1,0 +1,224 @@
+/* =====================================================================
+   Agent Monitor — milestone 9 (hardening and release) mockup styles
+   ---------------------------------------------------------------------
+   Task M9-D01, card AMN-25. Loaded after styles.css; styles.css is not
+   edited. Prefix .h9- ("hardening, milestone 9").
+   Same Iced-friendly rules as styles.css: rows, columns, containers,
+   flat fills, 1 px borders, no gradients, shadows or animation.
+   Parts: gallery, empty state tile, screen error state, toast, status
+   bar and error drawer, engine-stopped banner, recovery notice, About,
+   shortcut sheet, focus ring, jump box, window stills.
+   ===================================================================== */
+
+/* ---------- gallery of still pictures (states pages) ---------- */
+.h9-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); align-items: start; }
+.h9-gallery.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.h9-shot { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.h9-shot.wide { grid-column: 1 / -1; }
+.h9-shot .cap { display: flex; align-items: baseline; gap: var(--sp-2); font-size: var(--ts-sm); flex-wrap: wrap; }
+.h9-shot .note { font-size: var(--ts-sm); color: var(--text-muted); }
+.h9-frame { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--bg-app); overflow: hidden; display: flex; flex-direction: column; min-width: 0; position: relative; }
+.h9-frame.still { pointer-events: none; }
+.h9-frame.pad { padding: var(--sp-4); gap: var(--sp-3); }
+.h9-frame .dialog { width: 100%; border: 0; border-radius: 0; }
+.h9-frame.scrim { background: var(--scrim); padding: var(--sp-6); align-items: center; }
+.h9-frame.scrim .dialog { border: 1px solid var(--border-strong); border-radius: var(--r-lg); max-width: var(--w-dialog); }
+.h9-rules { margin: 0; padding-left: 18px; font-size: var(--ts-sm); color: var(--text-muted); display: flex; flex-direction: column; gap: 4px; }
+.h9-rules b { color: var(--text); font-weight: var(--fw-semibold); }
+.h9-removed { text-decoration: line-through; color: var(--text-faint); }
+.tag.h9 { color: var(--accent); border-color: var(--accent); }
+
+/* ---------- empty state: glyph, title, one sentence, the one button ---------- */
+.h9-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: var(--sp-2);
+  padding: var(--sp-6) var(--sp-4); min-height: 196px; flex: 1 1 auto; }
+.h9-empty .gl { width: 40px; height: 40px; border-radius: var(--r-lg); border: 1px dashed var(--border-strong); color: var(--text-faint);
+  display: inline-flex; align-items: center; justify-content: center; font-size: 18px; }
+.h9-empty .tt { font-size: var(--ts-md); font-weight: var(--fw-semibold); color: var(--text); }
+.h9-empty .tx { font-size: var(--ts-sm); color: var(--text-muted); max-width: 300px; }
+.h9-empty .btn { margin-top: var(--sp-1); }
+.h9-empty.small { min-height: 0; padding: var(--sp-4) var(--sp-3); }
+.h9-where { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-3); height: 30px; border-bottom: 1px solid var(--border);
+  background: var(--bg-surface); font-size: var(--ts-xs); color: var(--text-faint); }
+
+/* ---------- screen error state: reason and Retry, never a blank area ---------- */
+.h9-err { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: var(--sp-2);
+  padding: var(--sp-6) var(--sp-4); min-height: 236px; flex: 1 1 auto; }
+.h9-err .gl { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--danger); color: var(--danger); background: var(--danger-weak);
+  display: inline-flex; align-items: center; justify-content: center; font-size: 18px; font-weight: var(--fw-semibold); }
+.h9-err.warn .gl { border-color: var(--warn); color: var(--warn); background: var(--state-paused-weak); }
+.h9-err .tt { font-size: var(--ts-md); font-weight: var(--fw-semibold); color: var(--text); }
+.h9-err .tx { font-size: var(--ts-sm); color: var(--text-muted); max-width: 380px; }
+.h9-err .why { font-family: var(--font-mono); font-size: var(--ts-xs); color: var(--text-muted); background: var(--bg-sunken);
+  border: 1px solid var(--border); border-radius: var(--r-md); padding: 6px var(--sp-2); max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.h9-err .acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; justify-content: center; margin-top: var(--sp-1); }
+.h9-code { font-family: var(--font-mono); font-size: var(--ts-xs); color: var(--text-muted); border: 1px solid var(--border); border-radius: var(--r-sm);
+  padding: 0 5px; height: 18px; display: inline-flex; align-items: center; white-space: nowrap; }
+.h9-sev { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--r-sm); font-size: var(--ts-xs);
+  font-weight: var(--fw-semibold); border: 1px solid currentColor; white-space: nowrap; }
+.h9-sev.error { color: var(--danger); background: var(--danger-weak); }
+.h9-sev.warn { color: var(--warn); background: var(--state-paused-weak); }
+
+/* ---------- toast (Iced: a stack layer, bottom right, above the status bar) ---------- */
+.h9-toasts { display: flex; flex-direction: column; gap: var(--sp-2); width: 380px; max-width: 100%; }
+.h9-toasts.live { position: fixed; right: var(--sp-4); bottom: 40px; z-index: 55; }
+.h9-toast { display: flex; flex-direction: column; background: var(--bg-surface); border: 1px solid var(--border-strong); border-left: 3px solid var(--danger);
+  border-radius: var(--r-md); }
+.h9-toast.warn { border-left-color: var(--warn); }
+.h9-toast .top { display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); }
+.h9-toast .ico { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--danger); color: var(--danger); flex: none;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: var(--fw-semibold); margin-top: 1px; }
+.h9-toast.warn .ico { border-color: var(--warn); color: var(--warn); }
+.h9-toast .who9 { font-weight: var(--fw-semibold); font-size: var(--ts-sm); }
+.h9-toast .txt { font-size: var(--ts-sm); color: var(--text-muted); overflow-wrap: anywhere; }
+.h9-toast .acts { display: flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2) var(--sp-2) calc(var(--sp-3) + 26px); }
+.h9-toast .det { border-top: 1px solid var(--border); padding: var(--sp-2) var(--sp-3) var(--sp-2) calc(var(--sp-3) + 26px); display: grid;
+  grid-template-columns: 56px 1fr; gap: 3px var(--sp-3); font-size: var(--ts-xs); }
+.h9-toast .det dt { color: var(--text-faint); }
+.h9-toast .det dd { margin: 0; font-family: var(--font-mono); color: var(--text-muted); overflow-wrap: anywhere; }
+.h9-more { align-self: flex-end; font-size: var(--ts-xs); color: var(--text-muted); border: 1px solid var(--border-strong); border-radius: var(--r-pill);
+  background: var(--bg-surface); padding: 2px var(--sp-2); cursor: pointer; }
+
+/* ---------- status bar (new, 24 px, bottom of every screen) and the error count ---------- */
+.h9-statusbar { display: flex; align-items: center; gap: var(--sp-3); height: 24px; padding: 0 var(--sp-3); border-top: 1px solid var(--border);
+  background: var(--bg-surface); font-size: var(--ts-xs); color: var(--text-faint); flex: none; }
+.h9-statusbar .sb-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.h9-errcount { display: inline-flex; align-items: center; gap: 5px; height: 18px; padding: 0 6px; border-radius: var(--r-sm); border: 1px solid transparent;
+  background: transparent; color: var(--text-faint); font: inherit; font-size: var(--ts-xs); cursor: pointer; white-space: nowrap; }
+.h9-errcount.has { color: var(--danger); background: var(--danger-weak); border-color: var(--danger); font-weight: var(--fw-semibold); }
+.h9-errcount.warn { color: var(--warn); background: var(--state-paused-weak); border-color: var(--warn); font-weight: var(--fw-semibold); }
+.h9-errcount.open { box-shadow: inset 0 -2px 0 currentColor; }
+
+/* ---------- error drawer (Iced: a right pane 420 px wide over the content, Esc closes) ---------- */
+.h9-drawer { display: flex; flex-direction: column; width: 420px; max-width: 100%; background: var(--bg-surface); border-left: 1px solid var(--border-strong); min-height: 0; }
+.h9-drawer.live { position: fixed; right: 0; top: var(--h-titlebar); bottom: 24px; z-index: 45; }
+.h9-drawer[hidden] { display: none; }
+.h9-drawer .dh { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); }
+.h9-drawer .dt { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--border); }
+.h9-drawer .dl { flex: 1 1 auto; overflow: auto; min-height: 0; }
+.h9-drawer .df { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--border);
+  font-size: var(--ts-xs); color: var(--text-faint); }
+.h9-erow { display: flex; flex-direction: column; gap: 3px; padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--border); border-left: 3px solid var(--danger); cursor: pointer; }
+.h9-erow.warn { border-left-color: var(--warn); }
+.h9-erow:hover, .h9-erow.selected { background: var(--bg-raised); }
+.h9-erow .l1 { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--ts-xs); color: var(--text-faint); }
+.h9-erow .l1 b { color: var(--text); font-size: var(--ts-sm); font-weight: var(--fw-semibold); }
+.h9-erow .l2 { font-size: var(--ts-sm); color: var(--text-muted); overflow-wrap: anywhere; }
+.h9-erow.new .l1::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+
+/* ---------- engine-stopped banner: red, full width, top of every screen ---------- */
+.h9-engine { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) var(--sp-4);
+  background: #b91c1c; color: #fff; font-size: var(--ts-sm); border-bottom: 1px solid #7f1d1d; } /* same red in both themes: white text needs 4.5:1 */
+.h9-engine .ico { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; display: inline-flex; align-items: center; justify-content: center;
+  font-weight: var(--fw-bold, 700); font-size: 12px; flex: none; }
+.h9-engine .t { flex: 1 1 360px; min-width: 0; }
+.h9-engine .t b { font-weight: var(--fw-semibold); }
+.h9-engine .t .first { font-family: var(--font-mono); font-size: var(--ts-xs); }
+.h9-engine .btn { background: transparent; border-color: #fff; color: #fff; }
+.h9-engine .btn.solid { background: #fff; color: #7f1d1d; font-weight: var(--fw-semibold); }
+.shell.h9-stopped { grid-template-rows: var(--h-titlebar) auto 1fr; }
+.shell.with-tabs.h9-stopped { grid-template-rows: var(--h-titlebar) var(--h-tabbar) auto 1fr; }
+.shell.h9-stopped > .h9-engine { grid-column: 1 / 3; }
+.h9-frozen { opacity: .5; pointer-events: none; }
+
+/* ---------- recovery notice: one line under the tab bar, shown once ---------- */
+.h9-recover { display: flex; align-items: center; gap: var(--sp-3); padding: 6px var(--sp-4); background: var(--accent-weak);
+  border-bottom: 1px solid var(--accent); font-size: var(--ts-sm); }
+.h9-recover .ico { color: var(--accent); flex: none; }
+.h9-recover .t { flex: 1 1 auto; min-width: 0; }
+.h9-recover.left { background: var(--state-paused-weak); border-bottom-color: var(--warn); }
+.h9-recover.left .ico { color: var(--warn); }
+.ek.recov { color: var(--accent); border-color: var(--accent); }
+
+/* ---------- About dialog ---------- */
+.h9-about-head { display: flex; align-items: center; gap: var(--sp-4); }
+.h9-logo { width: 56px; height: 56px; border-radius: 12px; background: var(--accent); color: var(--text-on-accent); display: inline-flex;
+  align-items: center; justify-content: center; font-weight: 700; font-size: 20px; letter-spacing: .02em; flex: none; }
+.h9-facts { display: grid; grid-template-columns: 96px 1fr; gap: 4px var(--sp-4); font-size: var(--ts-sm); margin: 0; }
+.h9-facts dt { color: var(--text-faint); }
+.h9-facts dd { margin: 0; font-family: var(--font-mono); min-width: 0; overflow-wrap: anywhere; }
+.h9-folders { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r-md); }
+.h9-folder { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); }
+.h9-folder:last-child { border-bottom: 0; }
+.h9-folder .nm { font-size: var(--ts-sm); font-weight: var(--fw-semibold); }
+.h9-folder .pa { font-family: var(--font-mono); font-size: var(--ts-xs); color: var(--text-muted); overflow-wrap: anywhere; }
+.h9-menu { position: static; min-width: 240px; padding: var(--sp-1); }
+
+/* ---------- shortcut sheet (F1) ---------- */
+.h9-sheet { width: 760px; }
+.h9-keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4) var(--sp-6); }
+.h9-kgroup { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.h9-kgroup h3 { font-size: var(--ts-xs); color: var(--text-faint); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 4px; }
+.h9-krow { display: flex; align-items: center; gap: var(--sp-3); min-height: 28px; font-size: var(--ts-sm); border-bottom: 1px solid var(--border); }
+.h9-krow .what { flex: 1 1 auto; min-width: 0; }
+.h9-krow .note { color: var(--text-faint); font-size: var(--ts-xs); }
+.h9-key { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 22px; padding: 0 6px; border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong); border-bottom-width: 2px; background: var(--bg-raised); font-family: var(--font-mono); font-size: var(--ts-xs);
+  color: var(--text); white-space: nowrap; }
+.h9-combo { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; color: var(--text-faint); font-size: var(--ts-xs); }
+
+/* ---------- focus ring: 2 px accent line, 1 px gap, on every control ----------
+   Iced: a border of 2 px in --focus drawn by the widget's focused style; the gap
+   is the widget's own padding. Shown only for keyboard focus, never for a click. */
+.h9-ring { outline: 2px solid var(--focus); outline-offset: 1px; }
+.h9-ring.in { outline-offset: -2px; }
+.h9-focusable .btn:focus-visible, .h9-focusable .chip:focus-visible, .h9-focusable .switch:focus-visible,
+.h9-focusable .h9-errcount:focus-visible, .h9-focusable .ftab:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.h9-focusable .input:focus-visible, .h9-focusable .select:focus-visible, .h9-focusable .textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-color: var(--focus); }
+.h9-focusable .tab:focus-visible, .h9-focusable .list-item:focus-visible, .h9-focusable .nav-item:focus-visible,
+.h9-focusable .kcard:focus-visible, .h9-focusable .h9-erow:focus-visible, .h9-focusable tr:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.h9-order { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--accent);
+  color: var(--text-on-accent); font-size: 10px; font-weight: 700; flex: none; }
+.h9-trap { border: 1px dashed var(--accent); border-radius: var(--r-lg); padding: var(--sp-2); }
+.h9-part { display: flex; flex-direction: column; gap: var(--sp-2); align-items: flex-start; min-width: 0; }
+.h9-part .lb { font-size: var(--ts-xs); color: var(--text-faint); }
+
+/* ---------- jump to an agent (Ctrl+K) ---------- */
+.h9-jump { width: 480px; max-width: 100%; background: var(--bg-surface); border: 1px solid var(--border-strong); border-radius: var(--r-lg); display: flex; flex-direction: column; }
+.h9-jump .ji { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); }
+.h9-jump .ji .input { border: 0; background: transparent; flex: 1; }
+.h9-jump .jr { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-3); height: 36px; font-size: var(--ts-sm); cursor: pointer; }
+.h9-jump .jr.on { background: var(--bg-selected); box-shadow: inset 3px 0 0 var(--accent); }
+.h9-jump .jf { display: flex; gap: var(--sp-3); padding: 6px var(--sp-3); border-top: 1px solid var(--border); font-size: var(--ts-xs); color: var(--text-faint); }
+
+/* ---------- window stills: smallest size, off-screen guard ---------- */
+.h9-screens { display: flex; align-items: flex-end; gap: var(--sp-3); padding: var(--sp-4); position: relative; min-height: 150px; }
+.h9-mon { border: 2px solid var(--border-strong); border-radius: var(--r-md); background: var(--bg-sunken); position: relative; flex: none;
+  display: flex; align-items: flex-end; justify-content: center; font-size: var(--ts-xs); color: var(--text-faint); padding-bottom: 4px; }
+.h9-mon.gone { border-style: dashed; opacity: .55; }
+.h9-win { position: absolute; border: 1px solid var(--accent); background: var(--accent-weak); border-radius: 3px; font-size: 10px; color: var(--text);
+  display: flex; align-items: center; justify-content: center; }
+.h9-win.ghost { border-style: dashed; background: transparent; color: var(--text-faint); border-color: var(--text-faint); }
+.h9-min { border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--bg-surface); display: grid;
+  grid-template-columns: 62px 1fr; grid-template-rows: 14px 1fr 8px; width: 330px; height: 210px; overflow: hidden; font-size: 10px; color: var(--text-faint); }
+.h9-min > * { border: 0 solid var(--border); display: flex; align-items: center; justify-content: center; }
+.h9-min .tb9 { grid-column: 1 / 3; border-bottom-width: 1px; }
+.h9-min .sd9 { border-right-width: 1px; }
+.h9-min .sb9 { grid-column: 1 / 3; border-top-width: 1px; }
+
+/* ---------- stills of the changes to other screens ---------- */
+.h9-find { display: flex; align-items: center; gap: var(--sp-2); padding: 4px var(--sp-3); background: var(--bg-surface); border-bottom: 1px solid var(--border); font-size: var(--ts-sm); }
+.h9-find .input { height: 26px; width: 220px; font-family: var(--font-mono); font-size: var(--ts-sm); }
+.h9-term { background: var(--bg-sunken); color: var(--term-fg, #c9d1d9); font-family: var(--font-mono); font-size: var(--ts-sm); line-height: 1.5; padding: var(--sp-2) var(--sp-3); white-space: pre-wrap; }
+.h9-term mark { background: #4a3a10; color: #fff3c4; }
+.h9-term mark.cur { background: var(--accent); color: var(--text-on-accent); }
+.h9-skrow { display: flex; flex-direction: column; gap: 4px; padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); border-left: 3px solid transparent; }
+.h9-skrow.selected { background: var(--bg-selected); border-left-color: var(--accent); }
+.h9-skrow.off { border-left-color: var(--text-faint); }
+.h9-skrow.off .nm { color: var(--text-muted); }
+.h9-skrow .nm { font-family: var(--font-mono); font-size: var(--ts-sm); font-weight: var(--fw-semibold); }
+.mtag.h9-notloaded { color: var(--text-muted); border-style: dashed; }
+.h9-hand { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-4); min-height: 38px; font-size: var(--ts-sm);
+  border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--bg-surface); }
+.h9-hand.out { border-style: dashed; border-color: var(--warn); }
+.h9-hand.fresh { border-color: var(--ok); }
+.h9-depbox { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: var(--h-control); padding: 3px 6px; border: 1px solid var(--border-strong);
+  border-radius: var(--r-md); background: var(--bg-raised); }
+.h9-depchip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 6px; border-radius: var(--r-sm); border: 1px solid var(--border-strong);
+  font-family: var(--font-mono); font-size: var(--ts-xs); background: var(--bg-surface); }
+.h9-depchip.open { border-color: var(--warn); color: var(--warn); }
+.h9-depchip .x { color: var(--text-faint); cursor: pointer; }
+.h9-proof { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--r-sm); font-size: var(--ts-xs);
+  border: 1px solid var(--ok); color: var(--ok); white-space: nowrap; }
+.h9-proof.none { border-color: var(--warn); color: var(--warn); border-style: dashed; }
+.h9-notsent { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--danger); background: var(--danger-weak);
+  border-radius: var(--r-md); font-size: var(--ts-sm); }

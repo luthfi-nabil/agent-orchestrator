@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Welcome — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  .welcome { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: var(--sp-8); }
+  .welcome-inner { width: 760px; max-width: 100%; display: flex; flex-direction: column; gap: var(--sp-6); }
+  .hero { display: flex; align-items: center; gap: var(--sp-4); }
+  .hero .brand-mark { width: 44px; height: 44px; font-size: 16px; border-radius: var(--r-lg); }
+  .hero h1 { font-size: var(--ts-2xl); }
+  .cols { display: grid; grid-template-columns: 1.4fr 1fr; gap: var(--sp-4); }
+  .recent-item { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); cursor: pointer; }
+  .recent-item:last-child { border-bottom: 0; }
+  .recent-item:hover { background: var(--bg-raised); }
+  .check-row { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); }
+  .check-row:last-child { border-bottom: 0; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--danger); }
+  .drop { border: 1px dashed var(--border-strong); border-radius: var(--r-lg); padding: var(--sp-6); display: flex; align-items: center; gap: var(--sp-4); background: var(--bg-surface); }
+</style>
+</head>
+<body>
+<div class="welcome">
+  <div class="welcome-inner">
+    <div class="hero">
+      <span class="brand-mark">AM</span>
+      <div class="col gap-1">
+        <h1>Agent Monitor</h1>
+        <span class="muted">Run and supervise a team of coding agents in one project folder.</span>
+      </div>
+      <span class="grow"></span>
+      <button class="btn ghost sm" data-theme-toggle>◐ Theme</button>
+    </div>
+
+    <div class="drop">
+      <div class="col gap-1 grow">
+        <h2>Open a project folder</h2>
+        <span class="muted small">The app creates <span class="mono">.agentmonitor\</span> inside it (the floor) and starts an orchestrator named <span class="mono">lead</span>.</span>
+      </div>
+      <button class="btn primary lg">Open folder…</button>
+    </div>
+
+    <div class="cols">
+      <div class="panel">
+        <div class="panel-head"><h3>Recent folders</h3><span class="grow"></span><span class="faint xs">4</span></div>
+        <div>
+          <div class="recent-item">
+            <span class="avatar lead">INV</span>
+            <div class="col gap-1 grow">
+              <span>invoice-service</span>
+              <span class="faint xs mono ellipsis">D:\Projects\invoice-service</span>
+            </div>
+            <div class="col gap-1" style="align-items:flex-end">
+              <span class="badge state-active"><span class="dot"></span>3 active</span>
+              <span class="faint xs">7 agents · opened 12 min ago</span>
+            </div>
+          </div>
+          <div class="recent-item">
+            <span class="avatar">MOB</span>
+            <div class="col gap-1 grow">
+              <span>mobile-client</span>
+              <span class="faint xs mono ellipsis">D:\Projects\mobile-client</span>
+            </div>
+            <div class="col gap-1" style="align-items:flex-end">
+              <span class="badge state-idle"><span class="dot"></span>all idle</span>
+              <span class="faint xs">4 agents · yesterday</span>
+            </div>
+          </div>
+          <div class="recent-item">
+            <span class="avatar">DOC</span>
+            <div class="col gap-1 grow">
+              <span>docs-site</span>
+              <span class="faint xs mono ellipsis">C:\Users\me\work\docs-site</span>
+            </div>
+            <div class="col gap-1" style="align-items:flex-end">
+              <span class="badge state-archived"><span class="dot"></span>no agents</span>
+              <span class="faint xs">2 agents archived · 9 Nov</span>
+            </div>
+          </div>
+          <div class="recent-item">
+            <span class="avatar" style="opacity:.5">ETL</span>
+            <div class="col gap-1 grow">
+              <span class="faint">data-pipeline</span>
+              <span class="xs mono ellipsis bad">E:\data-pipeline — folder not found</span>
+            </div>
+            <button class="btn ghost sm">Remove</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3>Provider check</h3><span class="grow"></span><button class="btn ghost sm">Re-check</button></div>
+        <div>
+          <div class="check-row">
+            <span class="ok">●</span>
+            <div class="col gap-1 grow">
+              <span>Claude Code</span>
+              <span class="faint xs mono">claude 2.4.1 · signed in (subscription)</span>
+            </div>
+          </div>
+          <div class="check-row">
+            <span class="warn">●</span>
+            <div class="col gap-1 grow">
+              <span>Antigravity</span>
+              <span class="faint xs">Launch command not set. Agents use the generic adapter: no tokens, cost or context %.</span>
+              <a class="xs" href="#">Set command…</a>
+            </div>
+          </div>
+          <div class="check-row">
+            <span class="ok">●</span>
+            <div class="col gap-1 grow">
+              <span>git</span>
+              <span class="faint xs mono">git 2.47.0 · worktrees available for temps</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row faint xs">
+      <span>No API key is used. Each agent runs your installed CLI in its own terminal.</span>
+      <span class="grow"></span>
+      <span>v0.1.0</span>
+    </div>
+  </div>
+</div>
+
+<div class="mock-note"><span class="close">✕</span><b>S1 Welcome — reviewer notes</b>
+  <ul>
+    <li>Shown when no folder is open. Opening a folder goes to the Floor (<a href="floor.html">floor.html</a>).</li>
+    <li>Recent folders come from <span class="mono">%APPDATA%\AgentMonitor\app.json</span>; counts read from each floor's <span class="mono">fleet.json</span>.</li>
+    <li>Provider check runs at start; a warning does not block opening.</li>
+  </ul>
+</div>
+<script src="mock.js"></script>
+</body>
+</html>

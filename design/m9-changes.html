@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Milestone 9 changes to earlier screens — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m9.css">
+<style>
+  .two { display: grid; grid-template-columns: 300px 1fr; min-height: 0; }
+  .two > .l { border-right: 1px solid var(--border); background: var(--bg-surface); min-width: 0; }
+  .two > .r { padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+  .ptable td { height: 36px; }
+  #removed .table td { white-space: normal; height: auto; padding-top: 8px; padding-bottom: 8px; vertical-align: top; }
+  .h9-frame .answer-box { border-top: 1px solid var(--border); padding: var(--sp-3) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-2); }
+  .qa9 { padding: var(--sp-3) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-2); }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor <span class="faint small" style="font-weight:400">1.0.0</span></span>
+    <span class="vsep"></span><span class="folder-chip">invoice-service</span><span class="grow"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+
+  <nav class="sidebar">
+    <div class="nav-label">Screens changed</div>
+    <a class="nav-item" href="agent-detail.html"><span class="glyph">▣</span><span class="grow">Agent detail</span></a>
+    <a class="nav-item" href="providers.html"><span class="glyph">⚙</span><span class="grow">Providers</span></a>
+    <a class="nav-item" href="board.html"><span class="glyph">☰</span><span class="grow">Board</span></a>
+    <a class="nav-item" href="ask-me.html"><span class="glyph">?</span><span class="grow">Ask me</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#skills"><span class="grow">1 · Skills tab</span></a>
+    <a class="nav-item" href="#find"><span class="grow">2 · Terminal header: Find</span></a>
+    <a class="nav-item" href="#handoff"><span class="grow">3 · Handoff order, archive</span></a>
+    <a class="nav-item" href="#providers"><span class="grow">4 · Providers</span></a>
+    <a class="nav-item" href="#board"><span class="grow">5 · Board</span></a>
+    <a class="nav-item" href="#askme"><span class="grow">6 · Ask me</span></a>
+    <a class="nav-item" href="#removed"><span class="grow">7 · Removed from the mockups</span></a>
+    <div class="sidebar-foot">Milestone 9 · <a href="states.html">states.html</a> · <a href="shortcuts.html">shortcuts.html</a></div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Milestone 9 · changes to earlier screens</h1>
+        <span class="muted small">Still pictures of what changes on Agent detail, Floor, Providers, Board and Ask me (plan-m9.md section 5 and the backlog items of M9-F02 and M9-F06). Card AMN-25. Not clickable. Where an older mockup differs, this page is the one to build from.</span>
+      </div>
+      <span class="grow"></span>
+      <a class="btn" href="states.html">States and errors ↗</a>
+      <a class="btn primary" href="shortcuts.html">Keyboard ↗</a>
+    </div>
+
+    <div class="page-body">
+
+      <!-- ============ 1 SKILLS ============ -->
+      <section class="col gap-3" id="skills">
+        <div class="row"><h2>1 · Agent detail · Skills tab</h2><span class="faint xs">agent-detail.html#skills · Q4, Q3, M4-R7, M4-R11 · H5b, H5c</span><span class="muted small">The catalogue is gone. A skill comes from a folder on this PC: type the path or "Browse…".</span></div>
+        <div class="h9-gallery">
+
+          <div class="h9-shot wide"><div class="cap"><b>Installed list and install box</b><span class="muted small">Claude Code agent: skills are loaded, verified</span></div>
+            <div class="h9-frame still"><div class="two">
+              <div class="l">
+                <div class="h9-where">api-dev · Skills · 3 installed <span class="grow"></span><span class="pstat ok">Verified · claude 2.1.4</span></div>
+                <div class="h9-skrow selected"><div class="row"><span class="nm grow">floor-basics</span><span class="mtag app">app</span><span class="mtag lock">locked</span></div><span class="faint xs">How to message, hand off and write memory on this floor.</span></div>
+                <div class="h9-skrow"><div class="row"><span class="nm grow">rust-review</span><span class="mtag folder">folder</span></div><span class="faint xs">Review Rust changes against the house rules.</span><span class="faint xs mono">folder: rust-review-v2</span></div>
+                <div class="h9-skrow"><div class="row"><span class="nm grow">invoice-rules</span><span class="mtag folder">folder</span><span class="mtag load">next start</span></div><span class="faint xs">Tax and rounding rules for invoices.</span></div>
+              </div>
+              <div class="r">
+                <div class="panel"><div class="panel-head"><h3 class="grow">Install a skill from a folder</h3></div>
+                  <div class="panel-body col gap-3">
+                    <div class="field"><label>Skill folder</label>
+                      <div class="row"><input class="input grow mono" value="D:\skills\sql-migrations" readonly><button class="btn">Browse…</button></div>
+                      <span class="hint">A folder with a SKILL.md that has a name and a description. It is copied into api-dev's own skills folder; your folder is not changed.</span></div>
+                    <div class="callout info"><span>✓</span><div class="col gap-1"><span><b class="mono">sql-migrations</b> · "Write and check SQL migrations." · 4 files, 12 KB</span><span class="faint xs">The name comes from SKILL.md, not from the folder name.</span></div></div>
+                    <div class="row"><span class="faint xs grow">Copied to .agentmonitor\agents\api-dev\.claude\skills\sql-migrations\ · loads at the next start or clear</span><button class="btn primary">Install</button></div>
+                  </div></div>
+                <span class="note muted small">Left as in milestone 4: the details pane of the selected skill, "Update from source", Remove with confirm.</span>
+              </div>
+            </div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Row state "not loaded by this CLI"</b><span class="muted small">the agent's CLI was found not to read skills; rows copied earlier stay and can be removed</span></div>
+            <div class="h9-frame still">
+              <div class="h9-where">qa · Skills · 2 copied, 0 loaded <span class="grow"></span><span class="pstat none">Not supported · opencode 0.9.2</span></div>
+              <div class="h9-skrow off"><div class="row"><span class="nm grow">floor-basics</span><span class="mtag app">app</span><span class="mtag h9-notloaded">not loaded by this CLI</span></div><span class="faint xs">How to message, hand off and write memory on this floor.</span></div>
+              <div class="h9-skrow off"><div class="row"><span class="nm grow">test-plan</span><span class="mtag folder">folder</span><span class="mtag h9-notloaded">not loaded by this CLI</span><button class="btn ghost sm danger">Remove</button></div><span class="faint xs">Write a test plan from acceptance criteria.</span></div>
+            </div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Install off, with its reason</b></div>
+            <div class="h9-frame still pad">
+              <div class="callout warn"><span>!</span><span><b>OpenCode does not load skills from the agent folder.</b> Install is off for qa. Checked with opencode 0.9.2 on 18 Nov 2026 (docs\spike-skills-providers.md). <a href="#">Provider settings</a></span></div>
+              <div class="field"><label class="faint">Skill folder</label><div class="row"><input class="input grow mono" disabled placeholder="Install is off for this provider"><button class="btn" disabled>Browse…</button><button class="btn primary" disabled>Install</button></div></div>
+            </div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Unverified provider</b><span class="muted small">could not be run on this PC: install stays on, with a warning and the date</span></div>
+            <div class="h9-frame still pad">
+              <div class="h9-where" style="border:1px solid var(--border);border-radius:var(--r-md)">reviewer · Skills · 1 installed <span class="grow"></span><span class="pstat warn">Unverified · checked 18 Nov 2026</span></div>
+              <div class="callout"><span>?</span><span>It is not known whether <b>Codex</b> reads skills from <span class="mono">.claude\skills</span>: the CLI could not be run (not logged in). Skills are copied; they may not be used.</span></div>
+            </div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Custom provider with no skills folder set</b></div>
+            <div class="h9-frame still pad">
+              <div class="callout"><span>i</span><span>The <b>custom</b> provider has no skills folder. Set one in <a href="#">Provider settings</a> to install skills for its agents.</span></div>
+            </div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Errors under the folder field</b><span class="faint xs">M4-R7</span></div>
+            <div class="h9-frame still pad">
+              <div class="field"><div class="row"><input class="input grow mono invalid" value="D:\skills\Rust Review!" readonly><button class="btn">Browse…</button></div><span class="error-text">The name in SKILL.md is "Rust Review!". A skill name has lowercase letters, digits and hyphens only, 64 at most. Change <span class="mono">name:</span> in SKILL.md.</span></div>
+              <div class="field"><div class="row"><input class="input grow mono invalid" value="D:\skills\notes" readonly><button class="btn">Browse…</button></div><span class="error-text">This folder has no SKILL.md.</span></div>
+              <div class="field"><div class="row"><input class="input grow mono invalid" value="D:\skills\floor-basics" readonly><button class="btn">Browse…</button></div><span class="error-text">"floor-basics" is the app's own skill and cannot be replaced.</span></div>
+              <div class="field"><div class="row"><input class="input grow mono" value="D:\skills\rust-review-v3" readonly><button class="btn">Browse…</button></div><span class="hint" style="color:var(--warn)">api-dev already has "rust-review" (from the folder rust-review-v2). Install replaces it.</span></div>
+            </div></div>
+        </div>
+        <ul class="h9-rules">
+          <li><b>Removed:</b> the "From the catalogue" tab, the library list, "other agents on this floor", the <span class="mtag cat">catalogue</span> source tag. Sources left: <span class="mtag app">app</span> and <span class="mtag folder">folder</span>.</li>
+          <li><b>The name is the one in SKILL.md</b> everywhere (list, details, confirm dialogs, log). The folder name shows as a small grey line only when it differs.</li>
+          <li><b>The app skill is locked in the engine too:</b> Remove is off with the reason "the app's own skill"; a remove request for it is refused with an error (<span class="mono">skills.locked</span>).</li>
+          <li><b>The header mark</b> is the provider's skills status from Provider settings: Verified (CLI version), Unverified (date of the check), Not supported.</li>
+        </ul>
+      </section>
+
+      <!-- ============ 2 FIND ============ -->
+      <section class="col gap-3" id="find">
+        <div class="row"><h2>2 · Terminal header: "Find"</h2><span class="faint xs">agent-detail.html, floor.html, the live terminal drawer · M5-R7</span><span class="muted small">Every terminal header has the same button, in the same place.</span></div>
+        <div class="h9-gallery">
+          <div class="h9-shot"><div class="cap"><b>Header with Find</b><span class="muted small">Agent detail, Floor lower pane and the ▣ drawer</span></div>
+            <div class="h9-frame still">
+              <div class="term-bar"><b>api-dev</b><span class="faint">claude · 132 × 34</span><span class="grow"></span><button class="btn ghost sm">Find <span class="kbd">Ctrl Shift F</span></button><button class="btn ghost sm">Copy</button><button class="btn ghost sm">⤢</button></div>
+              <div class="h9-term">● Running cargo test --workspace
+  test queue::fifo_order ... ok
+  test queue::pause_resume ... ok</div>
+            </div></div>
+          <div class="h9-shot"><div class="cap"><b>Find bar open</b><span class="muted small">under the header; Enter next, Shift+Enter previous, Esc closes and gives the keys back to the CLI</span></div>
+            <div class="h9-frame still">
+              <div class="term-bar"><b>api-dev</b><span class="faint">claude · 132 × 34</span><span class="grow"></span><button class="btn ghost sm h9-ring">Find <span class="kbd">Ctrl Shift F</span></button><button class="btn ghost sm">Copy</button><button class="btn ghost sm">⤢</button></div>
+              <div class="h9-find"><input class="input" value="queue::" readonly><span class="faint xs">2 of 5</span><button class="btn ghost sm">▲</button><button class="btn ghost sm">▼</button><span class="grow"></span><span class="faint xs">searches the 5,000 lines kept</span><button class="btn ghost sm">✕</button></div>
+              <div class="h9-term">● Running cargo test --workspace
+  test <mark>queue::</mark>fifo_order ... ok
+  test <mark class="cur">queue::</mark>pause_resume ... ok</div>
+            </div></div>
+          <div class="h9-shot"><div class="cap"><b>No match</b></div>
+            <div class="h9-frame still"><div class="h9-find"><input class="input invalid" value="zebra" readonly><span class="faint xs" style="color:var(--danger)">0 of 0</span><button class="btn ghost sm" disabled>▲</button><button class="btn ghost sm" disabled>▼</button><span class="grow"></span><button class="btn ghost sm">✕</button></div></div></div>
+        </div>
+      </section>
+
+      <!-- ============ 3 HANDOFF ============ -->
+      <section class="col gap-3" id="handoff">
+        <div class="row"><h2>3 · Memory tab: handoff order and the archive view</h2><span class="faint xs">agent-detail.html#memory · M4-R17, M4-R12</span><span class="muted small">handoff.md is listed in time order, oldest first, like memory.md. The oldest carries the tag, because it is the one that moves out.</span></div>
+        <div class="h9-gallery">
+          <div class="h9-shot"><div class="cap"><b>handoff.md · 12 of 12 sections</b><span class="muted small">order by <span class="mono">_touched_</span>, oldest at the top</span></div>
+            <div class="h9-frame still pad">
+              <div class="row faint xs"><span class="grow">Oldest first · the top one moves out when a 13th is written</span><span>12 of 12</span></div>
+              <div class="h9-hand out"><span class="chev faint">▸</span><span class="mono small">INV-1</span><span class="grow">Repo setup</span><span class="mtag out">moves out next</span><span class="faint xs">8 Nov 18:30</span></div>
+              <div class="h9-hand"><span class="chev faint">▸</span><span class="mono small">INV-2</span><span class="grow">CI pipeline</span><span class="faint xs">9 Nov 17:41</span></div>
+              <div class="h9-hand"><span class="chev faint">▸</span><span class="mono small">INV-3</span><span class="grow">Config loading</span><span class="faint xs">11 Nov 08:58</span></div>
+              <span class="faint xs" style="align-self:center">… 8 more …</span>
+              <div class="h9-hand fresh"><span class="chev faint">▸</span><span class="mono small">INV-15</span><span class="grow">Retry logic</span><span class="mtag new">newest</span><span class="faint xs">today 13:50</span></div>
+            </div></div>
+          <div class="h9-shot"><div class="cap"><b>Fewer than 12</b><span class="muted small">no tag: nothing moves out yet</span></div>
+            <div class="h9-frame still pad">
+              <div class="row faint xs"><span class="grow">Oldest first · sections move out after the 12th</span><span>3 of 12</span></div>
+              <div class="h9-hand"><span class="chev faint">▸</span><span class="mono small">INV-13</span><span class="grow">Rate limits</span><span class="faint xs">14 Nov 10:02</span></div>
+              <div class="h9-hand"><span class="chev faint">▸</span><span class="mono small">INV-14</span><span class="grow">Retry on 429</span><span class="faint xs">15 Nov 16:20</span></div>
+              <div class="h9-hand fresh"><span class="chev faint">▸</span><span class="mono small">INV-15</span><span class="grow">Retry logic</span><span class="mtag new">newest</span><span class="faint xs">today 13:50</span></div>
+            </div>
+            <ul class="h9-rules">
+              <li><b>Tag text</b> is "moves out next" (was "moves out at #13"), the same words as memory.md's "moves next".</li>
+              <li><b>Archive view refreshes itself</b> (M4-R12): when a later move changes memory-archive.md or a raw file while it is shown, the list re-reads and a line says "Updated 14:02: 1 section moved in". No stale index.</li>
+            </ul></div>
+        </div>
+      </section>
+
+      <!-- ============ 4 PROVIDERS ============ -->
+      <section class="col gap-3" id="providers">
+        <div class="row"><h2>4 · Providers</h2><span class="faint xs">providers.html · Q3, M2-R8 · H5c, H5d</span><span class="muted small">A skills folder per provider with its checked state; the custom provider's mid-turn settings can be edited; one line under "Allow API keys".</span></div>
+        <div class="h9-gallery">
+
+          <div class="h9-shot wide"><div class="cap"><b>Table: new "Skills" column</b></div>
+            <div class="h9-frame still">
+              <table class="table ptable"><thead><tr><th>Provider</th><th>Command</th><th>Login</th><th>Mid-turn text</th><th>Skills folder</th><th>Skills</th></tr></thead><tbody>
+                <tr><td><b>Claude Code</b></td><td class="mono small">claude</td><td><span class="pstat ok">logged in</span></td><td class="small">join</td><td class="mono small">.claude\skills</td><td><span class="pstat ok">Verified · 2.1.4 · 18 Nov</span></td></tr>
+                <tr><td><b>Antigravity</b></td><td class="mono small">agy</td><td><span class="pstat ok">logged in</span></td><td class="small">join · Alt+M</td><td class="mono small">.agent\skills</td><td><span class="pstat ok">Verified · 1.4.0 · 18 Nov</span></td></tr>
+                <tr><td><b>OpenCode</b></td><td class="mono small">opencode</td><td><span class="pstat ok">logged in</span></td><td class="small">interrupt</td><td class="faint small">none</td><td><span class="pstat none">Not supported · 0.9.2 · 18 Nov</span></td></tr>
+                <tr><td><b>Gemini CLI</b></td><td class="mono small">gemini</td><td><span class="pstat bad">not logged in</span></td><td class="small">interrupt</td><td class="mono small">.claude\skills</td><td><span class="pstat warn">Unverified · checked 18 Nov</span></td></tr>
+                <tr><td><b>Codex</b></td><td class="mono small">codex</td><td><span class="pstat none">not installed</span></td><td class="small">interrupt</td><td class="mono small">.claude\skills</td><td><span class="pstat warn">Unverified · not run</span></td></tr>
+                <tr class="selected"><td><b>Custom</b></td><td class="mono small">my-agent</td><td><span class="pstat warn">unverified</span></td><td class="small">interrupt</td><td class="faint small">not set</td><td><span class="pstat none">Off · no folder set</span></td></tr>
+              </tbody></table>
+            </div><span class="note">Folder names and versions for the other CLIs are samples until spike M9-B08 records the real ones.</span></div>
+
+          <div class="h9-shot"><div class="cap"><b>Panel "Skills folder" · verified</b></div>
+            <div class="h9-frame still"><div class="panel" style="border:0;border-radius:0">
+              <div class="panel-head"><h3 class="grow">Skills folder</h3><span class="pstat ok">Verified</span></div>
+              <div class="panel-body col gap-3">
+                <div class="field"><label>Folder inside the agent's folder</label><div class="row"><input class="input grow mono" value=".claude\skills" readonly><button class="btn sm">Reset</button></div>
+                  <span class="hint">Skills are installed to <span class="mono">agents\&lt;id&gt;\.claude\skills\&lt;name&gt;\</span>. Change it only when a CLI update moves where it reads skills.</span></div>
+                <dl class="kv"><dt>Checked with</dt><dd class="mono">claude 2.1.4</dd><dt>On</dt><dd>18 Nov 2026</dd><dt>How</dt><dd>A real agent repeated a marker that exists only in a test skill.</dd></dl>
+              </div></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Unverified</b><span class="muted small">the CLI could not be run</span></div>
+            <div class="h9-frame still"><div class="panel" style="border:0;border-radius:0">
+              <div class="panel-head"><h3 class="grow">Skills folder</h3><span class="pstat warn">Unverified</span></div>
+              <div class="panel-body col gap-3">
+                <div class="field"><label>Folder inside the agent's folder</label><div class="row"><input class="input grow mono" value=".claude\skills" readonly><button class="btn sm">Reset</button></div></div>
+                <div class="callout"><span>?</span><span>Not checked: Gemini CLI is not logged in on this PC (18 Nov 2026). Skills are copied to this folder; whether the CLI reads them is not known.</span></div>
+              </div></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Not supported</b></div>
+            <div class="h9-frame still"><div class="panel" style="border:0;border-radius:0">
+              <div class="panel-head"><h3 class="grow">Skills folder</h3><span class="pstat none">Not supported</span></div>
+              <div class="panel-body col gap-3">
+                <div class="field"><label class="faint">Folder inside the agent's folder</label><div class="row"><input class="input grow mono" placeholder="none" readonly><button class="btn sm">Set a folder…</button></div></div>
+                <div class="callout warn"><span>!</span><span>opencode 0.9.2 does not load skills from the agent folder (checked 18 Nov 2026). Install is off for its 2 agents. The app never writes into your working folder.</span></div>
+              </div></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Edited by you</b><span class="muted small">a changed folder is unverified until the next check</span></div>
+            <div class="h9-frame still"><div class="panel" style="border:0;border-radius:0">
+              <div class="panel-head"><h3 class="grow">Skills folder</h3><span class="pstat warn">Unverified · changed by you</span></div>
+              <div class="panel-body col gap-3">
+                <div class="field"><label>Folder inside the agent's folder</label><div class="row"><input class="input grow mono invalid" value="..\shared\skills" readonly><button class="btn sm">Reset</button></div><span class="error-text">The folder must be inside the agent's folder: no "..", no drive letter.</span></div>
+              </div></div></div></div>
+
+          <div class="h9-shot wide"><div class="cap"><b>Custom provider · "During a turn (Steer)" can be edited</b><span class="faint xs">H5d</span><span class="muted small">both controls were read only for <span class="mono">custom</span>; saved to app.json, used by the next Steer with no restart</span></div>
+            <div class="h9-frame still"><div class="panel" style="border:0;border-radius:0">
+              <div class="panel-head"><h3 class="grow">During a turn (Steer) · Custom</h3><span class="pstat warn">Unverified · your setting</span></div>
+              <div class="panel-body col gap-3">
+                <div class="field"><span class="label">Text typed during a turn</span>
+                  <div class="seg" style="align-self:flex-start"><button class="on">Join the running turn</button><button>Interrupt first</button></div>
+                  <span class="hint">Join: the text is typed while the CLI works. Pick it only if your CLI takes typed input mid-turn. Interrupt first (the default) sends Esc, waits for the prompt, then types.</span></div>
+                <div class="grid-2">
+                  <div class="field"><label>Key after Enter</label><div class="row"><input class="input mono" value="Alt+M" readonly><button class="btn sm">Record…</button><button class="btn sm ghost">Clear</button></div><span class="hint">Sent after Enter when the CLI needs a second key to take the text. Empty = none.</span></div>
+                  <div class="field"><label>Applies to</label><div class="seg" style="align-self:flex-start"><button class="on">my-agent</button><button>other-cli</button></div><span class="hint">Each custom command keeps its own two values.</span></div>
+                </div>
+                <div class="row"><span class="faint xs grow">Saved · used from the next Steer</span><button class="btn sm">Test with a throwaway agent</button><button class="btn sm primary">Save</button></div>
+              </div></div></div></div>
+
+          <div class="h9-shot wide"><div class="cap"><b>One line under "Allow API keys"</b><span class="faint xs">M2-R8</span></div>
+            <div class="h9-frame still pad">
+              <div class="row"><span class="switch"></span><div class="col grow" style="gap:1px"><span class="label">Allow API keys for this provider</span>
+                <span class="hint">Off: API key variables are removed before the CLI starts, so it uses your subscription login.</span>
+                <span class="hint" style="color:var(--warn)">This applies to every agent on this provider and overrides the same switch on an agent.</span></div></div>
+              <div class="row"><span class="switch on"></span><div class="col grow" style="gap:1px"><span class="label">Allow API keys for this provider</span>
+                <span class="hint" style="color:var(--warn)">On for all 3 Claude Code agents, whatever each agent's own switch says. Usage may be billed to the key, not your subscription.</span></div></div>
+            </div></div>
+        </div>
+      </section>
+
+      <!-- ============ 5 BOARD ============ -->
+      <section class="col gap-3" id="board">
+        <div class="row"><h2>5 · Board: column choice and dependencies</h2><span class="faint xs">board.html · M3-R11, OQ8</span></div>
+        <div class="h9-gallery">
+          <div class="h9-shot"><div class="cap"><b>New card · column choice</b><span class="muted small">preset to the column whose "＋" was pressed, else To do</span></div>
+            <div class="h9-frame still"><div class="dialog">
+              <div class="dialog-head"><h2 class="grow">New card</h2><span class="faint small">Key <b class="mono">INV-21</b> · given by the app on save</span></div>
+              <div class="dialog-body">
+                <div class="field"><label>Title</label><input class="input" value="Add retry to the PDF export" readonly></div>
+                <div class="field"><label>Column</label><div class="seg" style="align-self:flex-start"><button class="on">To do</button><button>Doing</button><button>Blocked</button><button>Done</button></div></div>
+                <div class="grid-2"><div class="field"><label>Assignee</label><select class="select"><option>api-dev</option></select></div><div class="field"><label>Priority</label><select class="select"><option>P2</option></select></div></div>
+                <div class="field"><label>Depends on</label><div class="h9-depbox"><span class="h9-depchip open">⛓ INV-16 <span class="x">✕</span></span><span class="faint small">Add a card key…</span></div></div>
+              </div>
+              <div class="dialog-foot"><span class="grow"></span><button class="btn">Cancel</button><button class="btn primary">Create card</button></div>
+            </div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>New card in "Doing" or "Blocked"</b><span class="muted small">what each column asks for</span></div>
+            <div class="h9-frame still pad">
+              <div class="field"><label>Column</label><div class="seg" style="align-self:flex-start"><button>To do</button><button class="on">Doing</button><button>Blocked</button><button>Done</button></div><span class="error-text">A card in Doing needs an assignee.</span></div>
+              <div class="field"><label>Column</label><div class="seg" style="align-self:flex-start"><button>To do</button><button>Doing</button><button class="on">Blocked</button><button>Done</button></div><span class="hint">A card you put in Blocked has no question on it. The assignee is told with a note.</span></div>
+            </div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Edit card · dependencies</b><span class="muted small">in the card's detail pane; type a key or pick from the list</span></div>
+            <div class="h9-frame still pad">
+              <div class="field"><label>Depends on</label>
+                <div class="h9-depbox h9-ring" style="border-color:var(--focus)"><span class="h9-depchip">⛓ INV-12 · done <span class="x">✕</span></span><span class="h9-depchip open">⛓ INV-16 · doing <span class="x">✕</span></span><span class="mono small">INV-1</span></div>
+                <div class="menu h9-menu" style="align-self:flex-start">
+                  <div class="mi" style="background:var(--bg-raised)"><span class="mono">INV-17</span><span class="grow">PDF export</span><span class="faint xs">todo</span></div>
+                  <div class="mi"><span class="mono">INV-18</span><span class="grow">Email templates</span><span class="faint xs">doing</span></div>
+                  <div class="mi disabled"><span class="mono">INV-15</span><span class="grow">this card</span></div>
+                </div>
+                <span class="hint">Amber = not done yet. Saved to <span class="mono">deps</span> in tasks.json at once.</span></div>
+            </div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Refused dependencies</b></div>
+            <div class="h9-frame still pad">
+              <div class="field"><div class="h9-depbox" style="border-color:var(--danger)"><span class="mono small">INV-99</span></div><span class="error-text">There is no card INV-99.</span></div>
+              <div class="field"><div class="h9-depbox" style="border-color:var(--danger)"><span class="mono small">INV-20</span></div><span class="error-text">INV-20 already depends on this card (INV-15). Two cards cannot wait for each other.</span></div>
+            </div></div>
+        </div>
+      </section>
+
+      <!-- ============ 6 ASK ME ============ -->
+      <section class="col gap-3" id="askme">
+        <div class="row"><h2>6 · Ask me: sender, proof label, "not sent"</h2><span class="faint xs">ask-me.html · M3-R5, M3-R6, M3-R7, M3-R11</span></div>
+        <div class="h9-gallery">
+          <div class="h9-shot"><div class="cap"><b>Question head: sender and question id</b></div>
+            <div class="h9-frame still"><div class="qa9">
+              <div class="qa-hd"><span class="who"><span class="avatar">AD</span><b style="color:var(--text)">api-dev</b></span><span>asked · today 13:12</span><span class="grow"></span><span class="tag">INV-15</span><span class="h9-code" title="The answer is tied to this id, not to its place in the list">q-2</span></div>
+              <div class="md"><p>Should a failed payment be retried 3 or 5 times before the invoice is marked failed?</p></div>
+            </div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Answer sent: proof label</b><span class="muted small">how the app knows the agent received it</span></div>
+            <div class="h9-frame still"><div class="qa9">
+              <div class="qa-hd"><b style="color:var(--text)">Your answer</b><span>· to api-dev · today 13:20</span><span class="grow"></span><span class="qstate delivered">delivered</span><span class="h9-proof">proof: hook</span></div>
+              <div class="md"><p>3 times, then mark it failed.</p></div>
+              <div class="row" style="flex-wrap:wrap"><span class="faint xs">Other labels:</span><span class="h9-proof">proof: screen</span><span class="h9-proof">proof: .ack file</span><span class="h9-proof none">no proof yet</span><span class="qstate queued">queued · api-dev is busy</span></div>
+            </div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Saved but not sent</b><span class="muted small">"Resend" sends the saved answer again; it is never typed twice</span></div>
+            <div class="h9-frame still"><div class="qa9">
+              <div class="qa-hd"><b style="color:var(--text)">Your answer</b><span>· to api-dev · today 13:20</span><span class="grow"></span><span class="qstate failed">not sent</span></div>
+              <div class="md"><p>3 times, then mark it failed.</p></div>
+              <div class="h9-notsent"><span style="color:var(--danger)">!</span><span class="grow">Saved on INV-15, but not sent to api-dev: its queue is full (100 items).</span><button class="btn sm primary">Resend</button><button class="btn sm ghost">Open queue</button></div>
+            </div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>While sending: the text stays</b><span class="faint xs">M3-R7</span><span class="muted small">the box is cleared only after the engine says "saved"</span></div>
+            <div class="h9-frame still">
+              <div class="answer-box"><textarea class="textarea" rows="2" readonly>3 times, then mark it failed.</textarea><div class="row"><span class="faint xs grow">Saving on INV-15…</span><button class="btn primary" disabled>Sending…</button></div></div>
+              <div class="answer-box"><textarea class="textarea" rows="2" readonly>3 times, then mark it failed.</textarea><span class="error-text">Not saved: tasks.json could not be written (Access is denied). Your text is still here.</span><div class="row"><span class="grow"></span><button class="btn primary">Send again</button></div></div>
+            </div></div>
+
+          <div class="h9-shot"><div class="cap"><b>A draft is kept per question</b><span class="muted small">choosing another question and coming back keeps what was typed</span></div>
+            <div class="h9-frame still">
+              <div class="ask-item open selected"><div class="row"><span class="who"><span class="avatar">AD</span>api-dev</span><span class="tag">INV-15</span><span class="grow"></span><span class="mtag load">draft</span></div><span class="subj">Retry count for failed payments</span></div>
+              <div class="ask-item open"><div class="row"><span class="who"><span class="avatar">UD</span>ui-dev</span><span class="tag">INV-18</span><span class="grow"></span><span class="faint xs">12 min</span></div><span class="subj">Colour of the overdue badge</span></div>
+            </div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Rules</b></div>
+            <ul class="h9-rules">
+              <li><b>The answer box is plain text with markdown shown after sending.</b> The Write and Preview tabs are gone (never built).</li>
+              <li><b>"not sent"</b> also counts in the sidebar badge, so it is not missed: <span class="tb fail">! 1</span>.</li>
+              <li><b>An answer to a question that was already answered</b> elsewhere (chat thread) is refused with "already answered at 13:19"; the typed text stays.</li>
+              <li><b>Drafts</b> live in memory until the app closes; they are not written to the floor.</li>
+            </ul></div>
+        </div>
+      </section>
+
+      <!-- ============ 7 REMOVED ============ -->
+      <section class="col gap-3" id="removed">
+        <div class="row"><h2>7 · Removed from the mockups</h2><span class="muted small">Never built, not in version 1 (OQ8, Q4). The older files still draw them: they were left untouched under this job's boundary ("do not edit other milestones' files"). Do not build these.</span></div>
+        <div class="panel"><table class="table"><thead><tr><th>Removed</th><th>Still drawn in</th><th>Use instead</th></tr></thead><tbody>
+          <tr><td class="h9-removed">Skill catalogue: "From the catalogue", library, other agents' skills, <span class="mono">catalogue</span> tag</td><td class="mono small">agent-detail.html#skills · mock-memory.js · index.html (M4 card text, state tags, decisions 12 and 16)</td><td class="small">Section 1 of this page</td></tr>
+          <tr><td class="h9-removed">Raw JSON view of a card</td><td class="mono small">board.html (card detail)</td><td class="small">nothing; "Open folder" in About reaches tasks.json</td></tr>
+          <tr><td class="h9-removed">"tasks.json changed on disk" notice</td><td class="mono small">board.html (scenario button)</td><td class="small">the board re-reads the file without a notice</td></tr>
+          <tr><td class="h9-removed">Write and Preview tabs on the answer box</td><td class="mono small">ask-me.html</td><td class="small">Section 6 of this page</td></tr>
+          <tr><td class="h9-removed">Card history timeline</td><td class="mono small">board.html (card detail)</td><td class="small">Event log filtered to the card key</td></tr>
+          <tr><td class="h9-removed">"moves out at #13" on the 12th handoff section, newest first</td><td class="mono small">agent-detail.html#memory · mock-memory.js</td><td class="small">Section 3 of this page</td></tr>
+          <tr><td class="h9-removed">Sidebar placeholders "Automations M8", "Connections M8"</td><td class="mono small">floor.html and older screens</td><td class="small">automations-states.html section 10</td></tr>
+        </tbody></table></div>
+      </section>
+
+    </div>
+  </main>
+</div>
+<script src="mock.js"></script>
+</body>
+</html>

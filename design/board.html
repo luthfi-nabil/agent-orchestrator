@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Board — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  .board { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .field-grid { display: grid; grid-template-columns: 96px 1fr; gap: var(--sp-2) var(--sp-3); align-items: center; font-size: var(--ts-sm); }
+  .field-grid > .k { color: var(--text-faint); }
+  .field-grid .select, .field-grid .input { height: 28px; font-size: var(--ts-sm); }
+  .title-input { font-size: var(--ts-lg); font-weight: var(--fw-semibold); height: 36px; }
+  .conflict { margin: var(--sp-3) var(--sp-4) 0; }
+  .more-done { width: 100%; }
+  .json { font-family: var(--font-mono); font-size: var(--ts-xs); white-space: pre; background: var(--bg-sunken); color: var(--term-fg);
+    border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3); overflow: auto; }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="grow"></span>
+    <span class="stat"><span style="color:var(--state-active)">●</span><b>3</b> active</span>
+    <span class="stat"><span style="color:var(--state-idle)">●</span><b>2</b> idle</span>
+    <span class="stat"><span style="color:var(--kind-temp)">●</span>temps <b>1/3</b></span>
+    <span class="stat">tokens today <b>354k</b></span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+
+  <nav class="sidebar">
+    <div class="nav-label">Floor</div>
+    <a class="nav-item" href="floor.html"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">7</span></a>
+    <a class="nav-item active" href="board.html"><span class="glyph">☰</span><span class="grow">Board</span><span class="faint xs" id="nav-open">10</span></a>
+    <a class="nav-item" href="plan-board.html"><span class="glyph">¶</span><span class="grow">Plan</span></a>
+    <a class="nav-item" href="ask-me.html"><span class="glyph">?</span><span class="grow">Ask me</span><span class="tb ask" data-ask-count>? 3</span></a>
+    <div class="nav-label">Control</div>
+    <a class="nav-item" href="guardrails.html"><span class="glyph">⛨</span><span class="grow">Guardrails</span></a>
+    <a class="nav-item" href="fleet.html"><span class="glyph">◉</span><span class="grow">Fleet status</span></a>
+    <a class="nav-item" href="event-log.html"><span class="glyph">≡</span><span class="grow">Event log</span></a>
+    <a class="nav-item disabled"><span class="glyph">⏱</span><span class="grow">Automations</span><span class="tag ms">M6</span></a>
+    <a class="nav-item disabled"><span class="glyph">⇄</span><span class="grow">Connections</span><span class="tag ms">M6</span></a>
+    <div class="nav-label">Settings</div>
+    <a class="nav-item" href="providers.html"><span class="glyph">⚙</span><span class="grow">Providers</span><span class="tb fail">! 1</span></a>
+    <div class="sidebar-foot">Floor: <span class="mono">.agentmonitor\</span><br>Ticket prefix <span class="mono">INV</span> <a href="#" id="prefix-edit">edit</a></div>
+  </nav>
+
+  <main class="content">
+    <div class="board">
+      <div class="page-head" style="padding:var(--sp-3) var(--sp-4)">
+        <h1>Board</h1><span class="faint mono xs">tasks.json</span>
+        <span class="grow"></span>
+        <select class="select" id="f-who" style="width:170px;height:28px;font-size:var(--ts-sm)">
+          <option value="">All assignees</option>
+        </select>
+        <input class="input" id="f-q" style="width:200px;height:28px" placeholder="Filter by key or title">
+        <a class="btn" href="plan-board.html" title="Free-text plan written by the orchestrator">¶ Plan</a>
+        <button class="btn primary" id="new-card">+ New card</button>
+      </div>
+      <div id="conflict-slot"></div>
+
+      <div class="with-detail">
+        <div class="main"><div class="kanban" id="kanban"></div></div>
+        <aside class="detail" id="detail"></aside>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="mock-toolbar">
+  <button id="sc-conflict">Show: tasks.json changed on disk</button>
+  <button id="sc-close">Close detail</button>
+</div>
+
+<div class="mock-note"><span class="close">✕</span><b>S5 Board — reviewer notes</b>
+  <ul>
+    <li>Four fixed columns; keys like <span class="mono">INV-12</span> are given by the app, never typed.</li>
+    <li>Click a card for its detail on the right: fields, questions, history, raw JSON.</li>
+    <li>Move a card with ◀ ▶ on hover or the Status list. Moving to <i>done</i> keeps the assignee (history says so).</li>
+    <li>Amber edge + <span class="qflag">? 1</span> = open question; it links to Ask me.</li>
+    <li>Done cards of archived agents and ended temps keep their name, dashed.</li>
+    <li>No drag between columns (Iced has no built-in drag and drop).</li>
+  </ul>
+</div>
+
+<div class="modal-layer" id="new-modal" hidden>
+  <div class="dialog">
+    <div class="dialog-head"><h2 class="grow">New card</h2><span class="faint small">Key <b class="mono" id="next-key">INV-21</b> · assigned by the app on save</span></div>
+    <div class="dialog-body">
+      <div class="field"><label>Title</label><input class="input" id="nc-title" placeholder="What needs doing" value="Email invoices to customers"></div>
+      <div class="grid-2">
+        <div class="field"><label>Assignee</label><select class="select" id="nc-who"><option value="">Unassigned (lead picks)</option></select></div>
+        <div class="field"><label>Priority</label><select class="select" id="nc-prio"><option value="1">P1 · high</option><option value="2" selected>P2 · normal</option><option value="3">P3 · low</option></select></div>
+      </div>
+      <div class="field"><label>Depends on</label><input class="input mono" placeholder="INV-17, INV-12"><span class="hint">Keys of cards that must be done first. Unknown keys are refused.</span></div>
+      <div class="callout info"><span>ⓘ</span><span>The card starts in <b>todo</b>. lead is told about it with a <span class="act note">note</span> message, so it can plan around it.</span></div>
+    </div>
+    <div class="dialog-foot"><span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="nc-save">Create card</button></div>
+  </div>
+</div>
+
+<div class="modal-layer" id="prefix-modal" hidden>
+  <div class="dialog" style="width:440px">
+    <div class="dialog-head"><h2 class="grow">Ticket key prefix</h2></div>
+    <div class="dialog-body">
+      <div class="field"><label>Prefix for this folder</label><input class="input mono" value="INV" maxlength="6" style="width:120px"><span class="hint">2–6 capital letters. Derived from the folder name at first open (invoice-service → INV).</span></div>
+      <div class="callout warn"><span>!</span><span>Only new cards get the new prefix. Existing keys never change, so messages and history that mention them stay valid. The counter continues (next: 21).</span></div>
+    </div>
+    <div class="dialog-foot"><span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" data-close>Save</button></div>
+  </div>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-board-data.js"></script>
+<script>
+  var COLS = [
+    { s: 'todo', name: 'To do' }, { s: 'doing', name: 'Doing' }, { s: 'blocked', name: 'Blocked' }, { s: 'done', name: 'Done' }
+  ];
+  var ORDER = ['todo', 'doing', 'blocked', 'done'];
+  var cards = window.AM_CARDS, A = window.AM_AGENTS;
+  var sel = 'INV-12', extra = {}, nextNum = 21, showAllDone = false, showJson = false;
+
+  function byId(id) { return cards.filter(function (c) { return c.id === id; })[0]; }
+  function openQ(c) { return c.humanQA.filter(function (q) { return !q.a; }).length; }
+  function who(id, big) {
+    if (!id) return '<span class="who none">unassigned</span>';
+    var a = A[id] || { av: id.slice(0, 2).toUpperCase(), cls: '' };
+    return '<span class="who' + (a.gone ? ' gone' : '') + '" title="' + (a.note || a.role || '') + '"><span class="avatar ' + a.cls + '">' + a.av + '</span>' + id +
+      (a.gone && big ? ' <span class="faint">· ' + a.note + '</span>' : '') + '</span>';
+  }
+  function cardHtml(c) {
+    var q = openQ(c), ans = c.humanQA.length - q, i = ORDER.indexOf(c.status);
+    var deps = c.deps.map(function (d) { var o = byId(d); return '<span class="dep' + (o && o.status !== 'done' ? ' open' : '') + '" title="' + (o ? o.title + ' · ' + o.status : '') + '">⛓ ' + d + '</span>'; }).join('');
+    return '<div class="kcard' + (c.status === 'done' ? ' done' : '') + (q ? ' has-ask' : '') + (c.id === sel ? ' selected' : '') + '" data-id="' + c.id + '">' +
+      '<span class="move">' + (i > 0 ? '<button class="btn sm ghost" data-mv="-1" title="Move to ' + ORDER[i - 1] + '">◀</button>' : '') +
+      (i < 3 ? '<button class="btn sm ghost" data-mv="1" title="Move to ' + ORDER[i + 1] + '">▶</button>' : '') + '</span>' +
+      '<div class="row"><span class="key">' + c.id + '</span><span class="prio p' + c.priority + '">P' + c.priority + '</span></div>' +
+      '<div class="title">' + c.title + '</div>' +
+      '<div class="meta">' + who(c.assignee) + '<span class="grow"></span>' + deps +
+      (q ? '<a class="qflag" href="ask-me.html#' + c.id + '" title="Open question: answer on Ask me">? ' + q + '</a>' : '') +
+      (!q && ans ? '<span class="qflag answered" title="' + ans + ' answered question(s)">✓ ' + ans + '</span>' : '') +
+      (c.blockedBy ? '<span class="dep open" title="Blocked by ' + c.blockedBy + '">waiting on dep</span>' : '') + '</div></div>';
+  }
+  function renderBoard() {
+    var f = document.getElementById('f-who').value, t = document.getElementById('f-q').value.toLowerCase();
+    var h = '';
+    COLS.forEach(function (col) {
+      var list = cards.filter(function (c) {
+        return c.status === col.s && (!f || c.assignee === f) && (!t || (c.id + ' ' + c.title).toLowerCase().indexOf(t) >= 0);
+      });
+      var hidden = 0;
+      if (col.s === 'done' && !showAllDone) { hidden = Math.max(0, list.length - 6) + 14; list = list.slice(0, 6); }
+      var asks = col.s === 'blocked' ? cards.filter(function (c) { return c.status === 'blocked' && openQ(c); }).length : 0;
+      h += '<section class="kcol ' + col.s + '"><div class="kcol-head"><span class="sdot s-' + col.s + '"></span>' + col.name +
+        '<span class="faint" style="font-weight:400">' + cards.filter(function (c) { return c.status === col.s; }).length + (col.s === 'done' ? ' + 14 older' : '') + '</span><span class="grow"></span>' +
+        (asks ? '<span class="qflag" title="Cards in this column waiting on your answer">? ' + asks + ' for you</span>' : '') +
+        '</div><div class="kcol-body">' + (list.length ? list.map(cardHtml).join('') : '<div class="faint small" style="padding:8px">No cards</div>') + '</div>' +
+        (hidden ? '<div class="kcol-foot"><button class="btn sm ghost more-done" id="more-done">Show ' + hidden + ' older done cards</button></div>' : '') +
+        (col.s === 'todo' ? '<div class="kcol-foot"><button class="btn sm ghost more-done" data-new>+ Add card</button></div>' : '') +
+        '</section>';
+    });
+    document.getElementById('kanban').innerHTML = h;
+    document.getElementById('nav-open').textContent = cards.filter(function (c) { return c.status !== 'done'; }).length;
+  }
+  function history(c) {
+    var ev = [{ k: '', t: 'Created by ' + c.created.split(' · ')[0], when: c.created.split(' · ')[1] }];
+    if (c.assignee) ev.push({ k: '', t: 'Assigned to <b>' + c.assignee + '</b>', when: c.created.split(' · ')[1] });
+    if (c.status !== 'todo') ev.push({ k: 'st', t: 'todo → doing <span class="faint">by ' + (c.assignee || 'lead') + '</span>', when: '' });
+    c.humanQA.forEach(function (q) {
+      ev.push({ k: 'ask', t: '<b>' + q.from + '</b> asked a question · doing → blocked', when: q.askedAt });
+      if (q.a) { ev.push({ k: 'ans', t: '<b>you</b> answered · sent to ' + q.from + ' (' + q.delivered + ')', when: q.answeredAt });
+                 ev.push({ k: 'st', t: 'blocked → doing <span class="faint">by ' + q.from + '</span>', when: q.answeredAt }); }
+    });
+    if (c.blockedBy) ev.push({ k: 'st', t: 'doing → blocked · ' + c.blockedBy, when: 'yesterday 12:30' });
+    if (c.status === 'done' && !extra[c.id]) ev.push({ k: 'st', t: 'doing → done · assignee <b>' + c.assignee + '</b> kept', when: '' });
+    return ev.concat(extra[c.id] || []).reverse();
+  }
+  function renderDetail() {
+    var d = document.getElementById('detail'), c = byId(sel);
+    if (!c) { d.hidden = true; return; }
+    d.hidden = false;
+    var opts = function (cur) { return '<option value="">Unassigned</option>' + Object.keys(A).map(function (k) {
+      return '<option' + (k === cur ? ' selected' : '') + (A[k].gone && k !== cur ? ' disabled' : '') + ' value="' + k + '">' + k + (A[k].gone ? ' (' + A[k].note + ')' : '') + '</option>'; }).join(''); };
+    var qa = c.humanQA.map(function (q) {
+      return '<div class="qa"><div class="qa-q"><div class="qa-hd">' + who(q.from) + '<span>asked · ' + q.askedAt + '</span><span class="grow"></span>' +
+        (q.a ? '<span class="qflag answered">answered</span>' : '<span class="qflag">open</span>') + '</div>' +
+        '<div class="small">' + q.q.split('\n').filter(Boolean)[0].replace(/^#+\s*/, '').replace(/`/g, '') + '</div></div>' +
+        (q.a ? '<div class="qa-a"><div class="qa-hd"><b style="color:var(--text)">you</b><span>· ' + q.answeredAt + ' · ' + q.delivered + '</span></div><div class="small">' + q.a + '</div></div>'
+             : '<div class="qa-a"><a class="btn sm primary" href="ask-me.html#' + c.id + '">Answer on Ask me →</a></div>') + '</div>';
+    }).join('') || '<span class="faint small">No questions on this card.</span>';
+    var json = JSON.stringify({ id: c.id, title: c.title, status: c.status, assignee: c.assignee, priority: c.priority, deps: c.deps,
+      humanQA: c.humanQA.map(function (q) { return { q: q.q.slice(0, 40) + '…', askedAt: q.askedAt, from: q.from, a: q.a, answeredAt: q.answeredAt }; }) }, null, 2);
+    d.innerHTML =
+      '<div class="detail-head"><span class="mono small faint">' + c.id + '</span><span class="badge ' +
+      ({ todo: 'state-idle', doing: 'state-active', blocked: 'state-paused', done: 'state-active' })[c.status] + '"><span class="dot"></span>' + c.status + '</span>' +
+      '<span class="grow"></span><button class="btn sm ghost" id="json-t">' + (showJson ? 'Hide' : 'Raw') + ' JSON</button><button class="btn sm ghost" id="d-close" title="Close (Esc)">✕</button></div>' +
+      '<div class="detail-body">' +
+      '<input class="input title-input" value="' + c.title.replace(/"/g, '&quot;') + '">' +
+      '<div class="field-grid">' +
+        '<span class="k">Status</span><select class="select" id="d-status">' + ORDER.map(function (s) { return '<option' + (s === c.status ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select>' +
+        '<span class="k">Assignee</span><select class="select" id="d-who">' + opts(c.assignee) + '</select>' +
+        '<span class="k">Priority</span><select class="select">' + [1, 2, 3].map(function (p) { return '<option' + (p === c.priority ? ' selected' : '') + '>P' + p + '</option>'; }).join('') + '</select>' +
+        '<span class="k">Depends on</span><span class="row" style="flex-wrap:wrap">' + (c.deps.map(function (x) { var o = byId(x); return '<a class="tag" href="#" data-goto="' + x + '">' + x + ' · ' + (o ? o.status : '?') + '</a>'; }).join('') || '<span class="faint">none</span>') + '</span>' +
+        '<span class="k">Created</span><span class="muted">' + c.created + '</span>' +
+      '</div>' +
+      (c.status === 'done' && c.assignee && A[c.assignee] && A[c.assignee].gone ? '<div class="callout"><span>ⓘ</span><span>Assigned to <b>' + c.assignee + '</b> (' + A[c.assignee].note + '). Done cards keep their assignee for the record.</span></div>' : '') +
+      '<div class="col gap-2"><span class="section-label">Questions · ' + c.humanQA.length + '</span>' + qa + '</div>' +
+      '<div class="col gap-2"><span class="section-label">History</span><div class="timeline">' + history(c).map(function (e) {
+        return '<div class="tl"><span class="pt ' + e.k + '"></span><span>' + e.t + '</span><span class="when">' + e.when + '</span></div>'; }).join('') + '</div></div>' +
+      (showJson ? '<div class="col gap-2"><span class="section-label">tasks.json entry (read only)</span><div class="json">' + json.replace(/</g, '&lt;') + '</div></div>' : '') +
+      '</div>';
+  }
+  function move(id, to, how) {
+    var c = byId(id), from = c.status; if (from === to) return;
+    c.status = to;
+    (extra[id] = extra[id] || []).push({ k: 'st', t: from + ' → ' + to + ' <span class="faint">by you' + (how ? ' · ' + how : '') + '</span>' +
+      (to === 'done' && c.assignee ? ' · assignee <b>' + c.assignee + '</b> kept' : ''), when: 'just now' });
+    renderBoard(); renderDetail();
+  }
+  function render() { renderBoard(); renderDetail(); }
+
+  // filters
+  var fw = document.getElementById('f-who'), nw = document.getElementById('nc-who');
+  Object.keys(A).forEach(function (k) {
+    fw.insertAdjacentHTML('beforeend', '<option value="' + k + '">' + k + '</option>');
+    if (!A[k].gone) nw.insertAdjacentHTML('beforeend', '<option>' + k + '</option>');
+  });
+  fw.addEventListener('change', renderBoard);
+  document.getElementById('f-q').addEventListener('input', renderBoard);
+
+  document.addEventListener('click', function (e) {
+    var mv = e.target.closest('[data-mv]');
+    if (mv) { var c = byId(mv.closest('.kcard').dataset.id); sel = c.id; move(c.id, ORDER[ORDER.indexOf(c.status) + +mv.dataset.mv], 'arrow'); return; }
+    var kc = e.target.closest('.kcard');
+    if (kc && !e.target.closest('a')) { sel = kc.dataset.id; render(); return; }
+    var g = e.target.closest('[data-goto]');
+    if (g) { e.preventDefault(); sel = g.dataset.goto; render(); return; }
+    if (e.target.closest('#d-close')) { sel = null; render(); return; }
+    if (e.target.closest('#json-t')) { showJson = !showJson; renderDetail(); return; }
+    if (e.target.closest('#more-done')) { showAllDone = true; renderBoard(); return; }
+    if (e.target.closest('#new-card') || e.target.closest('[data-new]')) { document.getElementById('new-modal').hidden = false; return; }
+    if (e.target.closest('#prefix-edit')) { e.preventDefault(); document.getElementById('prefix-modal').hidden = false; return; }
+    if (e.target.closest('[data-close]') || e.target.classList.contains('modal-layer')) { document.querySelectorAll('.modal-layer').forEach(function (m) { m.hidden = true; }); return; }
+    if (e.target.closest('#nc-save')) {
+      var id = 'INV-' + nextNum++;
+      cards.unshift({ id: id, title: document.getElementById('nc-title').value || 'Untitled', status: 'todo', assignee: nw.value || null,
+        priority: +document.getElementById('nc-prio').value, deps: [], humanQA: [], created: 'you · just now' });
+      document.getElementById('next-key').textContent = 'INV-' + nextNum;
+      document.getElementById('new-modal').hidden = true; sel = id; render(); return;
+    }
+    if (e.target.closest('#sc-close')) { sel = null; render(); return; }
+    if (e.target.closest('#sc-conflict')) {
+      document.getElementById('conflict-slot').innerHTML = '<div class="callout warn conflict"><span>!</span><span class="grow">tasks.json changed on disk (lead moved <b>INV-16</b> to done) while you edited <b>INV-15</b>. Both changes are kept: the app takes the file lock, re-reads, then applies yours.</span><button class="btn sm" onclick="this.closest(\'.callout\').remove()">OK</button></div>';
+      byId('INV-16').status = 'done'; (extra['INV-16'] = extra['INV-16'] || []).push({ k: 'st', t: 'doing → done <span class="faint">by lead</span> · assignee <b>temp-7f3a</b> kept', when: 'just now' });
+      renderBoard(); return;
+    }
+  });
+  document.addEventListener('change', function (e) {
+    if (e.target.id === 'd-status') move(sel, e.target.value, 'status list');
+    if (e.target.id === 'd-who') { var c = byId(sel); (extra[sel] = extra[sel] || []).push({ k: '', t: 'Reassigned ' + (c.assignee || 'unassigned') + ' → <b>' + (e.target.value || 'unassigned') + '</b> <span class="faint">by you</span>', when: 'just now' }); c.assignee = e.target.value || null; render(); }
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { sel = null; render(); } });
+  render();
+</script>
+</body>
+</html>

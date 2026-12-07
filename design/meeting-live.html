@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meeting, Realtime — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m10.css">
+<link rel="stylesheet" href="m11.css">
+<style>
+  [hidden] { display: none !important; }
+  .mock-toolbar { flex-wrap: wrap; align-items: center; max-width: 60vw; }
+  .mock-toolbar select { font: 12px var(--font-ui); padding: 3px 6px; border-radius: 4px; border: 1px solid #e6d27a; background: #fffbe6; color: #3a3000; }
+  .page-body { gap: var(--sp-4); padding-bottom: 96px; }
+  .as-panel { height: 600px; flex: none; }
+  .mt-back { color: var(--text-muted); font-size: var(--ts-sm); }
+  #float { position: fixed; right: 28px; top: 150px; z-index: 55; }
+  #float .cap { font: 11px var(--font-ui); color: #3a3000; background: #fffbe6; border: 1px dashed #e6d27a; border-radius: 4px; padding: 3px 6px; margin-bottom: 6px; max-width: 380px; }
+  .other { opacity: .55; }
+</style>
+</head>
+<body>
+<div class="shell with-tabs has-rec" id="shell">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span><span class="grow"></span>
+    <span class="stat"><span style="color:var(--state-active)">●</span><b>3</b> active</span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+  <div id="recslot" style="display:contents"></div>
+  <nav class="sidebar" id="nav"></nav>
+  <main class="content">
+    <div class="page-head" id="head"></div>
+    <div class="page-body" id="body"></div>
+  </main>
+</div>
+
+<div id="float" hidden></div>
+
+<div class="mock-toolbar">
+  <span class="lbl">Scenario:</span>
+  <button class="btn sm on" data-sc="run">▶ Run the meeting</button><button class="btn sm" data-sc="empty">Nothing said yet</button>
+  <button class="btn sm" data-sc="local">Live transcript only</button><button class="btn sm" data-sc="other">On another screen</button>
+  <span class="lbl">Assistant state:</span>
+  <select id="stsel">
+    <option value="">pick…</option><option value="starting">starting</option><option value="listening">listening</option><option value="reading">reading</option>
+    <option value="catching-up">catching up</option><option value="paused">paused</option>
+    <option value="stalled:login">stalled · not logged in</option><option value="stalled:brief">stalled · brief unconfirmed</option><option value="stalled:ended">stalled · stopped</option>
+    <option value="stalled:prompt">stalled · permission prompt</option><option value="stalled:silent">stalled · no answer for 3 min</option><option value="stalled:storm">stalled · guardrails</option>
+    <option value="stalled:limit">stalled · usage limit</option><option value="stalled:backup">usage limit · backup takes over</option>
+  </select>
+  <span class="lbl">Live text note:</span>
+  <select id="ntsel"><option value="">none</option><option value="behind">25 seconds behind</option><option value="skip">a part skipped</option><option value="muted">microphone muted</option></select>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-meetings.js"></script>
+<script src="mock-assist.js"></script>
+<script>
+(function () {
+  var M = amMeet, A = amAssist, $ = function (id) { return document.getElementById(id); };
+  var S, timers = [], held = [], noteOpen = true;
+  function later(ms, f) { timers.push(setTimeout(f, ms)); }
+  function stop() { timers.forEach(clearTimeout); timers = []; }
+  function clone(x) { return JSON.parse(JSON.stringify(x)); }
+
+  function seed(sc) {
+    stop(); held = [];
+    S = { sc: sc, view: sc === 'other' ? 'other' : 'meeting', lines: [], sugs: [], topic: '', ast: 'starting', reason: null, ai: 0, asked: null, behind: 0, skip: null, mutedSince: 0,
+      secs: 716, detached: false, locked: false, level: 85, news: 0 };
+    if (sc === 'local') { S.ast = 'off'; S.ai = 4; S.lines = clone(A.LIVE); S.secs = 806; }
+    if (sc === 'empty') { S.ast = 'listening'; S.secs = 6; }
+    if (sc === 'other') { S.ast = 'listening'; S.lines = clone(A.LIVE); S.sugs = clone(A.SUGS); S.topic = A.TOPICS[2]; S.news = 3; S.secs = 806; }
+    if (sc === 'run') run();
+  }
+  function addSug(s) {
+    if (S.ast === 'paused') { held.push(s); return; }
+    S.sugs.push(clone(s)); if (S.view !== 'meeting') S.news++;
+  }
+  function run() {
+    var L = A.LIVE, G = A.SUGS, T = A.TOPICS, t = 0;
+    function at(ms, f) { t += ms; later(t, function () { f(); render(); }); }
+    function ast(x) { if (S.ast !== 'paused' && S.ast !== 'stalled') S.ast = x; }
+    at(1500, function () { ast('listening'); S.topic = T[0]; });
+    at(1200, function () { S.lines.push(L[0]); });
+    at(2000, function () { S.lines.push(L[1]); ast('reading'); });
+    at(2200, function () { addSug(G[0]); S.topic = T[1]; ast('listening'); S.lines.push(L[2]); });
+    at(2000, function () { S.lines.push(L[3]); ast('reading'); });
+    at(2200, function () { addSug(G[1]); ast('listening'); S.lines.push(L[4]); });
+    at(2000, function () { S.lines.push(L[5]); ast('reading'); });
+    at(2400, function () { addSug(G[2]); addSug(G[3]); S.topic = T[2]; ast('listening'); S.lines.push(L[6]); });
+    at(2000, function () { S.lines.push(L[7]); ast('reading'); });
+    at(2400, function () { addSug(G[4]); S.topic = T[3]; ast('listening'); });
+  }
+
+  function note() {
+    if (!noteOpen) return '';
+    return '<div class="mt-review"><a href="#" data-note-x style="float:right">hide</a><h4>What to look at on this page (reviewer note, not part of the app)</h4><ul>' +
+      '<li>This is the page of a meeting <i>while it records</i> in <b>Realtime</b>. Left: what is being said, a few seconds late. Right: what the assistant tells you about your own work (cards, agents, chat).</li>' +
+      '<li>Press <b>▶ Run the meeting</b> (bottom left) and watch for 20 seconds. Try <b>Pin</b>, <b>Dismiss</b>, <b>Pause suggestions</b>, the <b>Ask the assistant</b> box and <b>Detach</b>.</li>' +
+      '<li>The line under "Now" is the assistant\'s one-line reading of the meeting. Does one line feel right, or do you want more?</li>' +
+      '<li>The assistant <b>only suggests</b>. No button here moves a card or messages an agent, by your decision.</li>' +
+      '<li>Suggestions come in the language being spoken (one sample is in Indonesian). There are no tokens, no cost and no turn count anywhere, by your decision.</li>' +
+      '<li>Use "Assistant state" to see what the page says when the assistant has a problem. The recording never stops because of it.</li>' +
+      '<li>Every state as a still picture: <a href="meeting-live-states.html">meeting-live-states.html</a>. The small window: <a href="overlay.html">overlay.html</a>.</li></ul></div>';
+  }
+  function otherScreen() {
+    return '<div class="mt-review">You are on <b>another screen</b> (here: the Board) while the meeting records. Look at the red bar: the chip <b>"' + (S.news || 'no') + ' new suggestions"</b> counts what arrived since you last looked. ' +
+      'A click on it opens the meeting\'s page. <b>Detach</b> is on the bar too. <a href="#" data-goto>Open the meeting\'s page</a></div>' +
+      '<div class="panel other"><div class="panel-head"><h3>Board</h3><span class="grow"></span><span class="faint xs">any other screen of this folder</span></div><div class="empty"><span class="big">☰</span><span>The Board, Chat, Agents… work as usual while a Realtime meeting runs.</span></div></div>';
+  }
+  function render() {
+    var ask = document.querySelector('[data-askbox]'), val = ask ? ask.value : '', foc = ask && document.activeElement === ask;
+    var off = S.ast === 'off';
+    $('recslot').innerHTML = A.recbar({ title: 'Weekly sync', mode: 'video', source: 'Window: Meet · Weekly sync', secs: S.secs, muted: !!S.mutedSince, news: S.view === 'meeting' ? 0 : S.news, detached: S.detached, locked: S.locked, noassist: off });
+    $('nav').innerHTML = M.sidebar(S.view === 'meeting' ? 'meetings' : 'b', true);
+    M.tabRec('inv', '● ' + M.clock(S.secs));
+    if (S.view !== 'meeting') { $('head').innerHTML = '<h1>Board</h1>'; $('body').innerHTML = otherScreen(); }
+    else {
+      $('head').innerHTML = '<a class="mt-back" href="meetings.html">‹ Meetings</a><h1>Weekly sync</h1>' + M.st({ state: 'recording' }) + '<span class="tag f19">' + (off ? 'Realtime · live transcript only' : 'Realtime') + '</span>' +
+        '<span class="grow"></span><span class="faint small">16 Nov 2026 · 10:00 · video + audio</span>';
+      $('body').innerHTML = note() + A.panel({ lines: S.lines, fresh: S.sc === 'run' ? 1 : 0, behind: S.behind, skip: S.skip, mutedSince: S.mutedSince, ai: S.ai, state: S.ast, reason: S.reason, topic: S.topic, sugs: S.sugs,
+        asked: S.asked, detached: S.detached, locked: S.locked });
+      var sc = document.querySelector('[data-livescroll]'); if (sc) sc.scrollTop = sc.scrollHeight;
+      var nb = document.querySelector('[data-askbox]'); if (nb) { nb.value = val; if (foc) nb.focus(); }
+    }
+    var f = $('float'); f.hidden = !S.detached;
+    if (S.detached) f.innerHTML = '<div class="cap">Reviewer note: a preview of the detached window. In the app it is a separate window above all other apps: see <a href="overlay.html">overlay.html</a>.</div>' +
+      A.overlay({ secs: S.secs, topic: S.topic, sugs: S.sugs.slice().reverse().slice(0, 4), level: S.level, locked: S.locked, hidden: false });
+    Array.prototype.forEach.call(document.querySelectorAll('.mock-toolbar [data-sc]'), function (b) { b.classList.toggle('on', b.getAttribute('data-sc') === S.sc); });
+  }
+
+  function find(id) { return S.sugs.filter(function (s) { return s.id === id; })[0]; }
+  document.addEventListener('click', function (e) {
+    var t = e.target, el;
+    if ((el = t.closest('[data-note-x]'))) { e.preventDefault(); noteOpen = false; return render(); }
+    if ((el = t.closest('[data-goto]')) || (el = t.closest('[data-rec="sugs"]'))) { e.preventDefault(); S.view = 'meeting'; S.news = 0; return render(); }
+    if ((el = t.closest('.mock-toolbar [data-sc]'))) { seed(el.getAttribute('data-sc')); $('stsel').value = ''; $('ntsel').value = ''; return render(); }
+    if ((el = t.closest('[data-sa]'))) {
+      var row = el.closest('[data-sug]'), s = find(row.getAttribute('data-sug')), a = el.getAttribute('data-sa');
+      if (a === 'pin') s.pinned = !s.pinned;
+      if (a === 'dismiss') S.sugs = S.sugs.filter(function (x) { return x !== s; });
+      if (a === 'copy') { el.textContent = 'Copied'; return; }
+      return render();
+    }
+    el = t.closest('[data-as]') || t.closest('[data-rec]') || t.closest('[data-ov-a]'); if (!el) return;
+    var act = el.getAttribute('data-as') || el.getAttribute('data-rec') || el.getAttribute('data-ov-a');
+    if (act === 'pause') S.ast = 'paused';
+    else if (act === 'resume') { S.ast = 'reading'; later(1500, function () { S.ast = 'listening'; held.forEach(function (s) { S.sugs.push(clone(s)); }); held = []; render(); }); }
+    else if (act === 'clear') S.sugs = S.sugs.filter(function (s) { return s.pinned; });
+    else if (act === 'detach') S.detached = !S.detached;
+    else if (act === 'attach') { S.detached = false; S.locked = false; }
+    else if (act === 'lock') S.locked = true;
+    else if (act === 'unlock') S.locked = false;
+    else if (act === 'restart' || act === 'alt') { if (act === 'alt' && S.reason === 'limit') S.ai = 2; if (act === 'alt' && S.reason === 'prompt') return; S.ast = 'starting'; S.reason = null; later(1800, function () { S.ast = 'listening'; render(); }); }
+    else if (act === 'ask') {
+      var box = document.querySelector('[data-askbox]'), q = box.value.trim(); if (!q) return;
+      box.value = ''; S.asked = q; if (S.ast === 'listening') S.ast = 'reading';
+      later(2500, function () { var a = clone(A.ANSWER); a.id = 'a' + Date.now(); a.quote = 'you asked: ' + q; a.t = S.secs; S.sugs.push(a); S.asked = null; if (S.ast === 'reading') S.ast = 'listening'; render(); });
+    }
+    else if (act === 'mute') S.mutedSince = S.mutedSince ? 0 : S.secs;
+    else return;
+    if (!S.detached) S.locked = false;
+    render();
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.matches('[data-askbox]')) { var b = document.querySelector('[data-as="ask"]'); if (b) b.click(); } });
+  document.addEventListener('input', function (e) { if (e.target.matches('[data-ovlvl]')) { S.level = +e.target.value; e.target.closest('[data-ov]').style.setProperty('--ov-a', S.level / 100); } });
+  $('stsel').addEventListener('change', function () {
+    if (!this.value) return; stop();
+    if (!S.lines.length || S.ast === 'off') { seed('other'); S.sc = ''; S.view = 'meeting'; S.news = 0; }
+    var p = this.value.split(':'); S.ast = p[0]; S.reason = p[1] || null; render();
+  });
+  $('ntsel').addEventListener('change', function () {
+    if (!S.lines.length) { seed('other'); S.sc = ''; S.view = 'meeting'; S.news = 0; }
+    S.behind = this.value === 'behind' ? 25 : 0; S.skip = this.value === 'skip' ? [745, 750] : null; S.mutedSince = this.value === 'muted' ? 798 : 0; render();
+  });
+  // the clock and the blinking dot (a 1 s tick in the app)
+  setInterval(function () {
+    S.secs++;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-rectime], [data-ovtime]'), function (n) { n.textContent = M.clock(S.secs); });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-recdot]'), function (n) { if (n.classList.contains('mt-recdot')) n.classList.toggle('dim'); else n.style.opacity = n.style.opacity === '0.3' ? '1' : '0.3'; });
+    M.tabRec('inv', '● ' + M.clock(S.secs));
+  }, 1000);
+
+  seed('run'); render();
+})();
+</script>
+</body>
+</html>

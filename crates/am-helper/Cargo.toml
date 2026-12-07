@@ -1,0 +1,15 @@
+[package]
+name = "am-helper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Console helper of Agent Monitor: `hook <event>` and `secret run NAME -- <command>`."
+
+[[bin]]
+name = "am-helper"
+path = "src/main.rs"
+
+[dependencies]
+# No recording or speech in the console helper: it only runs hooks and `secret run`.
+am-engine = { path = "../am-engine", default-features = false }

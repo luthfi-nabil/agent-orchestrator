@@ -1,0 +1,7 @@
+# Static C runtime: the portable folder needs no Visual C++ redistributable and no MinGW DLLs
+# (milestone 9, plan-m9.md 2.5).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "target-feature=+crt-static"]

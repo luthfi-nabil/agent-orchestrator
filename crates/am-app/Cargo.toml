@@ -1,0 +1,32 @@
+[package]
+name = "am-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "agent-monitor"
+path = "src/main.rs"
+
+[features]
+# Recording and speech (milestone 10): forwards to the engine. Off: the Meetings screens say "not part of this build".
+default = ["media"]
+media = ["am-engine/media"]
+whisper = ["media", "am-engine/whisper"]
+vulkan = ["whisper", "am-engine/vulkan"]
+cuda = ["whisper", "am-engine/cuda"]
+
+[dependencies]
+iced = { version = "=0.14.0", features = ["tokio", "canvas", "advanced"] }
+rfd = "=0.15.4"
+am-core = { path = "../am-core" }
+am-term = { path = "../am-term" }
+am-engine = { path = "../am-engine", default-features = false }
+chrono = "0.4.45"
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["sync"] }
+open = "5"
+
+[build-dependencies]
+winresource = "0.1"

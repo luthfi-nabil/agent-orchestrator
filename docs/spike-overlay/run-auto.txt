@@ -1,0 +1,39 @@
+[  1.54s] monitors=3 main dpi scale=1.00 Microsoft Windows [Version 10.0.26200.9974]
+[  3.92s] other app hwnd=0x9a1528; fg is other=true
+[  4.01s] overlay created hwnd=0x94155c; foreground at that moment=0x9a1528; fg_is_overlay=false
+[  5.51s] PLAIN OPEN (visible at creation): exstyle=0x40118 visible=true rect=(300, 300, 620, 500) fg_is_overlay=false fg_is_other=true
+[ 20.86s] taskbar (skip_taskbar=true), buttons containing 'Spike': taskbar elements=45 matches=[spike-overlay.exe - 2 running windows]
+[ 21.73s] SAMPLE transparent50, not hidden: rect=(300, 300, 620, 500) bg(320,460)=#802766 bar(340,362)=#ffe519 edge-out(285,360)=#1933b2
+[ 22.06s] SetWindowDisplayAffinity(EXCLUDEFROMCAPTURE) on the transparent overlay -> ok=true readback=0x11 err=0
+[ 23.14s] SAMPLE transparent50 + hidden: rect=(300, 300, 620, 500) bg(320,460)=#1933b2 bar(340,362)=#1933b2 edge-out(285,360)=#1933b2
+[ 24.53s] SAMPLE solid + hidden: rect=(300, 300, 620, 500) bg(320,460)=#1933b2 bar(340,362)=#1933b2 edge-out(285,360)=#1933b2
+[ 25.64s] SAMPLE solid + not hidden: rect=(300, 300, 620, 500) bg(320,460)=#e51919 bar(340,362)=#ffe519 edge-out(285,360)=#1933b2
+[ 26.33s] SAMPLE transparent50 + not hidden (again): rect=(300, 300, 620, 500) bg(320,460)=#802766 bar(340,362)=#ffe519 edge-out(285,360)=#1933b2
+[ 27.03s] SAMPLE opacity 0.2: rect=(300, 300, 620, 500) bg(320,460)=#422e93 bar(340,362)=#ffe519 edge-out(285,360)=#1933b2
+[ 27.73s] SAMPLE opacity 0.85: rect=(300, 300, 620, 500) bg(320,460)=#c71e31 bar(340,362)=#ffe519 edge-out(285,360)=#1933b2
+[ 28.11s] WindowFromPoint(unlocked): overlay=true main=false
+[ 28.81s] click, unlocked: overlay presses +2 main clicks +0
+[ 29.31s] WindowFromPoint(locked): overlay=false main=true exstyle=0xc0138
+[ 29.89s] CONTROL click on main beside the overlay: main clicks +0
+[ 30.61s] click, LOCKED: overlay presses +0 main clicks +2
+[ 31.31s] before drag: rect=(300, 300, 620, 500) exstyle=0x40118 WindowFromPoint overlay=true (after disabling pass-through)
+[ 32.51s] after body drag (+120,+80 requested): rect=(300, 300, 620, 500) overlay presses +0
+[ 32.61s] before resize: rect=(300, 300, 620, 500)
+[ 33.91s] after grip resize (+100,+60 requested): rect=(300, 300, 620, 500)
+[ 35.22s] STEALTH OPEN (created hidden, WS_EX_NOACTIVATE + affinity set, then shown); fg before is other=true
+[ 35.28s] overlay created hwnd=0x1b013b6; foreground at that moment=0x9a1528; fg_is_overlay=false
+[ 36.82s] after stealth open: fg is other=true fg is overlay=false visible=true exstyle=0x8040118 affinity=0x11
+[ 37.91s] after 1 s of redraws every frame: fg is other=true fg is overlay=false
+[ 38.71s] after a click ON the NOACTIVATE overlay: fg is other=true fg is overlay=false (overlay got press +2)
+[ 38.72s] main -> borderless Fullscreen; overlay must stay above
+[ 40.34s] SAMPLE over borderless fullscreen main: rect=(300, 300, 620, 500) bg(320,460)=#802766 bar(340,362)=#ffe519 edge-out(285,360)=#1933b2
+[ 43.21s] moved to screen 3 (x=2560, 1600x900): rect=(2700, 1000, 3020, 1200) dpi scale=1.00 size=320x200
+[ 43.24s] SAMPLE on screen 3: rect=(2700, 1000, 3020, 1200) bg(2720,1160)=#ef888b bar(2740,1062)=#ffe519 edge-out(2685,1060)=#f7f5fa
+[ 44.82s] moved to screen 1 (x=-1080, portrait 1080x1920): rect=(-900, 300, -580, 500) dpi scale=1.00 size=320x200
+[ 44.84s] SAMPLE on screen 1: rect=(-900, 300, -580, 500) bg(-880,460)=#8b2117 bar(-860,362)=#ffe519 edge-out(-915,360)=#362e17
+[ 52.41s] PERF overlay open (transparent) + main, both redrawing every frame: wall=6.00s frames=861 (143.5/s) cpu=1391 ms (23.2% of one core) -> 1.62 ms cpu/frame
+[ 59.91s] PERF main only, redrawing every frame: wall=6.00s frames=861 (143.5/s) cpu=1516 ms (25.3% of one core) -> 1.76 ms cpu/frame
+[ 60.00s] overlay created hwnd=0x27a141c; foreground at that moment=0x27a141c; fg_is_overlay=true
+[ 68.60s] PERF IDLE (no frame subscription), overlay open + main: wall=6.10s frames=0 (0.0/s) cpu=94 ms (1.5% of one core) -> 0.00 ms cpu/frame
+[ 76.20s] PERF IDLE, main only: wall=6.10s frames=0 (0.0/s) cpu=31 ms (0.5% of one core) -> 0.00 ms cpu/frame
+[ 76.20s] NOACTIVATE had to be re-applied 2 times by the tick check

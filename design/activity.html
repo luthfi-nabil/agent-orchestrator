@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Activity tab — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m9.css">
+<link rel="stylesheet" href="m12.css">
+<style>
+  /* the agent detail frame, same as agent-detail.html */
+  .detail { display: flex; flex-direction: column; height: 100%; min-height: 0; flex: 1 1 auto; }
+  .agent-head { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-4) var(--sp-6); background: var(--bg-surface); }
+  .agent-head .avatar { width: 40px; height: 40px; font-size: var(--ts-md); }
+  .stats { display: flex; gap: var(--sp-6); padding: 0 var(--sp-6) var(--sp-4); background: var(--bg-surface); }
+  .stats .s { display: flex; flex-direction: column; gap: 2px; }
+  .stats .s .k { font-size: var(--ts-xs); color: var(--text-faint); text-transform: uppercase; letter-spacing: .05em; }
+  .stats .s .v { font-variant-numeric: tabular-nums; }
+  a.tab { text-decoration: none; }
+  .content { overflow: hidden; }
+  /* status bar row (milestone 9) */
+  .shell { grid-template-rows: var(--h-titlebar) var(--h-tabbar) 1fr 24px; }
+  .shell > .sidebar, .shell > .content { grid-row: 3; }
+  .shell > .h9-statusbar { grid-row: 4; grid-column: 1 / 3; }
+  .mock-toolbar { bottom: 34px; }
+  .mock-note { bottom: 34px; }
+  #activity .ac-scroll { padding-bottom: 72px; }
+  #activity .ac-pill { bottom: 64px; }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="grow"></span>
+    <span class="stat"><span style="color:var(--state-active)">●</span><b>3</b> active</span>
+    <span class="stat"><span style="color:var(--state-idle)">●</span><b>2</b> idle</span>
+    <span class="stat"><span style="color:var(--kind-temp)">●</span>temps <b>1/3</b></span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+
+  <nav class="sidebar">
+    <div class="nav-label">Floor</div>
+    <a class="nav-item active" href="floor.html"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">7</span></a>
+    <a class="nav-item" href="board.html"><span class="glyph">☰</span><span class="grow">Board</span><span class="faint xs">10</span></a>
+    <a class="nav-item" href="plan-board.html"><span class="glyph">¶</span><span class="grow">Plan</span></a>
+    <a class="nav-item" href="ask-me.html"><span class="glyph">?</span><span class="grow">Ask me</span><span class="tb ask">? 3</span></a>
+    <div class="nav-label">Control</div>
+    <a class="nav-item" href="guardrails.html"><span class="glyph">⛨</span><span class="grow">Guardrails</span></a>
+    <a class="nav-item" href="fleet.html"><span class="glyph">◉</span><span class="grow">Fleet status</span></a>
+    <a class="nav-item" href="event-log.html"><span class="glyph">≡</span><span class="grow">Event log</span></a>
+    <a class="nav-item" href="automations.html"><span class="glyph">⏱</span><span class="grow">Automations</span></a>
+    <a class="nav-item" href="connections.html"><span class="glyph">⇄</span><span class="grow">Connections</span></a>
+    <div class="nav-label">Settings</div>
+    <a class="nav-item" href="providers.html"><span class="glyph">⚙</span><span class="grow">Providers</span></a>
+    <div class="nav-label">Milestone 12</div>
+    <a class="nav-item" href="activity-states.html"><span class="glyph">▤</span><span class="grow">Activity · every state</span></a>
+  </nav>
+
+  <main class="content">
+    <div class="detail">
+      <div class="row small" style="padding:var(--sp-3) var(--sp-6) 0;background:var(--bg-surface)">
+        <a href="floor.html">← Agents</a><span class="faint">/</span><span class="muted" id="crumb">api-dev</span>
+      </div>
+      <div class="agent-head">
+        <span class="avatar" id="avatar">AD</span>
+        <div class="col gap-1 grow">
+          <div class="row"><h1 id="agent-name">api-dev</h1><span class="badge state-active" id="agent-badge"><span class="dot"></span>active · 14 min</span></div>
+          <span class="muted small" id="agent-sub">API Developer · Backend developer · Claude Code · sonnet-5.5 · permission: Ask</span>
+        </div>
+        <button class="btn">✉ Message</button>
+        <a class="btn" href="agent-form.html">Edit</a>
+        <button class="btn">Clear…</button>
+        <button class="btn">Restart</button>
+        <button class="btn danger">Archive</button>
+      </div>
+      <div class="stats" id="stats">
+        <div class="s"><span class="k">Last tool</span><span class="v mono small" id="last-tool">Bash · cargo sqlx prepare --database-url postgres://app:***@staging-db…</span></div>
+        <div class="s"><span class="k">Tokens</span><span class="v">96.1k</span></div>
+        <div class="s"><span class="k">Cost (estimate)</span><span class="v">$1.38</span></div>
+        <div class="s"><span class="k">Context</span><div class="meter"><div class="track" style="width:120px"><div class="fill warn" style="width:71%"></div></div><span class="small">71% of 200k</span></div></div>
+        <div class="s"><span class="k">Working folder</span><span class="v mono small">D:\Projects\invoice-service</span></div>
+        <div class="s"><span class="k">Queue</span><span class="v"><a href="agent-detail.html#queue">4 waiting</a></span></div>
+      </div>
+
+      <div class="tabs">
+        <a class="tab" href="agent-detail.html">Terminal</a>
+        <a class="tab" href="agent-detail.html#messages">Messages <span class="count">2</span></a>
+        <a class="tab" href="agent-detail.html#queue">Queue <span class="qcount">4</span></a>
+        <span class="tab active" id="tab-activity" title="This agent's activity log">Activity <span class="ac-tabmark" id="tab-mark" title="A turn is running">turn 14</span></span>
+        <a class="tab" href="agent-detail.html#memory">Memory <span class="faint xs">87%</span></a>
+        <a class="tab" href="agent-detail.html#skills">Skills <span class="count">5</span></a>
+      </div>
+
+      <div id="activity" style="display:flex;flex:1 1 auto;min-height:0"></div>
+    </div>
+  </main>
+
+  <div class="h9-statusbar"><span class="sb-item">invoice-service</span><span class="sb-item"><span style="color:var(--state-active)">●</span> 3 active · 2 idle</span><span class="sb-item" id="sb-log">activity log on</span><span class="grow"></span><span class="h9-errcount" id="sb-err">✓ No errors</span><span class="sb-item">1.0.0</span></div>
+</div>
+
+<div class="mock-toolbar" id="tb">
+  <span class="lbl">Agent</span>
+  <button data-scn="full" class="on">Full (Claude Code)</button><button data-scn="partial">Partial (Antigravity)</button><button data-scn="fallback">Hooks silent</button><button data-scn="orch">Orchestrator</button>
+  <span class="lbl">State</span>
+  <button data-scn="off">Log off</button><button data-scn="empty">Nothing yet</button><button data-scn="error">Read error</button>
+  <span class="lbl">Try</span>
+  <button data-act="sim">▶ New entries</button><button data-act="up">Scroll up</button>
+</div>
+
+<div class="mock-note"><span class="close">✕</span><b>Activity tab (milestone 12) · reviewer notes</b>
+  <ul>
+    <li>Newest at the bottom. <strong>Turn 14 is running</strong> (blue edge); its last Bash call shows ● running. Press <i>▶ New entries</i>: calls finish and new ones arrive, the view stays at the bottom.</li>
+    <li>Press <i>Scroll up</i> (or scroll), then <i>▶ New entries</i>: the view stays put and a <strong>“n new”</strong> pill appears. <strong>Load older</strong> is at the top (twice, then “Start of history”).</li>
+    <li>Click a turn to open or close it. Turn 12 is open: eight calls, one ✕ failed (open, with its error text and Copy), one “? not known”. The curl call shows a masked <span class="ac-mask">***</span>.</li>
+    <li>Chips switch kinds; <strong>Failed only</strong> keeps failed calls, failed deliveries and refused messages; turn rows stay as headings. Type in search (or press <strong>/</strong>), then <strong>Search all history</strong>.</li>
+    <li><strong>✎ Files changed</strong> opens the list on the right; a click on a file filters to it.</li>
+    <li>All states as stills: <a href="activity-states.html">activity-states.html</a> (defaults in section 10).</li>
+  </ul>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-activity.js"></script>
+<script>
+(function () {
+  var A = amActivity, root = document.getElementById('activity');
+  var AGENTS = {
+    full:     { name: 'api-dev', av: 'AD', sub: 'API Developer · Backend developer · Claude Code · sonnet-5.5 · permission: Ask', badge: 'active · 14 min', items: A.full },
+    partial:  { name: 'docs-writer', av: 'DW', sub: 'Docs Writer · Documentation · Antigravity · Gemini 3.1 Pro (High) · permission: Ask', badge: 'active · 1 min', items: A.partial, partial: true },
+    fallback: { name: 'api-dev', av: 'AD', sub: 'API Developer · Backend developer · Claude Code · sonnet-5.5 · permission: Ask', badge: 'idle', items: A.fallback, idle: true },
+    orch:     { name: 'lead', av: 'LD', sub: 'Orchestrator · Plans work, starts temps · Claude Code · opus-5.5', badge: 'idle', items: A.orch, idle: true, orch: true }
+  };
+  var scn = 'full', ag, items, st, clock = A.secs('10:49:43'), sim = null;
+
+  function countAll(list) { var n = 0; list.forEach(function (e) { n++; if (e.kids) n += e.kids.length; }); return n; }
+  function running() { var t = items.filter(function (e) { return e.k === 'turn' && e.running; })[0]; return t; }
+  function opts() {
+    var t = running(), o = { agent: ag.name, sum: countAll(items) + ' entries loaded' };
+    if (t) {
+      o.turnFor = A.dur((clock - A.secs(t.t)) * 1000);
+      var r = t.kids.filter(function (k) { return k.running; })[0];
+      if (r) o.runFor = A.dur((clock - A.secs(r.t)) * 1000);
+    }
+    return o;
+  }
+  function scrollEl() { return root.querySelector('[data-scroll]'); }
+  function atBottom() { var s = scrollEl(); return !s || s.scrollTop + s.clientHeight >= s.scrollHeight - 8; }
+
+  function render(keep) {
+    var s = scrollEl(), bottom = atBottom(), top = s ? s.scrollTop : 0, hadFocus = document.activeElement && document.activeElement.hasAttribute('data-q');
+    var caret = hadFocus ? document.activeElement.selectionStart : 0;
+    root.innerHTML = A.panel(items, st, opts());
+    s = scrollEl();
+    if (keep === 'bottom' || (keep !== 'top' && bottom)) s.scrollTop = s.scrollHeight;
+    else s.scrollTop = top + (typeof keep === 'number' ? keep : 0);
+    if (hadFocus) { var q = root.querySelector('[data-q]'); q.focus(); q.setSelectionRange(caret, caret); }
+    var t = running(), mk = document.getElementById('tab-mark');
+    mk.hidden = !t || st.off; if (t) mk.textContent = 'turn ' + t.n;
+    document.getElementById('sb-log').textContent = st.off ? 'activity log off' : 'activity log on';
+    var err = document.getElementById('sb-err');
+    err.className = 'h9-errcount' + (st.error ? ' has' : ''); err.textContent = st.error ? '! 1 error' : '✓ No errors';
+  }
+
+  function load(name) {
+    scn = name; stopSim();
+    var base = AGENTS[name] ? name : 'full';
+    ag = AGENTS[base]; items = ag.items();
+    st = A.state({ partial: !!ag.partial });
+    if (base === 'full') { st.expanded[12] = true; st.open[items.filter(function (e) { return e.n === 12; })[0].kids[4].seq] = true; }
+    if (name === 'off') st.off = true;
+    if (name === 'empty') { st.empty = true; items = []; }
+    if (name === 'error') st.error = 'agents\\api-dev\\activity.jsonl: Access is denied. (os error 5)';
+    document.getElementById('agent-name').textContent = ag.name;
+    document.getElementById('crumb').textContent = ag.name;
+    document.getElementById('avatar').textContent = ag.av;
+    document.getElementById('avatar').className = 'avatar' + (ag.orch ? ' lead' : '');
+    document.getElementById('agent-sub').textContent = ag.sub;
+    var b = document.getElementById('agent-badge');
+    b.className = 'badge ' + (ag.idle ? 'state-idle' : 'state-active'); b.innerHTML = '<span class="dot"></span>' + ag.badge;
+    document.querySelectorAll('#tb [data-scn]').forEach(function (x) { x.classList.toggle('on', x.dataset.scn === name); });
+    render('bottom');
+  }
+
+  // ---------- new entries arrive (once per engine tick in the app) ----------
+  var NEXT = [['Read', 'src\\db.rs'], ['Edit', 'src\\db.rs'], ['Bash', 'cargo test -p invoice-api pagination'], ['Grep', '"next_cursor" in src'], ['Edit', 'src\\routes\\invoices.rs'], ['Bash', 'cargo clippy -p invoice-api']];
+  var ni = 0;
+  function tick() {
+    clock += 2;
+    var t = running();
+    if (!t) { render(); return; }
+    var r = t.kids.filter(function (k) { return k.running; })[0], added = 0;
+    if (r) { r.running = false; r.ok = !/clippy/.test(r.input); r.ms = (clock - A.secs(r.t)) * 1000; if (!r.ok) r.error = 'warning: 2 lints failed (clippy::needless_return)'; }
+    else {
+      var n = NEXT[ni++ % NEXT.length];
+      t.kids.push(A.tool(A.hms(clock), n[0], n[1], { running: true, ok: undefined, files: n[0] === 'Edit' ? [{ path: n[1], op: 'edit' }] : [] }));
+      added = 1;
+      document.getElementById('last-tool').textContent = n[0] + ' · ' + n[1];
+    }
+    var wasBottom = atBottom();
+    if (!wasBottom && added) st.pill += 1;
+    render(wasBottom ? 'bottom' : 'keep');
+  }
+  function stopSim() { if (sim) { clearInterval(sim); sim = null; } var b = document.querySelector('[data-act="sim"]'); if (b) { b.textContent = '▶ New entries'; b.classList.remove('on'); } }
+
+  document.getElementById('tb').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.scn) return load(b.dataset.scn);
+    if (b.dataset.act === 'sim') {
+      if (sim) return stopSim();
+      if (scn !== 'full') load('full');
+      sim = setInterval(tick, 1500); b.textContent = '⏸ Stop'; b.classList.add('on'); tick();
+    }
+    if (b.dataset.act === 'up') { var s = scrollEl(); s.scrollTop = Math.max(0, s.scrollHeight - s.clientHeight - 420); }
+  });
+
+  // ---------- the panel ----------
+  root.addEventListener('click', function (e) {
+    var x;
+    if ((x = e.target.closest('a'))) return;
+    if ((x = e.target.closest('[data-copy]'))) { e.stopPropagation(); flash('Copied the ' + x.dataset.copy + ' to the clipboard.'); return; }
+    if ((x = e.target.closest('[data-kind]'))) { st.kinds[x.dataset.kind] = !st.kinds[x.dataset.kind]; return render(); }
+    if ((x = e.target.closest('[data-failed]'))) { e.preventDefault(); st.failedOnly = !st.failedOnly; return render(); }
+    if ((x = e.target.closest('[data-on]'))) { e.preventDefault(); st.off = false; items.push(A.gap('off', '10:49:43', A.hms(clock + 1), 'off')); return render('bottom'); }
+    if ((x = e.target.closest('[data-clear]'))) { st = A.state({ partial: st.partial, expanded: st.expanded, open: st.open, filesOpen: st.filesOpen, older: st.older }); return render(); }
+    if ((x = e.target.closest('[data-all]'))) { st.found = st.q; return render('top'); }
+    if ((x = e.target.closest('[data-back]'))) { st.found = null; return render('bottom'); }
+    if ((x = e.target.closest('[data-files]'))) { st.filesOpen = !st.filesOpen; return render(); }
+    if ((x = e.target.closest('[data-path]'))) { st.q = x.dataset.path.split('\\').pop(); st.kinds = { turn: true, tool: true, msg: false, queue: false, files: true, guard: false, session: false }; return render(); }
+    if ((x = e.target.closest('[data-export]'))) { flash('Export: a save dialog opens. The ' + countAll(items) + ' entries shown, with the filter applied, are saved as JSON lines (' + A.esc(ag.name) + '-activity-2026-11-16.jsonl).'); return; }
+    if ((x = e.target.closest('[data-pill]'))) { st.pill = 0; return render('bottom'); }
+    if ((x = e.target.closest('[data-older]'))) {
+      var s = scrollEl(), h0 = s.scrollHeight;
+      st.older += 1; items = A.older(st.older).concat(items);
+      render('top'); s = scrollEl(); s.scrollTop = s.scrollHeight - h0; return;
+    }
+    if ((x = e.target.closest('[data-open]'))) { var k = +x.dataset.open; st.open[k] = !st.open[k]; return render('keep'); }
+    if ((x = e.target.closest('[data-turn]'))) {
+      if (st.q || st.failedOnly || Object.keys(st.kinds).some(function (k) { return !st.kinds[k]; })) return;
+      var n = +x.dataset.turn, t = items.filter(function (i) { return i.n === n && i.k === 'turn'; })[0];
+      var cur = st.expanded[n] !== undefined ? st.expanded[n] : !!t.running;
+      st.expanded[n] = !cur; return render('keep');
+    }
+  });
+  root.addEventListener('input', function (e) { if (e.target.hasAttribute('data-q')) { st.q = e.target.value; render(); } });
+  root.addEventListener('scroll', function (e) { if (e.target.hasAttribute && e.target.hasAttribute('data-scroll') && atBottom() && st.pill) { st.pill = 0; render('bottom'); } }, true);
+  document.addEventListener('keydown', function (e) {
+    var inField = /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+    if (e.key === '/' && !inField) { var q = root.querySelector('[data-q]'); if (q && !q.disabled) { e.preventDefault(); q.focus(); } }
+    if (e.key === 'Escape' && document.activeElement.hasAttribute('data-q')) { st.q = ''; render(); }
+    if (e.key === 'End' && !inField) { e.preventDefault(); st.pill = 0; render('bottom'); }
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !inField) {
+      var rows = Array.prototype.slice.call(root.querySelectorAll('[data-scroll] [tabindex]')), i = rows.indexOf(document.activeElement);
+      if (rows.length) { e.preventDefault(); var n = rows[Math.max(0, Math.min(rows.length - 1, i < 0 ? rows.length - 1 : i + (e.key === 'ArrowDown' ? 1 : -1)))]; n.focus(); n.scrollIntoView({ block: 'nearest' }); }
+    }
+    if (e.key === 'Enter' && !inField && document.activeElement.closest && document.activeElement.closest('#activity')) { document.activeElement.click(); }
+  });
+  var flashT = null;
+  function flash(msg) { st.notice = msg; render('keep'); clearTimeout(flashT); flashT = setTimeout(function () { st.notice = null; render('keep'); }, 2600); }
+
+  load(location.hash === '#partial' ? 'partial' : location.hash === '#orch' ? 'orch' : 'full');
+})();
+</script>
+</body>
+</html>

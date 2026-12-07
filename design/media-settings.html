@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recording and speech — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m10.css">
+<style>
+  [hidden] { display: none !important; }
+  .modal-layer { z-index: 60; }
+  .mock-toolbar { flex-wrap: wrap; align-items: center; max-width: 62vw; }
+  .mock-toolbar select { font: 12px var(--font-ui); padding: 3px 6px; border-radius: 4px; border: 1px solid #e6d27a; background: #fffbe6; color: #3a3000; }
+  .mock-toolbar .lbl { font: 12px var(--font-ui); color: #3a3000; }
+  .page-body { gap: var(--sp-4); padding-bottom: 96px; max-width: 1240px; }
+  .mt-set { grid-template-columns: 200px minmax(0, 1fr); }
+  .mt-set .mt-models { table-layout: auto; }
+  .say { font-size: var(--ts-sm); color: var(--text-muted); }
+  .unit { font-size: var(--ts-sm); color: var(--text-muted); }
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="grow"></span>
+    <span class="stat"><span style="color:var(--state-active)">●</span><b>3</b> active</span>
+    <span class="stat">tokens today <b>395k</b></span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+  <nav class="sidebar" id="nav"></nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Recording and speech</h1>
+        <span class="muted small">How meetings are recorded and turned into text, and voice input in the message box. For this PC, shared by every open folder.</span>
+      </div>
+      <span class="grow"></span>
+      <span class="say" id="say">Changes are saved at once.</span>
+    </div>
+    <div class="page-body">
+
+      <div class="mt-review" id="review"><a href="#" data-note-x style="float:right">hide</a>
+        <h4>What to look at on this page (reviewer note, not part of the app)</h4>
+        <ul>
+          <li>The five settings you asked for in Feature 18 carry a blue <span class="tag f18">Feature 18</span> mark: speech model, video resolution, which screen or app, audio output, microphone.</li>
+          <li><b>Speech model:</b> the fast model (large-v3-turbo, your decision of 16 Nov) is the default. Press "Download" on another row to see the progress, "Cancel" and "Continue download". The yellow controls at the bottom left show the first-use state and the three graphics card cases.</li>
+          <li><b>Language:</b> read the note about mixed Indonesian and English speech. It states a limit of the model.</li>
+          <li><b>Sound:</b> "Start test" moves both meters. <b>Voice input:</b> click the shortcut box, then press keys to set a new shortcut.</li>
+          <li>The numbers for size and speed are estimates until the first technical test has run on your PC.</li>
+        </ul>
+      </div>
+
+      <!-- ============ Speech ============ -->
+      <div class="panel" id="speech">
+        <div class="panel-head"><h3>Speech to text</h3><span class="grow"></span><span class="faint xs">runs on this PC · no key, no account · the sound never leaves this PC</span></div>
+        <div class="panel-body mt-set">
+          <div class="k">Speech model <span class="tag f18">Feature 18</span><span class="hint">Downloaded once. Used for meetings and for voice input.</span></div>
+          <div class="v">
+            <div id="models"></div>
+            <div class="row"><button class="btn sm" data-act="usefile">Use a file I already have…</button><span class="hint">For a PC with no internet: pick a <span class="mono">ggml-*.bin</span> file from disk.</span></div>
+            <span class="hint">Downloads come from the public whisper.cpp model store (huggingface.co). Each file is checked after the download; a damaged file is not used.</span>
+          </div>
+
+          <div class="k">Use the graphics card<span class="hint">Much faster than the processor.</span></div>
+          <div class="v">
+            <div class="row"><button class="switch on" id="gpusw"></button><span class="small" id="gpusay">On</span></div>
+            <div id="gpu"></div>
+          </div>
+
+          <div class="k">Language</div>
+          <div class="v">
+            <select class="select"><option>Auto: Indonesian or English (default)</option><option>Indonesian</option><option>English</option><option>Auto: any language</option></select>
+            <div class="callout"><span>ⓘ</span><div class="col gap-1"><b>Mixed Indonesian and English speech</b>
+              <span>The meeting is cut at silences into short pieces, and each piece is written in one language. So a meeting can switch language from sentence to sentence.</span>
+              <span>A sentence that mixes both languages inside itself is written in the language picked for its piece. English words inside Indonesian speech are usually kept, not always. This is a limit of the model.</span>
+              <span class="faint">"Indonesian or English" keeps the model from mistaking Indonesian for Malay. Choose "any language" only when a meeting uses another language.</span></div></div>
+          </div>
+
+          <div class="k">Extra hint words<span class="hint">Names and terms the model should expect.</span></div>
+          <div class="v">
+            <textarea class="textarea" style="max-width:420px;min-height:60px" placeholder="One per line or separated by commas">Luthfi, invoice-service, Midtrans, faktur pajak, PPN</textarea>
+            <span class="hint">Added by the app: the folder name, agent names and the titles of open cards. 200 words at most.</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ Video ============ -->
+      <div class="panel" id="video">
+        <div class="panel-head"><h3>Video</h3><span class="grow"></span><span class="faint xs">used by "Video + audio" recordings</span></div>
+        <div class="panel-body mt-set">
+          <div class="k">Resolution <span class="tag f18">Feature 18</span></div>
+          <div class="v">
+            <select class="select" id="res"><option value="src">Same as the source (default)</option><option value="1080">1080p</option><option value="720">720p</option></select>
+            <span class="hint" id="resest">About 1.4 GB per hour for a 2560 × 1440 screen (estimate).</span>
+            <span class="hint">1080p and 720p depend on the first technical test. If the encoder cannot scale down, only "Same as the source" is offered.</span>
+          </div>
+          <div class="k">Pictures per second</div>
+          <div class="v"><div class="row"><span class="seg" data-seg><button class="on">15</button><button>30</button></span><span class="hint">15 is enough for slides and shared screens.</span></div></div>
+          <div class="k">Quality</div>
+          <div class="v"><div class="row"><span class="seg" data-seg><button>Low</button><button class="on">Normal</button><button>High</button></span><span class="hint">Higher quality makes larger files.</span></div></div>
+          <div class="k">Which screen or app <span class="tag f18">Feature 18</span></div>
+          <div class="v"><span class="small">Asked each time you start a recording. Your last choice is first in the list.</span><span class="hint">Last used: <b style="color:var(--text)">Display 1</b> (2560 × 1440)</span></div>
+        </div>
+      </div>
+
+      <!-- ============ Sound ============ -->
+      <div class="panel" id="sound">
+        <div class="panel-head"><h3>Sound</h3></div>
+        <div class="panel-body mt-set">
+          <div class="k">Audio output to record <span class="tag f18">Feature 18</span><span class="hint">What the others say. Shown as "Others".</span></div>
+          <div class="v">
+            <select class="select"><option>Windows default · Headset Earphone (Jabra Evolve2 65)</option><option>Headset Earphone (Jabra Evolve2 65)</option><option>Speakers (Realtek Audio)</option><option>LG ULTRAGEAR (NVIDIA High Definition Audio)</option></select>
+            <span class="hint">Everything played on this device is recorded, not one app only. Sound played on another device is not recorded.</span>
+          </div>
+          <div class="k">Microphone <span class="tag f18">Feature 18</span><span class="hint">Your own voice. Shown as "You".</span></div>
+          <div class="v">
+            <select class="select"><option>Windows default · Headset Microphone (Jabra Evolve2 65)</option><option>Headset Microphone (Jabra Evolve2 65)</option><option>Microphone Array (Realtek Audio)</option></select>
+          </div>
+          <div class="k">Test</div>
+          <div class="v">
+            <div class="row gap-4" style="flex-wrap:wrap"><button class="btn sm" id="testbtn">Start test</button><span id="meters"></span></div>
+            <span class="hint" id="testsay">Speak, and play any sound on the PC: both meters should move.</span>
+            <span class="hint">Use headphones in meetings. With speakers your microphone also hears the others, and their words can show up twice.</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ Notes ============ -->
+      <div class="panel" id="notes">
+        <div class="panel-head"><h3>Notes</h3></div>
+        <div class="panel-body mt-set">
+          <div class="k">Write notes with an agent after a meeting<span class="hint">The starting value of the tick box in the start dialog.</span></div>
+          <div class="v">
+            <div class="row"><button class="switch on"></button><span class="small">On · you can still untick it for one meeting</span></div>
+            <span class="hint">A temp agent reads the transcript and writes the summary, decisions, action items and proposed cards. <b style="color:var(--text)">The transcript text is sent to that agent's provider.</b> The sound and the video never leave this PC.</span>
+          </div>
+          <div class="k">Agent that writes the notes<span class="hint">Uses your subscription: about one short session per meeting.</span></div>
+          <div class="v">
+            <select class="select"><option>Same as the folder's orchestrator (default)</option><option>Claude Code · Sonnet 5.5</option><option>Claude Code · Opus 5.5</option><option>Antigravity · Sonnet 5.5</option></select>
+            <span class="hint">It may read the board. It cannot change it: cards are only created when you click "Create card".</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ Voice input ============ -->
+      <div class="panel" id="voice">
+        <div class="panel-head"><h3>Voice input</h3><span class="grow"></span><span class="faint xs">the Voice button in every message box</span></div>
+        <div class="panel-body mt-set">
+          <div class="k">Push-to-talk shortcut<span class="hint">Hold to talk, release to finish.</span></div>
+          <div class="v">
+            <div class="row"><span class="mt-key-field" id="keyfield" tabindex="0"></span><button class="btn sm ghost" id="keyreset">Reset to default</button></div>
+            <span class="hint" id="keysay">Click the box, then press the keys. Works only while Agent Monitor is the window in front; no system-wide shortcut is set.</span>
+          </div>
+          <div class="k">Longest voice input</div>
+          <div class="v"><div class="row"><span class="stepper" data-min="1" data-max="5"><button data-step="-">−</button><span class="val">2</span><button data-step="+">+</button></span><span class="unit">minutes, then it stops and the text is made</span></div></div>
+          <div class="k">The sound file</div>
+          <div class="v"><span class="small">Kept with the message, for you only, as a chip "voice 0:07". The agent gets the text, never the sound. It is removed when the message's attachments are removed.</span></div>
+        </div>
+      </div>
+
+      <!-- ============ Storage ============ -->
+      <div class="panel" id="storage">
+        <div class="panel-head"><h3>Storage</h3></div>
+        <div class="panel-body mt-set">
+          <div class="k">Longest recording</div>
+          <div class="v"><div class="row"><span class="stepper" data-min="1" data-max="12"><button data-step="-">−</button><span class="val">4</span><button data-step="+">+</button></span><span class="unit">hours, then the recording stops by itself and says so</span></div></div>
+          <div class="k">Where recordings go</div>
+          <div class="v"><span class="small">In the folder of the tab where you start the recording: <span class="mono">&lt;folder&gt;\meetings\&lt;date_time&gt;_&lt;title&gt;\</span></span><span class="hint">Old recordings are never deleted by themselves. Sound and video files are kept out of git.</span></div>
+          <div class="k">Model folder</div>
+          <div class="v"><div class="row"><span class="mono small">%LOCALAPPDATA%\AgentMonitor\models\</span><span class="faint small" id="foldersize">· 1.5 GB</span><button class="btn sm">Open folder</button></div></div>
+        </div>
+      </div>
+
+      <!-- ============ Notice ============ -->
+      <div class="panel" id="notice">
+        <div class="panel-head"><h3>Recording notice</h3><span class="grow"></span><span class="faint xs">shown once, before your first recording</span></div>
+        <div class="panel-body">
+          <div class="callout info"><span>ⓘ</span><div class="col gap-1"><b>Tell the others that you are recording</b>
+            <span>The app records your screen, the sound of this PC and your microphone. In many places the people in a meeting must be told, or must agree, before they are recorded. A red bar stays on screen for as long as a recording runs.</span>
+            <span class="faint">A recording starts only when you press "Start recording". No agent, mission or webhook can start one.</span></div></div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+</div>
+
+<div class="modal-layer" id="modal" hidden></div>
+
+<div class="mock-toolbar">
+  <span class="lbl">Models:</span>
+  <button class="btn sm on" data-sc="normal">Default downloaded</button><button class="btn sm" data-sc="first">First use · nothing downloaded</button><button class="btn sm" data-sc="mixed">Every row state</button>
+  <span class="lbl">Graphics card:</span>
+  <select id="gpuvar"><option value="ok">found, in use</option><option value="bad">found, not usable</option><option value="none">none found</option></select>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-meetings.js"></script>
+<script>
+(function () {
+  var M = amMeet, $ = function (id) { return document.getElementById(id); };
+  $('nav').innerHTML = M.sidebar('media', false);
+
+  // ---------- model list ----------
+  // st: none | have | loading (pct) | stopped (pct) | bad
+  var MODELS = [
+    { n: 'large-v3-turbo', mb: 1549, size: '1.5 GB', d: 'Fast and exact. The default: about 60 minutes of meeting in 10 minutes or less on this PC (target).' },
+    { n: 'large-v3-turbo-q5_0', mb: 547, size: '547 MB', d: 'A smaller download, a little less exact.' },
+    { n: 'large-v3', mb: 2950, size: '2.9 GB', d: 'The most exact, several times slower. For a hard recording: a meeting can be transcribed again with it.' },
+    { n: 'medium', mb: 1460, size: '1.5 GB', d: 'Older model, between small and large.' },
+    { n: 'small', mb: 466, size: '466 MB', d: 'For a PC without a usable graphics card. Least exact.' }
+  ];
+  var use = 'large-v3-turbo', timer = null;
+  function setModels(sc) {
+    clearInterval(timer); timer = null;
+    MODELS.forEach(function (m) { m.st = 'none'; m.pct = 0; });
+    use = 'large-v3-turbo';
+    if (sc !== 'first') MODELS[0].st = 'have';
+    if (sc === 'mixed') { MODELS[1].st = 'have'; MODELS[2].st = 'loading'; MODELS[2].pct = 41; MODELS[3].st = 'stopped'; MODELS[3].pct = 62; MODELS[4].st = 'bad'; tick(); }
+    drawModels();
+  }
+  function mbOf(m) { return Math.round(m.mb * m.pct / 100) + ' MB of ' + m.size; }
+  function drawModels() {
+    var rows = MODELS.map(function (m, i) {
+      var st, act;
+      if (m.st === 'have') { st = m.n === use ? '<span class="mt-st done">downloaded · in use</span>' : '<span class="mt-st done">downloaded</span>'; act = (m.n === use ? '' : '<button class="btn sm" data-m="use" data-i="' + i + '">Use this model</button>') + '<button class="btn sm danger" data-m="del" data-i="' + i + '">Delete</button>'; }
+      else if (m.st === 'loading') { st = '<span class="mt-dl"><span class="track"><span class="fill" style="width:' + m.pct + '%;display:block"></span></span><span>' + m.pct + ' % · ' + mbOf(m) + '</span></span>'; act = '<button class="btn sm" data-m="cancel" data-i="' + i + '">Cancel</button>'; }
+      else if (m.st === 'stopped') { st = '<span class="mt-dl stopped"><span class="track"><span class="fill" style="width:' + m.pct + '%;display:block"></span></span><span>stopped at ' + m.pct + ' %</span></span>'; act = '<button class="btn sm primary" data-m="get" data-i="' + i + '">Continue download</button><button class="btn sm danger" data-m="del" data-i="' + i + '">Remove</button>'; }
+      else if (m.st === 'bad') { st = '<span class="mt-st failed">check failed · file not used</span>'; act = '<button class="btn sm primary" data-m="again" data-i="' + i + '">Download again</button>'; }
+      else { st = '<span class="faint xs">not downloaded</span>'; act = '<button class="btn sm' + (m.n === use ? ' primary' : '') + '" data-m="get" data-i="' + i + '">Download · ' + m.size + '</button>'; }
+      return '<tr' + (m.n === use ? ' class="inuse"' : '') + '><td><div class="col" style="gap:2px"><span><b class="mono small">' + m.n + '</b>' + (i === 0 ? ' <span class="tag">default</span>' : '') + '</span><span class="small muted">' + m.d + '</span></div></td><td class="nw small">' + m.size + '</td><td class="nw">' + st + '</td><td class="nw"><span class="row" style="justify-content:flex-end">' + act + '</span></td></tr>';
+    }).join('');
+    var none = MODELS.every(function (m) { return m.st !== 'have'; });
+    $('models').innerHTML = (none ? '<div class="callout warn" style="margin-bottom:var(--sp-2)"><span>▲</span><div><b>No speech model on this PC yet.</b> You can record a meeting now; the transcript is made when a model is downloaded. Voice input needs a model.</div></div>' : '') +
+      '<div class="panel" style="background:var(--bg-raised)"><table class="table mt-models"><thead><tr><th>Model and what it is good for</th><th>Size</th><th>State</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    var mb = 0; MODELS.forEach(function (m) { if (m.st === 'have') mb += m.mb; else if (m.st !== 'none' && m.st !== 'bad') mb += m.mb * m.pct / 100; });
+    $('foldersize').textContent = '· ' + (mb >= 1000 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB');
+  }
+  function tick() {
+    if (timer) return;
+    timer = setInterval(function () {
+      var any = false;
+      MODELS.forEach(function (m) { if (m.st !== 'loading') return; any = true; m.pct += 3; if (m.pct >= 100) { m.pct = 100; m.st = 'have'; $('say').textContent = m.n + ' downloaded and checked.'; } });
+      if (!any) { clearInterval(timer); timer = null; }
+      drawModels();
+    }, 400);
+  }
+
+  // ---------- graphics card ----------
+  function drawGpu() {
+    var v = $('gpuvar').value, on = $('gpusw').classList.contains('on'), h;
+    $('gpusay').textContent = on ? 'On' : 'Off';
+    if (!on) h = '<span class="mt-st interrupted">switched off</span><span>Speech runs on the processor. Expect it to be several times slower.</span>';
+    else if (v === 'ok') h = '<span class="mt-st done">in use</span><b>NVIDIA GeForce RTX 4060</b><span class="muted">8 GB video memory · through Vulkan · the model uses about 2 GB (estimate)</span>';
+    else if (v === 'bad') h = '<span class="mt-st failed">not usable</span><b>NVIDIA GeForce RTX 4060</b><span class="muted">found, but the Vulkan driver could not be loaded. Update the graphics driver. Until then speech runs on the processor (slower).</span>';
+    else h = '<span class="mt-st interrupted">none found</span><span>No graphics card that can run the model. Speech runs on the processor.</span><span class="grow"></span><span class="muted">Suggested: the <b class="mono">small</b> model</span>';
+    $('gpu').innerHTML = '<div class="mt-gpu">' + h + '</div>';
+  }
+
+  // ---------- sound test ----------
+  var testing = false;
+  function drawMeters() {
+    $('meters').innerHTML = M.lvl('You · microphone ', testing ? 40 : 0, { wide: true, id: testing ? 'y' : null, off: !testing }) + ' &nbsp; ' + M.lvl('Others · sound of this PC ', testing ? 55 : 0, { wide: true, id: testing ? 'o' : null, off: !testing });
+    $('testbtn').textContent = testing ? 'Stop test' : 'Start test';
+    $('testsay').textContent = testing ? 'Listening on both devices. Nothing is saved.' : 'Speak, and play any sound on the PC: both meters should move.';
+  }
+  setInterval(function () {
+    document.querySelectorAll('[data-lvl]').forEach(function (e) { var f = e.querySelector('.fill'), p = Math.round(10 + Math.random() * 75); f.style.width = p + '%'; f.classList.toggle('hot', p > 80); });
+  }, 250);
+
+  // ---------- push-to-talk shortcut ----------
+  var keys = ['Ctrl', 'Alt', 'Space'], listen = false;
+  function drawKey() {
+    var f = $('keyfield'); f.classList.toggle('listen', listen);
+    f.innerHTML = listen ? 'Press the keys… <span class="faint xs">Esc cancels</span>' : '<span class="faint xs">hold</span> ' + keys.map(function (k) { return '<span class="kbd">' + k + '</span>'; }).join(' + ');
+  }
+  $('keyfield').addEventListener('click', function () { listen = true; drawKey(); });
+  $('keyreset').addEventListener('click', function () { keys = ['Ctrl', 'Alt', 'Space']; listen = false; drawKey(); $('keysay').textContent = 'Reset to Ctrl + Alt + Space.'; });
+  document.addEventListener('keydown', function (e) {
+    if (!listen) return; e.preventDefault();
+    if (e.key === 'Escape') { listen = false; drawKey(); return; }
+    if (['Control', 'Alt', 'Shift', 'Meta'].indexOf(e.key) >= 0) return;
+    var k = []; if (e.ctrlKey) k.push('Ctrl'); if (e.altKey) k.push('Alt'); if (e.shiftKey) k.push('Shift');
+    var name = e.key === ' ' ? 'Space' : e.key.length === 1 ? e.key.toUpperCase() : e.key;
+    if (!k.length) { $('keysay').innerHTML = '<span style="color:var(--danger)">Use Ctrl, Alt or Shift with another key: a single key would start recording while you type.</span>'; return; }
+    k.push(name); keys = k; listen = false; drawKey(); $('keysay').textContent = 'Shortcut set to ' + k.join(' + ') + '. Works only while Agent Monitor is the window in front.';
+  });
+
+  // ---------- clicks ----------
+  document.addEventListener('click', function (e) {
+    var t;
+    if ((t = e.target.closest('.mock-toolbar [data-sc]'))) { document.querySelectorAll('.mock-toolbar [data-sc]').forEach(function (b) { b.classList.toggle('on', b === t); }); setModels(t.dataset.sc); return; }
+    if (e.target.closest('[data-note-x]')) { e.preventDefault(); $('review').hidden = true; return; }
+    if ((t = e.target.closest('[data-seg] button'))) { t.parentElement.querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b === t); }); return; }
+    if (e.target.id === 'testbtn') { testing = !testing; drawMeters(); return; }
+    if (e.target.id === 'gpusw') { setTimeout(drawGpu, 0); return; }
+    if (e.target.closest('[data-dismiss]')) { $('modal').hidden = true; return; }
+    if ((t = e.target.closest('[data-act="usefile"]'))) {
+      $('modal').innerHTML = '<div class="dialog"><div class="dialog-head"><h2>Use a model file from disk</h2></div><div class="dialog-body"><div class="field"><label>File</label><div class="row"><input class="input" value="D:\\Downloads\\ggml-large-v3-turbo.bin" readonly><button class="btn">Browse…</button></div>' +
+        '<span class="hint">The file is copied into the model folder and checked. A file the app does not know is refused.</span></div></div><div class="dialog-foot"><span class="grow"></span><button class="btn" data-dismiss>Cancel</button><button class="btn primary" data-dismiss>Copy and check</button></div></div>';
+      $('modal').hidden = false; return;
+    }
+    if ((t = e.target.closest('[data-m]'))) {
+      var m = MODELS[+t.dataset.i], a = t.dataset.m;
+      if (a === 'get') { m.st = 'loading'; $('say').textContent = 'Downloading ' + m.n + (m.pct ? ', continuing at ' + m.pct + ' %.' : ' (' + m.size + ').'); tick(); }
+      else if (a === 'again') { m.st = 'loading'; m.pct = 0; tick(); }
+      else if (a === 'cancel') { m.st = 'stopped'; $('say').textContent = 'Download stopped. What was downloaded is kept, so it can continue.'; }
+      else if (a === 'del') { m.st = 'none'; m.pct = 0; if (use === m.n) { var other = MODELS.filter(function (x) { return x.st === 'have'; })[0]; use = other ? other.n : 'large-v3-turbo'; } $('say').textContent = m.n + ' removed from this PC.'; }
+      else if (a === 'use') { use = m.n; $('say').textContent = 'The next transcription uses ' + m.n + '.'; }
+      drawModels(); return;
+    }
+  });
+  $('gpuvar').addEventListener('change', drawGpu);
+  $('res').addEventListener('change', function () { $('resest').textContent = { src: 'About 1.4 GB per hour for a 2560 × 1440 screen (estimate).', '1080': 'About 1.4 GB per hour (estimate).', '720': 'About 0.8 GB per hour (estimate).' }[this.value]; });
+
+  setModels('normal'); drawGpu(); drawMeters(); drawKey();
+  if (location.hash) { var el = document.querySelector(location.hash); if (el) el.scrollIntoView(); }
+})();
+</script>
+</body>
+</html>

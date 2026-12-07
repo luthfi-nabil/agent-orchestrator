@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keyboard and focus — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m9.css">
+<style>
+  .modal-layer { z-index: 60; }
+  .modal-layer[hidden] { display: none; }
+  .modal-layer.top { align-items: flex-start; padding-top: 14vh; }
+  .parts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp-4); }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); width: 100%; }
+  .mini-tabs { display: flex; border-bottom: 1px solid var(--border); width: 100%; }
+  .h9-part > .row { flex-wrap: wrap; }
+  .h9-part .ftab { min-width: 0; max-width: 100%; flex: 0 1 auto; width: auto; }
+  .mini-tabs .tab { height: 32px; padding: 0 6px; font-size: var(--ts-sm); background: none; border: 0; border-bottom: 2px solid transparent; font: inherit; color: var(--text-muted); cursor: pointer; }
+  .mini-tabs .tab.active { color: var(--text); border-bottom-color: var(--accent); }
+  .mini-list { border: 1px solid var(--border); border-radius: var(--r-md); width: 100%; overflow: hidden; }
+  .mini-list .list-item { padding: var(--sp-2) var(--sp-3); font-size: var(--ts-sm); }
+  .mini-list .list-item:last-child { border-bottom: 0; }
+  .kcard { position: relative; width: 100%; }
+  .termfocus { border: 2px solid var(--focus); border-radius: var(--r-md); overflow: hidden; }
+</style>
+</head>
+<body class="h9-focusable">
+<div class="shell">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor <span class="faint small" style="font-weight:400">1.0.0</span></span>
+    <span class="vsep"></span><span class="folder-chip">invoice-service</span><span class="grow"></span>
+    <button class="btn ghost sm" id="open-sheet" title="Keyboard shortcuts (F1)">ⓘ</button>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+
+  <nav class="sidebar">
+    <div class="nav-label">Floor</div>
+    <a class="nav-item" href="floor.html"><span class="glyph">▦</span><span class="grow">Agents</span><span class="kbd">Ctrl 1</span></a>
+    <a class="nav-item" href="board.html"><span class="glyph">☰</span><span class="grow">Board</span><span class="kbd">Ctrl 2</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#sheet"><span class="grow">1 · Shortcut sheet (F1)</span></a>
+    <a class="nav-item" href="#ring"><span class="grow">2 · Focus ring</span></a>
+    <a class="nav-item" href="#order"><span class="grow">3 · Focus order</span></a>
+    <a class="nav-item" href="#dialog"><span class="grow">4 · Focus in a dialog</span></a>
+    <a class="nav-item" href="#terminal"><span class="grow">5 · Terminal has focus</span></a>
+    <a class="nav-item" href="#jump"><span class="grow">6 · Jump to an agent</span></a>
+    <a class="nav-item" href="#defaults"><span class="grow">7 · Defaults chosen</span></a>
+    <div class="sidebar-foot">Milestone 9 · <a href="states.html">states.html</a> · <a href="m9-changes.html">m9-changes.html</a></div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Keyboard and focus</h1>
+        <span class="muted small">Every action reachable without a mouse (plan-m9.md section 2.8, criteria H6a and H6b). On this page <span class="h9-key">F1</span> opens the sheet, <span class="h9-key">Ctrl</span>+<span class="h9-key">K</span> the jump box, <span class="h9-key">Tab</span> moves the ring, <span class="h9-key">Esc</span> closes.</span>
+      </div>
+      <span class="grow"></span>
+      <button class="btn" id="btn-jump">Jump to an agent <span class="kbd">Ctrl K</span></button>
+      <button class="btn primary" id="btn-sheet">Shortcut sheet <span class="kbd" style="color:inherit;border-color:currentColor">F1</span></button>
+    </div>
+
+    <div class="page-body">
+
+      <!-- ============ 1 SHEET ============ -->
+      <section class="col gap-3" id="sheet">
+        <div class="row"><h2>1 · The shortcut sheet</h2><span class="faint xs">H6b</span><span class="muted small">A dialog opened by F1 from any screen, also from the ⓘ menu. Read only; it lists every shortcut that exists.</span></div>
+        <div class="h9-frame scrim still">
+          <div class="dialog h9-sheet" style="max-width:760px">
+            <div class="dialog-head"><h2 class="grow">Keyboard shortcuts</h2><span class="faint small">Press <span class="h9-key">F1</span> again or <span class="h9-key">Esc</span> to close</span><button class="btn ghost sm">✕</button></div>
+            <div class="dialog-body"><div class="h9-keys" id="keys-still"></div>
+              <div class="callout"><span>▣</span><span>While a <b>terminal</b> has the focus, keys go to the agent's CLI. Only the shortcuts marked <span class="tag h9">terminal</span> work there. Press <span class="h9-key">Ctrl</span>+<span class="h9-key">L</span> or click outside the terminal to use the others.</span></div>
+            </div>
+            <div class="dialog-foot"><span class="faint xs grow">The same list is in docs\shortcuts.md.</span><button class="btn primary">Close</button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 2 RING ============ -->
+      <section class="col gap-3" id="ring">
+        <div class="row"><h2>2 · The focus ring</h2><span class="faint xs">H6a</span><span class="muted small">One look everywhere: a 2 px line in the focus colour. Outside the control with a 1 px gap where there is room; inside the edge for rows, tabs and cards that touch their neighbours.</span></div>
+        <div class="panel panel-body">
+          <div class="parts">
+            <div class="h9-part"><span class="lb">Button</span>
+              <div class="pair"><button class="btn">Cancel</button><button class="btn h9-ring">Cancel</button></div>
+              <div class="pair"><button class="btn primary">Save</button><button class="btn primary h9-ring">Save</button></div>
+              <div class="pair"><button class="btn ghost sm">✕</button><button class="btn ghost sm h9-ring">✕</button></div>
+              <div class="pair"><span class="switch on"></span><span class="switch on h9-ring"></span></div>
+              <span class="lb">outside, 1 px gap</span></div>
+            <div class="h9-part"><span class="lb">Field</span>
+              <input class="input" value="api-dev" readonly tabindex="-1" style="width:100%">
+              <input class="input h9-ring" value="api-dev" readonly tabindex="-1" style="width:100%;border-color:var(--focus)">
+              <select class="select h9-ring" tabindex="-1" style="width:100%;border-color:var(--focus)"><option>Claude Code</option></select>
+              <span class="lb">outside, and the border takes the colour; the text cursor shows too</span></div>
+            <div class="h9-part"><span class="lb">List row</span>
+              <div class="mini-list">
+                <div class="list-item">lead <span class="grow"></span><span class="faint xs">idle</span></div>
+                <div class="list-item selected h9-ring in">api-dev <span class="grow"></span><span class="faint xs">active</span></div>
+                <div class="list-item">ui-dev <span class="grow"></span><span class="faint xs">idle</span></div>
+              </div>
+              <span class="lb">inside the row; the selected fill stays, so "selected" and "focused" can differ</span>
+              <div class="mini-list">
+                <div class="list-item selected">lead</div>
+                <div class="list-item h9-ring in">api-dev</div>
+              </div>
+              <span class="lb">selected: lead · focus: api-dev (Enter selects)</span></div>
+            <div class="h9-part"><span class="lb">Tab</span>
+              <div class="mini-tabs"><button class="tab active" tabindex="-1">Terminal</button><button class="tab h9-ring in" tabindex="-1">Queue</button><button class="tab" tabindex="-1">Memory</button></div>
+              <span class="lb">inside; ← → move between tabs, Enter opens</span>
+              <div class="row" style="gap:2px;width:100%"><span class="ftab" style="border:1px solid var(--border);padding:0 8px;height:28px;display:inline-flex;align-items:center;border-radius:var(--r-md) var(--r-md) 0 0;font-size:var(--ts-sm)">invoice-service</span><span class="ftab h9-ring in" style="border:1px solid var(--border);padding:0 8px;height:28px;display:inline-flex;align-items:center;border-radius:var(--r-md) var(--r-md) 0 0;font-size:var(--ts-sm)">docs-site</span></div>
+              <span class="lb">folder tab: the same</span></div>
+            <div class="h9-part"><span class="lb">Card</span>
+              <div class="kcard"><span class="key">INV-14</span><span class="title">Retry on 429</span></div>
+              <div class="kcard h9-ring in"><span class="key">INV-15</span><span class="title">Retry logic</span><div class="meta"><span class="who"><span class="avatar">AD</span>api-dev</span></div></div>
+              <span class="lb">inside the card; ← → move it a column, Enter opens it</span></div>
+          </div>
+        </div>
+        <ul class="h9-rules">
+          <li><b>Colour:</b> <span class="mono">--focus</span> (dark #38bdf8, light #0284c7): 3:1 or better against every surface in both themes.</li>
+          <li><b>Keyboard only:</b> the ring shows after Tab, Shift+Tab or an arrow key, not after a mouse click.</li>
+          <li><b>Never hidden:</b> a focused row scrolls into view; a ring is never cut off by its panel (inside rings for anything in a scrolling list).</li>
+          <li><b>Off controls are skipped;</b> a control that is off for a reason shows the reason as text next to it, so nothing is lost by skipping it.</li>
+          <li><b>Iced:</b> the widget's focused style draws the 2 px border; custom rows and cards take focus through the same focusable wrapper as buttons.</li>
+        </ul>
+      </section>
+
+      <!-- ============ 3 ORDER ============ -->
+      <section class="col gap-3" id="order">
+        <div class="row"><h2>3 · Focus order on a screen</h2><span class="faint xs">H6a</span><span class="muted small">Reading order: title bar, folder tabs, sidebar, page head, content, status bar. Lists are one stop; arrows move inside.</span></div>
+        <div class="h9-frame still">
+          <div class="titlebar" style="border-bottom:1px solid var(--border)"><span class="h9-order">1</span><span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span><span class="grow"></span><button class="btn ghost sm">ⓘ</button><button class="btn ghost sm">◐</button></div>
+          <div class="row" style="height:36px;padding:0 var(--sp-3);border-bottom:1px solid var(--border);background:var(--bg-surface);gap:var(--sp-2)"><span class="h9-order">2</span><span class="small">invoice-service</span><span class="small faint">docs-site</span><span class="small faint">＋</span><span class="grow"></span><span class="faint xs">one stop · ← → between tabs</span></div>
+          <div class="row" style="align-items:stretch;gap:0">
+            <div class="col" style="width:150px;border-right:1px solid var(--border);padding:var(--sp-2);gap:2px;background:var(--bg-surface)"><span class="h9-order">3</span><a class="nav-item active"><span class="grow">Agents</span></a><a class="nav-item"><span class="grow">Board</span></a><a class="nav-item"><span class="grow">Ask me</span></a><span class="faint xs">one stop · ↑ ↓</span></div>
+            <div class="col grow" style="min-width:0">
+              <div class="row" style="padding:var(--sp-2) var(--sp-4);border-bottom:1px solid var(--border)"><span class="h9-order">4</span><b class="grow">Agents</b><button class="btn sm">Archive</button><button class="btn sm primary">＋ New agent</button></div>
+              <div class="col" style="padding:var(--sp-3) var(--sp-4);gap:var(--sp-2)">
+                <div class="row"><span class="h9-order">5</span><span class="small grow">agent table: one stop · ↑ ↓ rows · Enter selects · → opens the row's buttons</span></div>
+                <div class="row"><span class="h9-order">6</span><span class="small grow">terminal: one stop · keys go to the CLI · leave with Ctrl+L or Ctrl+1..9</span></div>
+                <div class="row"><span class="h9-order">7</span><span class="small grow">composer: text box, ＋ File, ＋ Folder, Send / Steer switch, send button</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="h9-statusbar"><span class="h9-order">8</span><span class="sb-item">invoice-service</span><span class="grow"></span><span class="h9-errcount has">! 7 errors</span></div>
+        </div>
+        <ul class="h9-rules">
+          <li><b>Tab and Shift+Tab</b> go 1 → 8 and round again. <b>Enter</b> (or Space on a button) activates; <b>Esc</b> closes the topmost dialog, drawer, menu or pane.</li>
+          <li><b>A list, table, tab strip or kanban column is one Tab stop;</b> arrows move inside it and Home / End go to the first and last row. This keeps Tab short on a floor with 20 agents.</li>
+          <li><b>Row actions</b> (the buttons at the end of a row): → from the row moves into them, ← goes back; they are also on the row's menu with <span class="h9-key">Shift</span>+<span class="h9-key">F10</span>.</li>
+          <li><b>Board:</b> ← → between columns, ↑ ↓ between cards; <span class="h9-key">Alt</span>+<span class="h9-key">←</span> <span class="h9-key">Alt</span>+<span class="h9-key">→</span> move the focused card a column (the ◀ ▶ buttons).</li>
+          <li><b>After an action</b> the focus goes somewhere sensible: after a dialog closes, back to the button that opened it; after a row is removed, to the next row; after a screen change, to the page's first control.</li>
+        </ul>
+      </section>
+
+      <!-- ============ 4 DIALOG ============ -->
+      <section class="col gap-3" id="dialog">
+        <div class="row"><h2>4 · Focus held inside a dialog</h2><span class="faint xs">H6a</span><span class="muted small">Tab goes round inside the dialog and never reaches the screen behind it. Esc closes. Try it: the About dialog on <a href="states.html">states.html</a> and the two dialogs on this page do this.</span></div>
+        <div class="h9-gallery">
+          <div class="h9-shot"><div class="cap"><b>Order inside a dialog</b><span class="muted small">first field first; the foot last; then back to the top</span></div>
+            <div class="h9-frame scrim still"><div class="h9-trap"><div class="dialog" style="border:1px solid var(--border-strong);border-radius:var(--r-lg)">
+              <div class="dialog-head"><h2 class="grow">New card</h2><span class="h9-order">6</span><button class="btn ghost sm">✕</button></div>
+              <div class="dialog-body">
+                <div class="field"><label>Title</label><div class="row"><span class="h9-order">1</span><input class="input grow h9-ring" style="border-color:var(--focus)" value="" placeholder="What needs doing" tabindex="-1"></div></div>
+                <div class="grid-2"><div class="field"><label>Column</label><div class="row"><span class="h9-order">2</span><select class="select grow" tabindex="-1"><option>To do</option></select></div></div>
+                  <div class="field"><label>Assignee</label><div class="row"><span class="h9-order">3</span><select class="select grow" tabindex="-1"><option>unassigned</option></select></div></div></div>
+              </div>
+              <div class="dialog-foot"><span class="grow"></span><span class="h9-order">4</span><button class="btn">Cancel</button><span class="h9-order">5</span><button class="btn primary">Create card</button></div>
+            </div></div></div></div>
+
+          <div class="h9-shot"><div class="cap"><b>Rules</b></div>
+            <ul class="h9-rules">
+              <li><b>Opens on</b> the first field; a dialog with no field opens on its safe button (Cancel or Close); a question that can lose data opens on the choice that loses nothing.</li>
+              <li><b>Enter</b> in a one-line field presses the primary button. In a multi-line box Enter is a new line and <span class="h9-key">Ctrl</span>+<span class="h9-key">Enter</span> presses it.</li>
+              <li><b>Esc</b> is Cancel. With typed text that would be lost it asks once: "Discard what you typed?" (Keep editing has the focus).</li>
+              <li><b>Shortcuts are off</b> while a dialog is open, except Esc and F1.</li>
+              <li><b>The same holds for</b> the error drawer, the live terminal drawer, menus and the jump box: focus goes in when they open and back to the opener when they close.</li>
+              <li><b>The engine-stopped banner</b> takes the focus to "Restart the app"; Tab reaches only the banner's buttons.</li>
+            </ul></div>
+        </div>
+      </section>
+
+      <!-- ============ 5 TERMINAL ============ -->
+      <section class="col gap-3" id="terminal">
+        <div class="row"><h2>5 · While the terminal has the focus</h2><span class="faint xs">H6b · assumption B4</span><span class="muted small">Keys belong to the CLI. The frame shows where the keys go.</span></div>
+        <div class="h9-gallery">
+          <div class="h9-shot"><div class="cap"><b>Terminal focused</b><span class="muted small">2 px frame, a label in the header</span></div>
+            <div class="h9-frame still pad"><div class="termfocus">
+              <div class="term-bar"><b>api-dev</b><span class="faint">claude · 132 × 34</span><span class="grow"></span><span class="tag h9">keys go to the CLI</span><button class="btn ghost sm">Find <span class="kbd">Ctrl Shift F</span></button></div>
+              <div class="h9-term">● Running cargo test --workspace
+  test queue::fifo_order ... ok
+  test queue::pause_resume ... ok
+> <span style="background:var(--text);color:var(--bg-sunken)"> </span></div>
+            </div></div></div>
+          <div class="h9-shot"><div class="cap"><b>What still works there</b></div>
+            <div class="h9-frame still pad"><div class="h9-kgroup" id="keys-term"></div></div>
+            <ul class="h9-rules">
+              <li><b>Everything else is typed into the CLI</b>, Ctrl+K, Ctrl+N, Ctrl+W, Tab and F1 included: CLIs use them.</li>
+              <li><b>Tab does not leave the terminal.</b> The ways out are Ctrl+L (composer), Ctrl+1..9 (a screen), Ctrl+Tab (another folder) and the mouse.</li>
+              <li><b>Nothing is typed while a permission prompt waits</b> (Feature 15); the composer says so.</li>
+            </ul></div>
+        </div>
+      </section>
+
+      <!-- ============ 6 JUMP ============ -->
+      <section class="col gap-3" id="jump">
+        <div class="row"><h2>6 · Jump to an agent (Ctrl+K)</h2><span class="muted small">A small box over the current screen. Type part of a name; Enter opens that agent's detail.</span></div>
+        <div class="h9-gallery">
+          <div class="h9-shot"><div class="cap"><b>Open, two letters typed</b></div>
+            <div class="h9-frame scrim still" style="align-items:center"><div class="h9-jump">
+              <div class="ji"><span class="faint">⌕</span><input class="input" value="de" tabindex="-1"><span class="kbd">Esc</span></div>
+              <div class="jr on"><span class="avatar">AD</span><b>api-<u>de</u>v</b><span class="badge state-active"><span class="dot"></span>active</span><span class="grow"></span><span class="faint xs">invoice-service</span></div>
+              <div class="jr"><span class="avatar">UD</span><b>ui-<u>de</u>v</b><span class="badge state-idle"><span class="dot"></span>idle</span><span class="grow"></span><span class="faint xs">invoice-service</span></div>
+              <div class="jr"><span class="avatar">DW</span><b>docs-writer</b><span class="badge state-archived"><span class="dot"></span>archived</span><span class="grow"></span><span class="faint xs">docs-site</span></div>
+              <div class="jf"><span>↑ ↓ choose</span><span>Enter open</span><span>Ctrl+Enter open its queue</span><span class="grow"></span><span>3 of 11 agents</span></div>
+            </div></div></div>
+          <div class="h9-shot"><div class="cap"><b>No match</b></div>
+            <div class="h9-frame scrim still" style="align-items:center"><div class="h9-jump">
+              <div class="ji"><span class="faint">⌕</span><input class="input" value="zeb" tabindex="-1"><span class="kbd">Esc</span></div>
+              <div class="h9-empty small"><span class="tt">No agent is named like "zeb"</span><span class="tx">Names from every open folder are searched.</span><button class="btn sm">＋ New agent "zeb"</button></div>
+            </div></div>
+            <ul class="h9-rules">
+              <li><b>Searches</b> name and id, every open folder; this folder's agents first, then active before idle before archived.</li>
+              <li><b>An agent in another folder</b> switches the tab, then opens its detail.</li>
+              <li><b>Opens empty</b> with the 8 agents used last.</li>
+            </ul></div>
+        </div>
+      </section>
+
+      <!-- ============ 7 DEFAULTS ============ -->
+      <section class="col gap-3" id="defaults">
+        <div class="row"><h2>7 · Defaults chosen</h2></div>
+        <div class="panel panel-body">
+          <ol class="h9-rules" style="list-style:decimal">
+            <li><b>Ctrl+1..9 follow the sidebar from the top:</b> Agents, Board, Plan, Ask me, Chat, Guardrails, Fleet status, Event log, Automations. Connections and Providers have no number (sidebar or Tab).</li>
+            <li><b>One shortcut added to the plan's list:</b> Ctrl+Shift+E opens the error drawer.</li>
+            <li><b>Lists, tables, tab strips and columns are one Tab stop</b> with arrow keys inside, not one stop per row.</li>
+            <li><b>Board keys:</b> arrows between cards and columns, Alt+← Alt+→ move a card.</li>
+            <li><b>Row menu on Shift+F10</b> (the Windows context-menu key) for the row's buttons.</li>
+            <li><b>In the terminal only five shortcuts work:</b> Ctrl+L, Ctrl+1..9, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Shift+F. F1 does not: some CLIs use it.</li>
+            <li><b>The sheet is read only;</b> shortcuts cannot be changed in version 1.</li>
+            <li><b>Jump box:</b> searches all open folders, 8 recent agents when empty, "New agent" when nothing matches.</li>
+            <li><b>The sidebar shows the Ctrl+number as a small key hint</b> next to each of the nine screens.</li>
+          </ol>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<!-- live sheet -->
+<div class="modal-layer" id="sheet-layer" hidden>
+  <div class="dialog h9-sheet" role="dialog" aria-label="Keyboard shortcuts">
+    <div class="dialog-head"><h2 class="grow">Keyboard shortcuts</h2><span class="faint small">Press <span class="h9-key">F1</span> again or <span class="h9-key">Esc</span> to close</span><button class="btn ghost sm" data-close>✕</button></div>
+    <div class="dialog-body"><div class="h9-keys" id="keys-live"></div>
+      <div class="callout"><span>▣</span><span>While a <b>terminal</b> has the focus, keys go to the agent's CLI. Only the shortcuts marked <span class="tag h9">terminal</span> work there.</span></div></div>
+    <div class="dialog-foot"><span class="faint xs grow">The same list is in docs\shortcuts.md.</span><button class="btn primary" data-close id="sheet-close">Close</button></div>
+  </div>
+</div>
+
+<!-- live jump box -->
+<div class="modal-layer top" id="jump-layer" hidden>
+  <div class="h9-jump" role="dialog" aria-label="Jump to an agent">
+    <div class="ji"><span class="faint">⌕</span><input class="input" id="jump-in" placeholder="Agent name"><span class="kbd">Esc</span></div>
+    <div id="jump-list"></div>
+    <div class="jf"><span>↑ ↓ choose</span><span>Enter open</span><span class="grow"></span><span id="jump-n"></span></div>
+  </div>
+</div>
+
+<div class="mock-note"><span class="close">✕</span><b>Keyboard (M9) — reviewer notes</b>
+  <ul><li>F1 opens the live sheet; Ctrl+K the live jump box; Tab is held inside both.</li><li>The numbered circles are reviewer aids, not part of the UI.</li></ul></div>
+
+<script src="mock.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var T = '<span class="tag h9">terminal</span>';
+  var groups = [
+    ['Screens', [
+      [['Ctrl', '1'], 'Agents', T], [['Ctrl', '2'], 'Board', T], [['Ctrl', '3'], 'Plan', T], [['Ctrl', '4'], 'Ask me', T], [['Ctrl', '5'], 'Chat', T],
+      [['Ctrl', '6'], 'Guardrails', T], [['Ctrl', '7'], 'Fleet status', T], [['Ctrl', '8'], 'Event log', T], [['Ctrl', '9'], 'Automations', T]]],
+    ['Folders', [
+      [['Ctrl', 'Tab'], 'Next folder tab', T], [['Ctrl', 'Shift', 'Tab'], 'Previous folder tab', T],
+      [['Ctrl', 'T'], 'Open a folder in a new tab', ''], [['Ctrl', 'W'], 'Close this tab', 'asks first when agents run']]],
+    ['Agents', [
+      [['Ctrl', 'N'], 'New agent', ''], [['Ctrl', 'K'], 'Jump to an agent by name', ''],
+      [['Ctrl', 'L'], 'Go to the message box (composer)', T], [['Ctrl', 'Shift', 'F'], 'Find in the terminal', T]]],
+    ['Moving around', [
+      [['Tab'], 'Next control', ''], [['Shift', 'Tab'], 'Previous control', ''], [['↑', '↓', '←', '→'], 'Move inside a list, table, tabs or the board', ''],
+      [['Home'], 'First row', ''], [['End'], 'Last row', ''], [['Enter'], 'Activate, select or open', ''], [['Esc'], 'Close the dialog, drawer or menu', ''],
+      [['Shift', 'F10'], 'Menu of the focused row', '']]],
+    ['Board', [
+      [['Alt', '←'], 'Move the card one column left', ''], [['Alt', '→'], 'Move the card one column right', '']]],
+    ['Help and errors', [
+      [['F1'], 'This sheet', ''], [['Ctrl', 'Shift', 'E'], 'Errors on this floor', '']]]
+  ];
+  function combo(keys) {
+    var arrows = keys.length === 4 && keys[0] === '↑';
+    return '<span class="h9-combo">' + keys.map(function (k) { return '<span class="h9-key">' + k + '</span>'; }).join(arrows ? '' : '+') + '</span>';
+  }
+  function row(r) { return '<div class="h9-krow"><span class="what">' + r[1] + (r[2] && r[2] !== T ? ' <span class="note">· ' + r[2] + '</span>' : '') + '</span>' + (r[2] === T ? T : '') + combo(r[0]) + '</div>'; }
+  var html = groups.map(function (g) { return '<div class="h9-kgroup"><h3>' + g[0] + '</h3>' + g[1].map(row).join('') + '</div>'; }).join('');
+  $('keys-still').innerHTML = html; $('keys-live').innerHTML = html;
+  var term = [];
+  groups.forEach(function (g) { g[1].forEach(function (r) { if (r[2] === T) term.push(r); }); });
+  $('keys-term').innerHTML = [
+    [['Ctrl', 'L'], 'Go to the message box (composer)', ''], [['Ctrl', '1…9'], 'Go to a screen', ''], [['Ctrl', 'Tab'], 'Next folder tab', ''],
+    [['Ctrl', 'Shift', 'Tab'], 'Previous folder tab', ''], [['Ctrl', 'Shift', 'F'], 'Find in the terminal', '']].map(row).join('');
+
+  var agents = [['AD', 'api-dev', 'active', 'invoice-service'], ['UD', 'ui-dev', 'idle', 'invoice-service'], ['LD', 'lead', 'idle', 'invoice-service'], ['QA', 'qa', 'idle', 'invoice-service'],
+    ['RV', 'reviewer', 'paused', 'invoice-service'], ['RS', 'researcher', 'active', 'invoice-service'], ['DW', 'docs-writer', 'archived', 'docs-site'], ['PL', 'planner', 'archived', 'docs-site']];
+  var sel = 0, shown = [];
+  function jumpDraw() {
+    var q = $('jump-in').value.toLowerCase();
+    shown = agents.filter(function (a) { return a[1].indexOf(q) >= 0; });
+    if (sel >= shown.length) sel = Math.max(0, shown.length - 1);
+    $('jump-list').innerHTML = shown.length ? shown.map(function (a, i) {
+      return '<div class="jr' + (i === sel ? ' on' : '') + '"><span class="avatar">' + a[0] + '</span><b>' + a[1] + '</b><span class="badge state-' + a[2] + '"><span class="dot"></span>' + a[2] +
+        '</span><span class="grow"></span><span class="faint xs">' + a[3] + '</span></div>';
+    }).join('') : '<div class="h9-empty small"><span class="tt">No agent is named like "' + q.replace(/</g, '&lt;') + '"</span><span class="tx">Names from every open folder are searched.</span></div>';
+    $('jump-n').textContent = shown.length + ' of ' + agents.length + ' agents';
+  }
+  var opener = null;
+  function open(id, focusId) { opener = document.activeElement; $('sheet-layer').hidden = true; $('jump-layer').hidden = true; $(id).hidden = false; $(focusId).focus(); if (id === 'jump-layer') { $('jump-in').value = ''; sel = 0; jumpDraw(); } }
+  function closeAll() { $('sheet-layer').hidden = true; $('jump-layer').hidden = true; if (opener && opener.focus) opener.focus(); }
+  function openLayer() { return !$('sheet-layer').hidden ? $('sheet-layer') : !$('jump-layer').hidden ? $('jump-layer') : null; }
+
+  document.addEventListener('click', function (e) {
+    if (e.target.closest('#btn-sheet') || e.target.closest('#open-sheet')) return open('sheet-layer', 'sheet-close');
+    if (e.target.closest('#btn-jump')) return open('jump-layer', 'jump-in');
+    if (e.target.closest('[data-close]') || e.target.classList.contains('modal-layer')) return closeAll();
+  });
+  $('jump-in').addEventListener('input', function () { sel = 0; jumpDraw(); });
+  document.addEventListener('keydown', function (e) {
+    var layer = openLayer();
+    if (e.key === 'F1') { e.preventDefault(); return $('sheet-layer').hidden ? open('sheet-layer', 'sheet-close') : closeAll(); }
+    if (e.key === 'Escape' && layer) return closeAll();
+    if (e.ctrlKey && !e.shiftKey && (e.key === 'k' || e.key === 'K') && !layer) { e.preventDefault(); return open('jump-layer', 'jump-in'); }
+    if (layer === $('jump-layer')) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(shown.length - 1, sel + 1); jumpDraw(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); jumpDraw(); }
+      if (e.key === 'Enter' && shown[sel]) { location.href = 'agent-detail.html'; }
+    }
+    if (e.key === 'Tab' && layer) {
+      var f = layer.querySelectorAll('button, input, a[href]'), first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+  });
+  if (location.hash === '#sheet-open') open('sheet-layer', 'sheet-close');
+})();
+</script>
+</body>
+</html>

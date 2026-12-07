@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m7.css">
+<style>
+  .mock-toolbar { bottom: auto; top: 9px; left: 190px; } /* reviewer buttons sit in the title bar here: the composer owns the bottom edge */
+</style>
+</head>
+<body>
+<div class="shell with-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="grow"></span>
+    <span class="stat"><span style="color:var(--state-active)">●</span><b>4</b> active</span>
+    <span class="stat"><span style="color:var(--state-idle)">●</span><b>2</b> idle</span>
+    <span class="stat"><span style="color:var(--kind-temp)">●</span>temps <b>1/3</b></span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle>◐</button>
+  </header>
+  <div class="foldertabs" id="foldertabs"></div>
+
+  <nav class="sidebar">
+    <div class="nav-label">Floor</div>
+    <a class="nav-item" href="floor.html"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">7</span></a>
+    <a class="nav-item active" href="chat.html"><span class="glyph">✉</span><span class="grow">Chat</span><span class="tb unread" data-chat-you title="Unread in the You box"></span><span class="tb rep" data-chat-rep title="Unread done reports"></span></a>
+    <a class="nav-item" href="board.html"><span class="glyph">☰</span><span class="grow">Board</span><span class="faint xs">10</span></a>
+    <a class="nav-item" href="plan-board.html"><span class="glyph">¶</span><span class="grow">Plan</span></a>
+    <a class="nav-item" href="ask-me.html"><span class="glyph">?</span><span class="grow">Ask me</span><span class="tb ask" data-ask-count>? 4</span></a>
+    <div class="nav-label">Control</div>
+    <a class="nav-item" href="guardrails.html"><span class="glyph">⛨</span><span class="grow">Guardrails</span></a>
+    <a class="nav-item" href="fleet.html"><span class="glyph">◉</span><span class="grow">Fleet status</span></a>
+    <a class="nav-item" href="event-log.html"><span class="glyph">≡</span><span class="grow">Event log</span></a>
+    <a class="nav-item disabled"><span class="glyph">⏱</span><span class="grow">Automations</span><span class="tag ms">M8</span></a>
+    <a class="nav-item disabled"><span class="glyph">⇄</span><span class="grow">Connections</span><span class="tag ms">M8</span></a>
+    <div class="nav-label">Settings</div>
+    <a class="nav-item" href="providers.html"><span class="glyph">⚙</span><span class="grow">Providers</span><span class="tb fail">! 1</span></a>
+    <div class="sidebar-foot">Chat: <span class="mono">.agentmonitor\chat\</span><br>All states: <a href="chat-states.html">chat-states.html</a></div>
+  </nav>
+
+  <main class="content">
+    <div class="ch-page">
+      <div class="page-head" style="padding:var(--sp-3) var(--sp-4)">
+        <h1>Chat</h1>
+        <span class="faint small" id="say">You and the agents of <b data-floor-name>invoice-service</b>. Agent-to-agent messages are not shown here.</span>
+        <span class="grow"></span>
+        <div class="seg" id="box-switch" hidden>
+          <button data-box="you">You <b id="sw-you"></b></button>
+          <button data-box="rep">Done reports <b id="sw-rep"></b></button>
+        </div>
+      </div>
+      <div class="ch-main">
+        <div class="ch-boxes" id="boxes">
+          <section class="ch-box you">
+            <div class="ch-box-head">
+              <h3>You</h3><span class="tb unread" id="n-you"></span><span class="grow"></span>
+              <div class="seg" id="f-tag">
+                <button data-f="all">All</button><button data-f="open">Open questions <b id="n-open"></b></button><button data-f="question">Questions</button><button data-f="report">Reports</button><button data-f="done">Done</button>
+              </div>
+              <select class="select" id="f-agent" title="Posts from or to one agent"></select>
+            </div>
+            <div class="ch-listwrap"><div class="ch-list" id="you-list"></div><button class="ch-pill" id="you-pill" hidden></button></div>
+            <div id="chat-cmp"></div>
+          </section>
+          <section class="ch-box rep">
+            <div class="ch-box-head">
+              <h3>Done reports</h3><span class="tb rep" id="n-rep"></span><span class="grow"></span>
+              <select class="select" id="r-agent" title="Reports of one agent"></select>
+              <select class="select" id="r-work" title="Reports about one card"></select>
+            </div>
+            <div class="ch-listwrap"><div class="ch-list" id="rep-list"></div><button class="ch-pill" id="rep-pill" hidden></button></div>
+            <div class="term-foot"><span class="ellipsis">Every done report, whoever it was sent to · read-only · Reply opens a thread</span></div>
+          </section>
+        </div>
+        <aside class="ch-thread" id="thread" hidden></aside>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="mock-toolbar">
+  <button id="sc-agent">Agent posts to you</button>
+  <button id="sc-ask">Agent asks (no card)</button>
+  <button id="sc-done">Done report arrives</button>
+  <button id="sc-one">One box at a time</button>
+  <button id="sc-empty">First run (empty)</button>
+  <button id="sc-read">Mark all read</button>
+  <button id="sc-reset">Reset</button>
+</div>
+
+<div class="mock-note"><span class="close">✕</span><b>Chat (new, M7) — reviewer notes</b>
+  <ul>
+    <li>Two boxes: You (your posts, posts to you, every question) and Done reports (every agent's done). Under 890 px for both, a switch shows one at a time.</li>
+    <li>Type and press Enter to post. No chip means "to the orchestrator". ＋ Agent picks one or several; Whole floor asks first.</li>
+    <li>Click a post for its thread. Answer a question with its buttons or a reply; Ask me and the badges follow.</li>
+    <li>Scroll up, then press "Agent posts to you" (title bar): the "n new" pill shows. A box is read only at the bottom.</li>
+  </ul>
+</div>
+
+<script src="mock.js"></script>
+<script src="mock-tabs.js"></script>
+<script src="mock-md.js"></script>
+<script src="mock-board-data.js"></script>
+<script src="mock-composer.js"></script>
+<script src="mock-chat.js"></script>
+<script>
+  var K = amChat, C = amComposer, posts, ui, drafts, armed = false, seq = 0;
+  var $ = function (id) { return document.getElementById(id); };
+  function reset() {
+    posts = K.seed();
+    ui = { tag: 'all', agent: '', ragent: '', rwork: '', thread: null, force1: false, box: 'you', older: true, loading: false, pill: { you: 0, rep: 0 } };
+    drafts = { chat: K.cstate({}) };
+  }
+  function byId(id) { return posts.filter(function (p) { return p.id === id; })[0]; }
+  function replies(id) { return posts.filter(function (p) { return p.thread === id; }); }
+  function now() { var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; }; return p(d.getHours()) + ':' + p(d.getMinutes()); }
+  // a thread is in the You box when any post of it is (so a done report you replied to shows there too)
+  function youThread(f) { return K.inYou(f) || replies(f.id).some(K.inYou); }
+  function youUnread() { return posts.filter(function (p) { return p.unread && youThread(p.thread ? byId(p.thread) : p); }).length; }
+  function repUnread() { return posts.filter(function (p) { return p.unread && !p.thread && K.inReports(p) && !youThread(p); }).length; }
+  function openQ() { return posts.filter(function (p) { return p.q === 'open'; }); }
+  function atBottom(el) { return el.scrollHeight - el.scrollTop - el.clientHeight < 24; }
+  function toBottom(el) { el.scrollTop = el.scrollHeight; }
+  var sayT; function say(t) { var el = $('say'); if (!el._base) el._base = el.innerHTML; el.innerHTML = t; clearTimeout(sayT); sayT = setTimeout(function () { el.innerHTML = el._base; }, 3000); }
+
+  function rows(box) {
+    return posts.filter(function (p) {
+      if (p.thread) return false;
+      if (box === 'you') {
+        if (!youThread(p)) return false;
+        if (ui.tag === 'open' && p.q !== 'open') return false;
+        if (ui.tag !== 'all' && ui.tag !== 'open' && p.tag !== ui.tag) return false;
+        var a = ui.agent;
+        return !a || p.from === a || p.to.indexOf(a) >= 0 || (p.dl || []).some(function (d) { return d.a === a; });
+      }
+      return K.inReports(p) && (!ui.ragent || p.from === ui.ragent) && (!ui.rwork || p.work === ui.rwork);
+    });
+  }
+  function emptyHtml(box, filtered) {
+    if (filtered) return '<div class="empty"><b style="color:var(--text)">Nothing matches the filter</b><button class="btn sm" data-ch="clear-f">Show all</button></div>';
+    return box === 'you'
+      ? '<div class="empty"><span class="big">✉</span><b style="color:var(--text)">No posts yet</b><span class="small">Write below to give the orchestrator a task, or pick agents with ＋ Agent.<br>Agents answer here, and their questions also show on Ask me.</span></div>'
+      : '<div class="empty"><span class="big">✓</span><b style="color:var(--text)">No done reports yet</b><span class="small">When an agent or a temp finishes a piece of work, its report lands here,<br>whoever it was sent to.</span></div>';
+  }
+  function listHtml(box) {
+    var list = rows(box), h = '', day = null, marked = false;
+    var filtered = box === 'you' ? ui.tag !== 'all' || ui.agent : ui.ragent || ui.rwork;
+    if (!list.length) return emptyHtml(box, filtered && posts.length);
+    if (box === 'you' && !filtered) h += ui.loading ? '<div class="ch-older"><span class="qstate delivering">loading older posts…</span></div>'
+      : ui.older ? '<div class="ch-older"><button class="btn sm" data-ch="older">Load 100 older posts</button><span>showing the newest 100 of 214</span></div>'
+      : '<div class="ch-older">Beginning of the chat</div>';
+    list.forEach(function (p) {
+      var r = replies(p.id), nr = r.some(function (x) { return x.unread; });
+      if (!marked && (p.unread || nr)) { h += '<div class="ch-day new">new</div>'; marked = true; }
+      if (p.day !== day) { h += '<div class="ch-day">' + p.day + '</div>'; day = p.day; }
+      h += K.postHtml(p, { box: box, replies: r.length, newReply: nr, sel: ui.thread === p.id });
+    });
+    return h;
+  }
+  function fillSelect(el, first, vals, cur) {
+    el.innerHTML = '<option value="">' + first + '</option>' + vals.map(function (v) { return '<option' + (v === cur ? ' selected' : '') + '>' + v + '</option>'; }).join('');
+  }
+  function uniq(a) { return a.filter(function (v, i) { return v && a.indexOf(v) === i; }).sort(); }
+  function counts() {
+    var y = youUnread(), r = repUnread(), q = openQ().length;
+    function put(sel, n, txt) { document.querySelectorAll(sel).forEach(function (b) { b.textContent = txt; b.hidden = !n; }); }
+    put('[data-chat-you]', y, y); put('[data-chat-rep]', r, r);
+    put('#n-you', y, y + ' new'); put('#n-rep', r, r + ' new');
+    put('[data-ask-count]', q, '? ' + q);
+    $('n-open').textContent = q; $('sw-you').textContent = y || ''; $('sw-rep').textContent = r || '';
+    K.tabUnread('inv', y);
+    if (window.amTabs) amTabs.setAsk(q);
+    ['you', 'rep'].forEach(function (b) { var p = $(b + '-pill'); p.hidden = !ui.pill[b]; p.textContent = ui.pill[b] + ' new ↓'; });
+  }
+  function layout() {
+    var bx = $('boxes'), th = $('thread'), w = bx.parentElement.clientWidth - (ui.thread ? 420 : 0);
+    var one = ui.force1 || w < 890, full = ui.thread && w < 380; // very narrow: the thread pane takes the whole width
+    bx.className = 'ch-boxes' + (one ? ' one show-' + ui.box : '');
+    bx.hidden = !!full; th.style.flex = full ? '1 1 auto' : '';
+    $('box-switch').hidden = !one;
+    document.querySelectorAll('#box-switch button').forEach(function (b) { b.classList.toggle('on', b.dataset.box === ui.box); });
+  }
+  function render() {
+    $('you-list').innerHTML = listHtml('you');
+    $('rep-list').innerHTML = listHtml('rep');
+    document.querySelectorAll('#f-tag button').forEach(function (b) { b.classList.toggle('on', b.dataset.f === ui.tag); });
+    fillSelect($('f-agent'), 'All agents', uniq(posts.filter(function (p) { return !p.thread && youThread(p); }).map(function (p) { return p.from === 'user' ? '' : p.from; }).concat(K.FLOOR.map(function (a) { return a.id; }))), ui.agent);
+    var reps = posts.filter(K.inReports);
+    fillSelect($('r-agent'), 'All agents', uniq(reps.map(function (p) { return p.from; })), ui.ragent);
+    fillSelect($('r-work'), 'All cards', uniq(reps.map(function (p) { return p.work; })), ui.rwork);
+    renderThread(); counts(); layout();
+  }
+
+  // ---------- thread pane ----------
+  function defaultTo(f) {
+    if (f.from !== 'user') return f.gone ? {} : { to: [f.from] };
+    if (f.to[0] === 'all') return { floor: true };
+    return { to: f.to.length ? f.to.slice() : ['lead'] };
+  }
+  function renderThread(focus) {
+    var th = $('thread'), f = ui.thread && byId(ui.thread);
+    th.hidden = !f; if (!f) { th.dataset.id = ''; return; }
+    var r = replies(f.id);
+    if (th.dataset.id !== f.id) { // the pane is built once per thread, so a redraw never takes the focus out of its composer
+      th.dataset.id = f.id;
+      th.innerHTML = '<div class="ch-thread-head"><b>Thread</b>' + (f.work ? '<a class="ch-work" href="board.html#' + f.work + '">' + f.work + '</a>' : '') +
+        '<span class="faint small ellipsis grow">started by ' + (f.from === 'user' ? 'you' : f.from) + ' · ' + f.t + '</span>' +
+        '<button class="btn ghost sm" data-ch="close-thread" title="Close the thread pane (Esc)">✕</button></div>' +
+        '<div class="ch-list" id="th-list"></div><div id="th-cmp"></div>';
+      var k = 't:' + f.id, d = drafts[k];
+      if (!d) { d = drafts[k] = K.cstate({ thread: true }); var t = defaultTo(f); for (var x in t) d[x] = t[x]; }
+      th._cmp = K.mountComposer($('th-cmp'), d, { onPost: function (it) { post(it, f.id); } });
+    }
+    $('th-list').innerHTML = K.postHtml(f, { box: 'first' }) +
+      (r.length ? '<div class="ch-day">' + r.length + (r.length === 1 ? ' reply' : ' replies') + '</div>' : '<div class="ch-older">No replies yet.</div>') +
+      r.map(function (p) { return K.postHtml(p, { box: 'reply' }); }).join('');
+    if (focus) th._cmp.focus();
+  }
+  function openThread(id, focus) {
+    ui.thread = id;
+    posts.forEach(function (p) { if (p.id === id || p.thread === id) p.unread = false; }); // a reply is read when its thread pane is open
+    render(); renderThread(focus); toBottom($('th-list'));
+  }
+
+  // ---------- posting, answering ----------
+  function deliver(p) {
+    setTimeout(function () {
+      (p.dl || []).forEach(function (d) {
+        var a = K.FLOOR.filter(function (x) { return x.id === d.a; })[0];
+        if (a && a.note) d.why = a.note; else d.s = 'delivered';
+      });
+      if (p.ansOf) { var q = byId(p.ansOf); if (q && q.ans) q.ans.dl = p.dl[0].s; }
+      render();
+    }, 1600);
+  }
+  function arrive(p) { // a post from an agent: no jump while you have scrolled up
+    var box = (p.thread ? youThread(byId(p.thread)) : K.inYou(p)) ? 'you' : 'rep', el = $(box + '-list'), stick = atBottom(el);
+    posts.push(p);
+    if (!stick) ui.pill[box]++;
+    if (p.thread && ui.thread === p.thread) p.unread = false;
+    render();
+    if (stick) toBottom(el);
+    if (p.thread && ui.thread === p.thread) toBottom($('th-list'));
+  }
+  function post(it, thread) {
+    var f = thread && byId(thread);
+    var to = it.floor ? ['all'] : it.to.slice();
+    var names = it.floor ? K.FLOOR.map(function (a) { return a.id; }) : it.to.length ? it.to : ['lead'];
+    var p = { id: 'n' + (++seq), day: 'Today', t: now(), from: 'user', to: to, tag: 'post', body: it.text || '(attachments only)', att: it.chips.length ? it.chips : null,
+      dl: names.map(function (a) { return { a: a, s: 'queued' }; }), work: f ? f.work : null };
+    if (f) {
+      p.thread = thread;
+      if (f.q === 'open') { f.q = 'answered'; f.ans = { text: it.text, t: p.t, dl: 'queued' }; p.ansOf = f.id; } // the first reply answers the question
+    }
+    posts.push(p); render();
+    toBottom(f ? $('th-list') : $('you-list'));
+    deliver(p);
+    if (!f && names.length === 1) setTimeout(function () {
+      arrive({ id: 'n' + (++seq), thread: p.id, day: 'Today', t: now(), from: names[0], to: ['user'], tag: 'report', unread: true,
+        body: 'Got it. I will take it after the current test run and report in this thread.' });
+    }, 4200);
+  }
+  function answer(q, text) {
+    q.q = 'answered'; q.unread = false; q.ans = { text: text, t: now(), dl: 'queued' };
+    var p = { id: 'n' + (++seq), thread: q.id, day: 'Today', t: q.ans.t, from: 'user', to: [q.from], tag: 'post', body: text, dl: [{ a: q.from, s: 'queued' }], ansOf: q.id };
+    posts.push(p); render(); deliver(p);
+    say('Answer saved on <b>' + q.ask.card + '</b> and queued for <b>' + q.from + '</b>. Ask me shows it answered.');
+  }
+  function markRead(box) {
+    var any = false;
+    rows(box).forEach(function (p) { if (p.unread) { p.unread = false; any = true; } });
+    if (ui.pill[box]) { ui.pill[box] = 0; any = true; }
+    if (any) render();
+  }
+  var OLDER = function () {
+    var S = C.SAMPLES, c = C.copy;
+    return [
+      { id: 'o1', day: '13 Oct', t: '14:02', from: 'user', to: ['researcher'], tag: 'post', body: 'Compare the three PDF libraries we talked about. No code yet.', dl: [{ a: 'researcher', s: 'delivered' }] },
+      { id: 'o2', day: '13 Oct', t: '16:30', from: 'docs-writer', gone: 'archived', to: ['user'], tag: 'report', work: 'INV-6', subject: 'README draft', body: 'First draft of the run guide is attached. Tell me what is missing.', att: [c(S.file), c(S.image)], expired: true }
+    ];
+  };
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-ch]'), row = e.target.closest('[data-post]'), p = row && byId(row.dataset.post), a = b && b.dataset.ch;
+    if (b && e.target.closest('#chat-cmp, #th-cmp')) return; // the composer handles its own buttons
+    if (a === 'more') { p.full = true; render(); return; }
+    if (a === 'thread') { openThread(p.id, true); return; }
+    if (a === 'answer') { openThread(p.id, true); return; }
+    if (a === 'dismiss') { p.q = 'dismissed'; p.closedAt = now(); p.unread = false; render(); say('Question dismissed. Nothing was sent to <b>' + p.from + '</b>.'); return; }
+    if (a === 'opt') {
+      var o = p.opts[+b.dataset.i];
+      if (p.multi) { o.on = !o.on; render(); } else answer(p, o.l + '.');
+      return;
+    }
+    if (a === 'opt-send') { answer(p, p.opts.filter(function (x) { return x.on; }).map(function (x) { return x.l; }).join('; ') + '.'); return; }
+    if (a === 'open' || a === 'show') { var nm = b.closest('.ch-att').querySelector('.nm').textContent; say(a === 'open' ? 'Opened <b>' + nm + '</b> with its Windows program.' : 'Explorer opened with <b>' + nm + '</b> selected.'); return; }
+    if (a === 'close-thread') { ui.thread = null; render(); return; }
+    if (a === 'clear-f') { ui.tag = 'all'; ui.agent = ui.ragent = ui.rwork = ''; render(); return; }
+    if (a === 'older') {
+      ui.loading = true; render();
+      setTimeout(function () { ui.loading = false; ui.older = false; posts = OLDER().concat(posts); var el = $('you-list'), h = el.scrollHeight; render(); el.scrollTop = el.scrollHeight - h; }, 900);
+      return;
+    }
+    var ft = e.target.closest('#f-tag button'); if (ft) { ui.tag = ft.dataset.f; render(); toBottom($('you-list')); return; }
+    var sw = e.target.closest('#box-switch button'); if (sw) { ui.box = sw.dataset.box; layout(); return; }
+    var pill = e.target.closest('.ch-pill'); if (pill) { var bx = pill.id.slice(0, 3) === 'you' ? 'you' : 'rep'; toBottom($(bx + '-list')); markRead(bx); return; }
+    if (row && row.classList.contains('click') && !e.target.closest('a, button, input, textarea, .cmp-chip')) { openThread(p.id); return; }
+
+    var id = e.target.id;
+    if (id === 'sc-agent') arrive({ id: 'n' + (++seq), day: 'Today', t: now(), from: 'api-dev', to: ['user'], tag: 'report', work: 'INV-18', unread: true, subject: 'Rate limit: first numbers',
+      body: 'With 60 requests per minute per key the invoice list stays under **120 ms**. Draft is on branch `rate-limit`.' });
+    if (id === 'sc-ask') arrive({ id: 'n' + (++seq), day: 'Today', t: now(), from: 'qa', to: ['user'], tag: 'question', q: 'open', unread: true, body: 'Should the demo tenant keep its 3 sample invoices after the seed run?' });
+    if (id === 'sc-done') arrive({ id: 'n' + (++seq), day: 'Today', t: now(), from: 'reviewer', to: ['lead'], tag: 'done', work: 'INV-13', unread: true, subject: 'Rounding review closed', body: 'No findings left. `totals.rs` is ready to merge.' });
+    if (id === 'sc-one') { ui.force1 = !ui.force1; layout(); }
+    if (id === 'sc-empty') { posts = []; ui.thread = null; ui.older = false; ui.pill = { you: 0, rep: 0 }; render(); }
+    if (id === 'sc-read') { posts.forEach(function (x) { x.unread = false; }); ui.pill = { you: 0, rep: 0 }; render(); }
+    if (id === 'sc-reset') { reset(); start(); }
+  });
+  document.addEventListener('change', function (e) {
+    if (e.target.id === 'f-agent') { ui.agent = e.target.value; render(); }
+    if (e.target.id === 'r-agent') { ui.ragent = e.target.value; render(); }
+    if (e.target.id === 'r-work') { ui.rwork = e.target.value; render(); }
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && ui.thread && !document.querySelector('.ch-pick')) { ui.thread = null; render(); } });
+  // a box is marked read when it is on screen, the window has focus and the list is at the bottom
+  ['you', 'rep'].forEach(function (b) {
+    $(b + '-list').addEventListener('scroll', function () { if (armed && document.hasFocus() && atBottom(this)) markRead(b); });
+  });
+  window.addEventListener('resize', layout);
+
+  function start() {
+    armed = false;
+    K.mountComposer($('chat-cmp'), drafts.chat, { onPost: function (it) { post(it, null); } });
+    K.tabUnread('data', 5);
+    render(); toBottom($('you-list')); toBottom($('rep-list'));
+    setTimeout(function () { armed = true; }, 400);
+  }
+  reset(); start();
+  var h = location.hash.slice(1); if (h && byId(h)) openThread(h);
+</script>
+</body>
+</html>

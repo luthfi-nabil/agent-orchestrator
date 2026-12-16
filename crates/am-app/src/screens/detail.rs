@@ -71,6 +71,16 @@ pub fn view<'a>(app: &'a App, id: &'a str) -> Element<'a, Message> {
             "Restart",
             Btn::Default,
             (!archived).then(|| Message::Restart(a.id.clone())),
+        ))
+        .push(btn(
+            &t,
+            "Start fresh",
+            if a.session_missing && !archived {
+                Btn::Primary
+            } else {
+                Btn::Default
+            },
+            (!archived).then(|| Message::StartFresh(a.id.clone())),
         ));
     match (a.kind, archived) {
         (_, true) => {
@@ -291,6 +301,7 @@ pub fn view<'a>(app: &'a App, id: &'a str) -> Element<'a, Message> {
             column![
                 bar,
                 hline(&t),
+                floor::recovery_banner(app, a),
                 floor::terminal_canvas(app, a),
                 hline(&t),
                 floor::term_foot(app, a),

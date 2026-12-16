@@ -676,12 +676,52 @@ fn terminal_pane(app: &App) -> Element<'_, Message> {
     column![
         bar,
         hline(&t),
+        recovery_banner(app, a),
         terminal_canvas(app, a),
         hline(&t),
         term_foot(app, a),
         hline(&t),
         super::composer::view(app, a)
     ]
+    .into()
+}
+
+/// Whether the recovery banner shows: the CLI lost the saved session and the agent is not archived.
+pub fn needs_recovery(a: &AgentInfo) -> bool {
+    a.session_missing && !a.is_archived()
+}
+
+/// Banner above the terminal when the saved session was not found (M22.2); empty otherwise.
+pub fn recovery_banner<'a>(app: &'a App, a: &AgentInfo) -> Element<'a, Message> {
+    if !needs_recovery(a) {
+        return Space::new().into();
+    }
+    let t = app.t;
+    container(
+        row![
+            label("●", 8.0, t.danger),
+            container(label(
+                format!(
+                    "{}: the CLI could not find its saved session. Start fresh to forget it and begin a new one; memory and files are kept.",
+                    a.name
+                ),
+                TS_SM,
+                t.text
+            ))
+            .width(Length::Fill),
+            btn_sm(
+                &t,
+                "Start fresh",
+                Btn::Primary,
+                Some(Message::StartFresh(a.id.clone()))
+            ),
+        ]
+        .spacing(SP_2)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([SP_2, SP_3]))
+    .width(Length::Fill)
+    .style(move |_| fill(t.bg_surface))
     .into()
 }
 

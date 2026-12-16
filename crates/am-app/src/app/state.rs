@@ -236,6 +236,8 @@ pub enum Message {
     Remove(String),
     RemoveGo,
     Restart(String),
+    /// Forget the saved session and start the agent with a new one (M22.2).
+    StartFresh(String),
     /// Opens the clear dialog (the clear itself starts with `ClearGo`).
     Clear(String),
     ClearGo,

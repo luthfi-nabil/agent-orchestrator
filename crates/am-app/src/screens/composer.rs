@@ -658,11 +658,30 @@ fn notices<'a>(
                 Some(Message::Restart(a.id.clone())),
             )
         };
-        v.push(line(
-            t.text_faint,
-            format!("Cannot send: {} {why}. Your draft is kept.", a.name),
-            vec![act],
-        ));
+        let mut acts = vec![act];
+        let text = if a.is_archived() {
+            format!("Cannot send: {} {why}. Your draft is kept.", a.name)
+        } else {
+            acts.push(btn_sm(
+                &t,
+                "Start fresh",
+                if a.session_missing {
+                    Btn::Primary
+                } else {
+                    Btn::Default
+                },
+                Some(Message::StartFresh(a.id.clone())),
+            ));
+            if a.session_missing {
+                format!(
+                    "Cannot send: {} {why}; its saved session was not found. Start fresh to continue. Your draft is kept.",
+                    a.name
+                )
+            } else {
+                format!("Cannot send: {} {why}. Your draft is kept.", a.name)
+            }
+        };
+        v.push(line(t.text_faint, text, acts));
     } else if steer {
         if let Some(w) = steer_blocked(q) {
             v.push(line(

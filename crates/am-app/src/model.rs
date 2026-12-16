@@ -261,6 +261,8 @@ pub struct AgentInfo {
     pub queue: QueueSummary,
     /// Start problems shown as a badge instead of the state: brief unconfirmed, not logged in.
     pub health: Health,
+    /// The CLI could not find the saved session; the user can start fresh (M22.2).
+    pub session_missing: bool,
 }
 
 /// Why a row shows a red badge in place of its state (plan 3.7).
@@ -485,7 +487,10 @@ pub fn fmt_tokens(n: u64) -> String {
 pub type FloorId = u32;
 
 /// Open tabs allowed at once (assumption B6).
-pub const MAX_TABS: usize = 8;
+pub const MAX_TABS: usize = 20;
+
+/// Maximum running temp agents cap configurable in Guardrails.
+pub const MAX_TEMPS_CAP: u32 = 15;
 
 mod queue;
 pub use queue::*;

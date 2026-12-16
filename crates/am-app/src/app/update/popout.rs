@@ -94,6 +94,7 @@ impl App {
         let (win, open) = window::open(window::Settings {
             size: iced::Size::new(820.0, 640.0),
             min_size: Some(iced::Size::new(560.0, 360.0)),
+            icon: crate::window_icon(),
             exit_on_close_request: false,
             ..Default::default()
         });
@@ -170,6 +171,7 @@ impl App {
         let (win, open) = window::open(window::Settings {
             size: iced::Size::new(960.0, 640.0),
             min_size: Some(iced::Size::new(520.0, 360.0)),
+            icon: crate::window_icon(),
             exit_on_close_request: false,
             ..Default::default()
         });

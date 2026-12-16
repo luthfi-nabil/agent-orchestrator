@@ -260,6 +260,20 @@ impl FloorSim {
                 self.emit_floor();
                 self.term_dirty = true;
             }
+            EngineCommand::StartFreshAgent(id) => {
+                let ok = self.floor.as_mut().is_some_and(|f| {
+                    f.agents
+                        .iter_mut()
+                        .find(|a| a.info.id == id && a.info.state != AgentState::Archived)
+                        .map(|a| a.info.session_missing = false)
+                        .is_some()
+                });
+                if ok {
+                    self.set_state(&id, AgentState::Idle);
+                    self.emit_floor();
+                    self.term_dirty = true;
+                }
+            }
             EngineCommand::ClearAgent(id) => {
                 if let Some(f) = self.floor.as_mut() {
                     if let Some(a) = f.agents.iter_mut().find(|a| a.info.id == id) {

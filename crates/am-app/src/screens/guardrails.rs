@@ -84,7 +84,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             &t,
             "+",
             Btn::Default,
-            (allowed && cap < 10).then_some(Message::CapStep(1))
+            (allowed && cap < MAX_TEMPS_CAP).then_some(Message::CapStep(1))
         ),
     ]
     .spacing(SP_1)

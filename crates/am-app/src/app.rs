@@ -627,6 +627,7 @@ impl App {
             | Message::Remove(..)
             | Message::RemoveGo
             | Message::Restart(..)
+            | Message::StartFresh(..)
             | Message::Clear(..)
             | Message::ClearGo
             | Message::ClearClose

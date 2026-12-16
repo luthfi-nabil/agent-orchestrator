@@ -63,6 +63,10 @@ impl App {
                 self.restart_pending.remove(&id);
                 self.send(EngineCommand::RestartAgent(id))
             }
+            Message::StartFresh(id) => {
+                self.restart_pending.remove(&id);
+                self.send(EngineCommand::StartFreshAgent(id))
+            }
             Message::Clear(id) => {
                 let name = self.agent(&id).map(|a| a.name.clone()).unwrap_or_default();
                 self.modal = Some(Modal::Clear(Box::new(ClearState {

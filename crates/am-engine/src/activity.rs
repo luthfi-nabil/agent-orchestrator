@@ -237,6 +237,19 @@ fn map_log(ev: &LogEvent) -> Vec<Mapped> {
                 ("detail", mask_opt(d, "subject")),
             ],
         ),
+        EventKind::Spawn if d["event"] == json!("resume-fallback") => one(
+            agent,
+            act::kind::SESSION,
+            vec![
+                ("what", json!("resume-fallback")),
+                ("detail", mask_opt(d, "reason")),
+            ],
+        ),
+        EventKind::Spawn if d["event"] == json!("manual-fresh-start") => one(
+            agent,
+            act::kind::SESSION,
+            vec![("what", json!("manual-fresh-start"))],
+        ),
         EventKind::Spawn => one(
             agent,
             act::kind::SESSION,

@@ -693,3 +693,54 @@ fn remove_agent_only_archived_non_lead() {
     assert!(f.agents.iter().all(|a| a.id != "ui-dev"));
     assert!(f.agents.iter().any(|a| a.id == "lead"));
 }
+
+fn flag_missing(b: &mut FakeBackend, id: FloorId, agent: &str) {
+    let sim = b.sim(id).unwrap();
+    let a = sim
+        .floor
+        .as_mut()
+        .unwrap()
+        .agents
+        .iter_mut()
+        .find(|a| a.info.id == agent)
+        .unwrap();
+    a.info.session_missing = true;
+}
+
+#[test]
+fn start_fresh_clears_session_missing_and_runs_the_agent() {
+    let (mut b, id) = open_demo();
+    b.poll();
+    flag_missing(&mut b, id, "ui-dev");
+    b.send(id, EngineCommand::StartFreshAgent("ui-dev".into()));
+    let f = last_floor(b.poll());
+    let a = f.agents.iter().find(|a| a.id == "ui-dev").unwrap();
+    assert!(!a.session_missing);
+    assert!(!a.is_archived());
+}
+
+#[test]
+fn start_fresh_ignores_archived_and_unknown_agents() {
+    let (mut b, id) = open_demo();
+    b.poll();
+    b.send(id, EngineCommand::ArchiveAgent("ui-dev".into()));
+    b.poll();
+    flag_missing(&mut b, id, "ui-dev");
+    b.send(id, EngineCommand::StartFreshAgent("ui-dev".into()));
+    b.send(id, EngineCommand::StartFreshAgent("nobody".into()));
+    let f = run(&mut b, 3);
+    if let Some(f) = f {
+        let a = f.agents.iter().find(|a| a.id == "ui-dev").unwrap();
+        assert!(a.is_archived());
+        assert!(a.session_missing, "archived agent is left untouched");
+    }
+}
+
+#[test]
+fn session_missing_defaults_to_false() {
+    let (mut b, id) = open_demo();
+    b.poll();
+    b.send(id, EngineCommand::RestartAgent("ui-dev".into()));
+    let f = last_floor(b.poll());
+    assert!(f.agents.iter().all(|a| !a.session_missing));
+}

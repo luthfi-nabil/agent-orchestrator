@@ -12,12 +12,13 @@ use crate::model::*;
 use crate::theme::*;
 use crate::ui::*;
 
-pub const H_TABBAR: f32 = 36.0;
+pub const H_TABBAR: f32 = 40.0;
 const TAB_W: f32 = 190.0;
 const TAB_GAP: f32 = 2.0;
 const CLOSE_W: f32 = 22.0;
+const TAB_SCROLLBAR_H: f32 = 4.0;
 /// Space the bar keeps for the "⋯", "＋" buttons and the tab counter.
-const BAR_RESERVED: f32 = 8.0 + 60.0 + 40.0 + 110.0;
+const BAR_RESERVED: f32 = 8.0 + 60.0 + 40.0 + 120.0;
 
 /// A small coloured badge (running, questions, failures).
 pub fn pill<'a>(s: String, fg: Color, bg: Color) -> Element<'a, Message> {
@@ -164,7 +165,40 @@ fn badges<'a>(app: &'a App, i: usize) -> iced::widget::Row<'a, Message> {
     r
 }
 
-/// Indexes of the tabs shown in the bar: the first ones that fit, plus the front tab.
+fn tab_width(app: &App, i: usize) -> f32 {
+    // The recording tab grows by the width of the mark; its name is not cut.
+    if app.records_in(i) {
+        TAB_W + 96.0
+    } else {
+        TAB_W
+    }
+}
+
+/// Total width of all open tabs laid out side by side.
+fn total_tabs_width(app: &App) -> f32 {
+    if app.tabs.is_empty() {
+        return 0.0;
+    }
+    let sum: f32 = (0..app.tabs.len()).map(|i| tab_width(app, i)).sum();
+    sum + TAB_GAP * (app.tabs.len().saturating_sub(1) as f32)
+}
+
+/// Maximum horizontal width available to the scrollable tab strip.
+fn max_strip_width(app: &App) -> f32 {
+    (app.window_w - BAR_RESERVED).max(TAB_W)
+}
+
+/// Actual width of the scrollable tab strip (shrinks to fit tabs until it overflows, then scrolls).
+fn strip_width(app: &App) -> f32 {
+    total_tabs_width(app).min(max_strip_width(app))
+}
+
+/// True when the open tabs exceed the visible strip width and horizontal scrolling is active.
+fn tabs_overflow(app: &App) -> bool {
+    total_tabs_width(app) > max_strip_width(app) + 0.5
+}
+
+/// Indexes of the tabs shown in the bar without scrolling: the first ones that fit, plus the front tab.
 fn visible(app: &App) -> Vec<usize> {
     let room = ((app.window_w - BAR_RESERVED) / (TAB_W + TAB_GAP)).floor();
     let n = (room as usize).clamp(1, MAX_TABS);
@@ -182,8 +216,8 @@ fn hidden(app: &App) -> Vec<usize> {
 
 pub fn bar(app: &App) -> Element<'_, Message> {
     let t = app.t;
-    let mut r = row![].spacing(TAB_GAP).align_y(Alignment::End);
-    for i in visible(app) {
+    let mut tabs_row = row![].spacing(TAB_GAP).align_y(Alignment::End);
+    for i in 0..app.tabs.len() {
         let tab = &app.tabs[i];
         let front = i == app.active;
         let dragging = app.drag == Some(tab.key);
@@ -229,31 +263,40 @@ pub fn bar(app: &App) -> Element<'_, Message> {
             container(inner)
                 .width(Length::Fill)
                 .padding(Padding::from([0.0, SP_1]))
-                .height(Length::Fixed(H_TABBAR - 3.0))
+                .height(Length::Fixed(H_TABBAR - TAB_SCROLLBAR_H - 3.0))
                 .align_y(Alignment::Center),
         ];
         let line = if dragging { t.accent } else { t.border };
-        // The recording tab grows by the width of the mark; its name is not cut.
-        let w = if app.records_in(i) {
-            TAB_W + 96.0
-        } else {
-            TAB_W
-        };
+        let w = tab_width(app, i);
         let cell = container(body)
             .width(Length::Fixed(w))
             .style(move |_| boxed(bg, line, 0.0));
-        r = r.push(crate::app::tab_area(cell, key));
+        tabs_row = tabs_row.push(crate::app::tab_area(cell, key));
     }
-    let hid = hidden(app);
-    if !hid.is_empty() {
+
+    let mut r = row![].spacing(TAB_GAP).align_y(Alignment::End);
+    if !app.tabs.is_empty() {
+        let strip = scrollable(tabs_row)
+            .direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::new()
+                    .width(TAB_SCROLLBAR_H)
+                    .scroller_width(TAB_SCROLLBAR_H)
+                    .margin(0.0),
+            ))
+            .width(Length::Fixed(strip_width(app)))
+            .height(Length::Fixed(H_TABBAR));
+        r = r.push(strip);
+    }
+    if tabs_overflow(app) {
+        let hid_count = hidden(app).len().max(1);
         r = r.push(
             container(btn_sm(
                 &t,
-                format!("⋯ {}", hid.len()),
+                format!("⋯ {hid_count}"),
                 Btn::Ghost,
                 Some(Message::TabMenu(Some(TabMenu::More))),
             ))
-            .padding(Padding::from([5.0, 0.0])),
+            .padding(Padding::from([6.0, 0.0])),
         );
     }
     r = r.push(
@@ -263,7 +306,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
             Btn::Ghost,
             Some(Message::TabMenu(Some(TabMenu::Add))),
         ))
-        .padding(Padding::from([5.0, 0.0])),
+        .padding(Padding::from([6.0, 0.0])),
     );
     let bg = t.bg_app;
     container(
@@ -319,18 +362,17 @@ fn menu_label<'a>(t: &Tokens, s: &'a str) -> Element<'a, Message> {
 /// The open dropdown, placed under the bar. A full-window catcher closes it on any click.
 pub fn menu_layer(app: &App, menu: TabMenu) -> Element<'_, Message> {
     let t = app.t;
-    let vis = visible(app).len() as f32;
     let top = H_TITLEBAR + 1.0 + H_TABBAR + 1.0 + 2.0;
-    let more_left = SP_2 + vis * (TAB_W + TAB_GAP);
+    let more_left = (SP_2 + strip_width(app)).min((app.window_w - 300.0).max(SP_2));
     let (left, panel): (f32, Element<'_, Message>) = match menu {
         TabMenu::More => {
-            let mut c = column![menu_label(&t, "More tabs")];
-            for i in hidden(app) {
-                let tab = &app.tabs[i];
+            let mut c = column![menu_label(&t, "All open tabs")];
+            for (i, tab) in app.tabs.iter().enumerate() {
+                let prefix = if i == app.active { "● " } else { "" };
                 c = c.push(menu_item(
                     &t,
                     row![
-                        label(tab.name.clone(), TS_SM, t.text),
+                        label(format!("{prefix}{}", tab.name), TS_SM, t.text),
                         grow(),
                         badges(app, i)
                     ]
@@ -339,11 +381,11 @@ pub fn menu_layer(app: &App, menu: TabMenu) -> Element<'_, Message> {
                     Some(Message::TabPress(tab.key)),
                 ));
             }
-            (more_left, c.into())
+            (more_left, scrollable(c).height(Length::Shrink).into())
         }
         TabMenu::Add => {
-            let hid = hidden(app).len();
-            let left = more_left + if hid > 0 { 60.0 } else { 0.0 };
+            let left = (more_left + if tabs_overflow(app) { 60.0 } else { 0.0 })
+                .min((app.window_w - 300.0).max(SP_2));
             let mut c = column![menu_item(
                 &t,
                 row![
@@ -759,6 +801,7 @@ mod tests {
                 pause: QueuePause::Running,
             },
             health: Health::Ok,
+            session_missing: false,
         });
         snap.board.asks.push(AskItem {
             card: "APP-1".into(),
@@ -794,5 +837,52 @@ mod tests {
 
         let _ = bar(&app);
         let _ = menu_layer(&app, TabMenu::More);
+    }
+
+    #[test]
+    fn scrollable_tab_bar_handles_20_tabs_and_temp_cap_reaches_15() {
+        assert_eq!(MAX_TABS, 20);
+        assert_eq!(MAX_TEMPS_CAP, 15);
+
+        let (mut app, _) = App::new(Box::new(FakeBackend::new()));
+        app.window_w = 1200.0;
+        app.tabs = (0..MAX_TABS)
+            .map(|i| {
+                let mut t = Tab::new((i + 1) as TabKey, std::path::PathBuf::from(format!("proj-{i}")));
+                t.id = Some((i + 1) as FloorId);
+                t.ready = true;
+                t
+            })
+            .collect();
+        app.active = 19;
+
+        assert!(tabs_overflow(&app));
+        assert!((strip_width(&app) - max_strip_width(&app)).abs() < 0.01);
+        let _ = bar(&app);
+        let _ = menu_layer(&app, TabMenu::More);
+        let _ = menu_layer(&app, TabMenu::Add);
+
+        // Verify CapStep allows raising temp cap up to 15 and clamps there.
+        use crate::bridge::Backend;
+        let mut fake = FakeBackend::new();
+        let dir = std::env::temp_dir();
+        let fid = fake.open_floor(dir.clone()).unwrap();
+        let (mut app2, _) = App::new(Box::new(fake));
+        let mut t0 = Tab::new(1, dir);
+        t0.id = Some(fid);
+        t0.ready = true;
+        app2.tabs = vec![t0];
+        app2.active = 0;
+        let _ = app2.update(Message::Tick);
+        if let Some(f) = app2.floor.as_mut() {
+            f.temps.allowed = true;
+            f.temps.cap = 14;
+        }
+        let _ = app2.update(Message::CapStep(1));
+        let _ = app2.update(Message::Tick);
+        assert_eq!(app2.floor.as_ref().unwrap().temps.cap, 15);
+        let _ = app2.update(Message::CapStep(1));
+        let _ = app2.update(Message::Tick);
+        assert_eq!(app2.floor.as_ref().unwrap().temps.cap, 15);
     }
 }

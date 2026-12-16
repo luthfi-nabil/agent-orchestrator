@@ -81,7 +81,7 @@ impl FakeBackend {
         }
     }
 
-    fn sim(&mut self, id: FloorId) -> Option<&mut FloorSim> {
+    pub(super) fn sim(&mut self, id: FloorId) -> Option<&mut FloorSim> {
         self.sims.iter_mut().find(|s| s.fid == id)
     }
 

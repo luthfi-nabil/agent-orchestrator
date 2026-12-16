@@ -9,8 +9,17 @@ impl Floor {
             || patch.cwd.is_some()
             || patch.command.is_some()
             || patch.permission_mode.is_some();
+        let before = self.registry.get(id).cloned();
         match self.registry.update(&self.layout, id, patch) {
             Ok(rec) => {
+                // A session belongs to one CLI and one working folder (M22).
+                let moved = before.is_some_and(|b| {
+                    let name = crate::provider_screen::canonical;
+                    b.cwd != rec.cwd || name(&b.provider) != name(&rec.provider)
+                });
+                if moved {
+                    self.forget_session(id);
+                }
                 // Settings that shape the launch line only apply to the next start; restart now
                 // if the agent is running so the change is not silently ignored.
                 if restart && !rec.archived && self.rts.get(id).is_some_and(|r| r.alive()) {

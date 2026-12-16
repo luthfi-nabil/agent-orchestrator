@@ -44,6 +44,14 @@ mod winstate;
 
 use app::App;
 
+const APP_ICON_RGBA: &[u8] = include_bytes!("../../../assets/icon-64.rgba");
+const APP_ICON_SIZE: u32 = 64;
+
+/// Embedded 64x64 RGBA window/taskbar icon shared by main and secondary windows.
+pub(crate) fn window_icon() -> Option<iced::window::Icon> {
+    iced::window::icon::from_rgba(APP_ICON_RGBA.to_vec(), APP_ICON_SIZE, APP_ICON_SIZE).ok()
+}
+
 /// Size, position and maximised state of the last run (H6e); at least 1100 x 700 and on a screen.
 fn window_settings(demo: bool) -> iced::window::Settings {
     let screen = winstate::virtual_screen();
@@ -61,6 +69,7 @@ fn window_settings(demo: bool) -> iced::window::Settings {
         },
         maximized: saved.maximized,
         min_size: Some(iced::Size::new(winstate::MIN_W, winstate::MIN_H)),
+        icon: window_icon(),
         // The app decides: a running recording asks first (M10-F03).
         exit_on_close_request: false,
         ..Default::default()
@@ -134,4 +143,18 @@ fn main() -> iced::Result {
     .default_font(theme::UI)
     .antialiasing(true)
     .run()
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::*;
+
+    #[test]
+    fn embedded_window_icon_loads() {
+        assert_eq!(
+            APP_ICON_RGBA.len(),
+            (APP_ICON_SIZE * APP_ICON_SIZE * 4) as usize
+        );
+        assert!(window_icon().is_some());
+    }
 }

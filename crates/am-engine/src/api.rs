@@ -242,6 +242,9 @@ pub enum EngineCommand {
     RemoveAgent(String),
     /// Stop and start again (continues the conversation when the provider can).
     RestartAgent(String),
+    /// Manual recovery (M22.2): stop the agent, forget its saved session id and start a fresh
+    /// session that resumes nothing. Ignored for unknown or archived agents.
+    StartFreshAgent(String),
     /// Clear the agent's context, summary first: the agent is asked to update `handoff.md` and
     /// `memory.md`; after that turn (or `clear_summary_timeout`) the app stamps `handoff.md` if
     /// the agent did not touch it, trims memory, and resets the context. Same path for the UI and
@@ -722,6 +725,10 @@ pub struct SkillsView {
 pub struct AgentView {
     pub record: AgentRecord,
     pub state: AgentState,
+    /// The CLI exited because the session to resume does not exist and the engine did not
+    /// recover it by itself; the user can choose "Start fresh" (M22.2).
+    #[serde(default)]
+    pub session_missing: bool,
     /// A CLI process is running for this agent.
     pub running: bool,
     pub last_tool: Option<String>,

@@ -37,6 +37,39 @@ impl Floor {
         self.layout.agent(id).telemetry().join("session-id")
     }
 
+    /// Delete the saved session id, so the next start is fresh. False when it is still there.
+    pub(crate) fn forget_session(&mut self, id: &str) -> bool {
+        match std::fs::remove_file(self.session_id_file(id)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                self.fault(
+                    "session.file",
+                    Some(id),
+                    format!("cannot delete the saved session id: {e}"),
+                );
+                false
+            }
+            _ => true,
+        }
+    }
+
+    /// `--resume` named a session the CLI does not have: forget it and start fresh, once (the
+    /// fresh start resumes nothing, so it cannot come back here).
+    pub(crate) fn start_fresh_after_failed_resume(&mut self, id: &str, stale: &str) {
+        // Without the delete the next start would resume the same session again.
+        if !self.forget_session(id) {
+            if let Some(rt) = self.rts.get_mut(id) {
+                rt.session_missing = true;
+            }
+            return;
+        }
+        self.log(
+            EventKind::Spawn,
+            Some(id),
+            json!({ "event": "resume-fallback", "stale_session_id": stale, "reason": "session-not-found" }),
+        );
+        self.start_session_now(id, None);
+    }
+
     /// Start the CLI of an agent. `boot` is the first prompt (None = the default start brief,
     /// but only when not resuming).
     pub(crate) fn start_session(&mut self, id: &str, boot: Option<String>) {
@@ -349,6 +382,7 @@ impl Floor {
         // F21.3: the override, else the provider/model setting, decides at every launch and resume.
         let (skip, skip_src) = self.skip_for(&rec);
         let launch_rec = crate::skip::launch_record(&rec, skip);
+        let resumed_session = saved_session.clone().filter(|_| resume);
         let ctx = LaunchCtx {
             layout: &self.layout,
             agent: &launch_rec,
@@ -465,6 +499,9 @@ impl Floor {
                 rt.state = AgentState::Idle;
                 rt.ready = false;
                 rt.telemetry_seen = false;
+                rt.session_missing = false;
+                rt.pending_session_id = None;
+                rt.resumed_session = resumed_session;
                 rt.tele_offset = tele_len;
                 rt.exit_logged = false;
                 rt.reset_queue_for_start();

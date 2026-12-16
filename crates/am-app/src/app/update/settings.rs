@@ -161,7 +161,7 @@ impl App {
             }
             Message::CapStep(d) => {
                 if let Some(f) = &self.floor {
-                    let cap = (f.temps.cap as i32 + d).clamp(1, 10) as u32;
+                    let cap = (f.temps.cap as i32 + d).clamp(1, MAX_TEMPS_CAP as i32) as u32;
                     let allowed = f.temps.allowed;
                     self.send(EngineCommand::SetTemps {
                         enabled: allowed,

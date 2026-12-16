@@ -91,7 +91,12 @@ impl Floor {
             ..Default::default()
         };
         match self.registry.update(&self.layout, id, patch) {
-            Ok(_) => true,
+            Ok(new) => {
+                if new.provider != rec.provider {
+                    self.forget_session(id);
+                }
+                true
+            }
             Err(e) => {
                 self.settings.lead_defaults_pending = true;
                 self.save_lead_flag();

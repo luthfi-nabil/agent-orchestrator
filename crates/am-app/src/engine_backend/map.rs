@@ -100,6 +100,7 @@ pub(super) fn agent_info(v: &AgentView) -> AgentInfo {
         } else {
             Health::Ok
         },
+        session_missing: v.session_missing,
     }
 }
 

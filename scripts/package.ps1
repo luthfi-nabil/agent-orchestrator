@@ -1,24 +1,32 @@
 <#
 .SYNOPSIS
-  Builds the portable Windows folder of Agent Monitor (milestone 9, plan-m9.md 2.5).
+  Builds the portable Windows folder and Inno Setup installer of Agent Monitor.
 
 .DESCRIPTION
   Checks `cargo fmt` and `cargo clippy`, builds the release binaries, assembles
   `dist\AgentMonitor-<version>-win-x64\` (agent-monitor.exe, am-helper.exe, README.txt,
-  VERSION.txt, THIRD-PARTY.txt, docs\), zips it, writes the SHA-256 and lists the DLLs each
-  program needs. It never commits, tags or pushes.
+  VERSION.txt, THIRD-PARTY.txt, docs\), zips it, builds the Windows installer
+  `dist\AgentMonitor-<version>-win-x64-setup.exe` (via Inno Setup 6 `ISCC.exe`), writes
+  SHA-256 checksums and lists the DLLs each program needs. It never commits, tags or pushes.
 
   Usage (from the `app` folder):   powershell -File scripts\package.ps1
   Skip the checks while iterating: powershell -File scripts\package.ps1 -SkipChecks
+  Skip building the installer:     powershell -File scripts\package.ps1 -SkipInstaller
   A private build folder:          $env:CARGO_TARGET_DIR = 'target-pkg'
 #>
 param(
-    [switch]$SkipChecks
+    [switch]$SkipChecks,
+    [switch]$SkipInstaller
 )
 
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)   # the app folder
 $app = (Get-Location).Path
+
+# Ensure MSYS2 MinGW64 is first in PATH when present (needed by cc-rs / ring on Windows GNU toolchain).
+if ((Test-Path 'C:\msys64\mingw64\bin') -and -not ($env:PATH -like 'C:\msys64\mingw64\bin;*')) {
+    $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+}
 
 function Step($text) { Write-Host "== $text" -ForegroundColor Cyan }
 function Run($exe, [string[]]$arguments) {
@@ -109,6 +117,44 @@ Compress-Archive -Path $out -DestinationPath $zip -CompressionLevel Optimal
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
 "$hash  $name.zip" | Set-Content -Encoding ASCII "$zip.sha256"
 
+# --- Windows installer (Inno Setup 6) ----------------------------------------------------
+$setupExe = $null
+$setupHash = $null
+if (-not $SkipInstaller) {
+    $iss = Join-Path $app 'installer\agent-monitor.iss'
+    $iscc = (Get-Command 'iscc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+    if (-not $iscc) {
+        foreach ($candidate in @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+        )) {
+            if (Test-Path $candidate) { $iscc = $candidate; break }
+        }
+    }
+    if (-not $iscc) {
+        Write-Warning "Inno Setup 6 (ISCC.exe) not found; skipping installer. Install via: winget install JRSoftware.InnoSetup"
+    }
+    elseif (-not (Test-Path $iss)) {
+        throw "missing installer script $iss"
+    }
+    else {
+        Step 'build Windows installer (Inno Setup 6)'
+        $setupName = "$name-setup.exe"
+        $setupExe = Join-Path $dist $setupName
+        if (Test-Path $setupExe) { Remove-Item $setupExe -Force }
+        Run $iscc @(
+            "/DAppVersion=$version",
+            "/DStageDir=$out",
+            "/DOutputDir=$dist",
+            $iss
+        )
+        if (-not (Test-Path $setupExe)) { throw "installer output missing: $setupExe" }
+        $setupHash = (Get-FileHash $setupExe -Algorithm SHA256).Hash.ToLower()
+        "$setupHash  $setupName" | Set-Content -Encoding ASCII "$setupExe.sha256"
+    }
+}
+
 # --- what the programs need --------------------------------------------------------------
 Step 'DLLs each program needs'
 $dump = $null
@@ -131,4 +177,8 @@ Step 'result'
 Get-ChildItem $out | ForEach-Object { '{0,-22} {1,12:N0} bytes' -f $_.Name, $_.Length } | Write-Host
 Write-Host ("{0}  {1:N0} bytes" -f $zip, (Get-Item $zip).Length)
 Write-Host "sha256 $hash"
+if ($setupExe -and (Test-Path $setupExe)) {
+    Write-Host ("{0}  {1:N0} bytes" -f $setupExe, (Get-Item $setupExe).Length)
+    Write-Host "sha256 $setupHash"
+}
 Write-Host 'Done. Nothing was committed or tagged.'

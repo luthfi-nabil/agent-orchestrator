@@ -245,6 +245,7 @@ mod tests {
             inbox_waiting: 0,
             queue: QueueSummary::default(),
             health: Health::Ok,
+            session_missing: false,
         }
     }
 

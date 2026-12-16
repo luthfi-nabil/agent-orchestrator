@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_MAX_TABS: usize = 8;
+pub const LEGACY_DEFAULT_MAX_TABS: usize = 8;
+pub const DEFAULT_MAX_TABS: usize = 20;
 pub const RECENTLY_CLOSED_KEEP: usize = 10;
 pub const RECENT_FOLDERS_KEEP: usize = 20;
 
@@ -148,7 +149,11 @@ impl AppState {
         if !path.exists() {
             return Ok(Self::default());
         }
-        read_json(path)
+        let mut state: Self = read_json(path)?;
+        if state.max_tabs == LEGACY_DEFAULT_MAX_TABS {
+            state.max_tabs = DEFAULT_MAX_TABS;
+        }
+        Ok(state)
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -427,5 +432,26 @@ mod tests {
         assert_eq!(json["queueContinueOnFailure"], true);
         let back: AppState = serde_json::from_value(json).unwrap();
         assert!(back.queue_continue_on_failure);
+    }
+
+    #[test]
+    fn default_max_tabs_is_20_and_upgrades_legacy_8_on_load() {
+        let mut s = AppState::default();
+        assert_eq!(s.max_tabs, 20);
+        for i in 0..20 {
+            s.open_tab(&format!("D:\\proj-{i}")).unwrap();
+        }
+        assert!(s.open_tab("D:\\proj-20").is_err());
+
+        let d = tempdir();
+        let p = d.join("app.json");
+        std::fs::write(&p, r#"{"tabs":["D:\\a"],"max_tabs":8}"#).unwrap();
+        let loaded = AppState::load(&p).unwrap();
+        assert_eq!(loaded.max_tabs, DEFAULT_MAX_TABS);
+
+        let p_custom = d.join("app_custom.json");
+        std::fs::write(&p_custom, r#"{"tabs":["D:\\a"],"max_tabs":5}"#).unwrap();
+        let loaded_custom = AppState::load(&p_custom).unwrap();
+        assert_eq!(loaded_custom.max_tabs, 5);
     }
 }

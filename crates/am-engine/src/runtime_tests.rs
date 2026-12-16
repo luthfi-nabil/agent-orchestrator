@@ -313,3 +313,21 @@ fn unproven_in_flight_stays_active_during_submit_timeout() {
     assert!(!out.turn_finished);
     session.kill();
 }
+
+/// M22 AC-3: only the missing-session messages count, in any case and also wrapped.
+#[test]
+fn missing_session_output_is_recognised() {
+    use crate::runtime::is_missing_session;
+    for yes in [
+        "No conversation found with session ID: 0f1e",
+        "Error: Session Not Found",
+        "conversation not found",
+        "INVALID SESSION ID",
+        "No conversation found with\nsession ID: 0f1e",
+    ] {
+        assert!(is_missing_session(yes), "{yes}");
+    }
+    for no in ["", "API Error: overloaded", "file not found", "invalid API key"] {
+        assert!(!is_missing_session(no), "{no}");
+    }
+}

@@ -69,6 +69,14 @@ pub(crate) struct Runtime {
     pub state: AgentState,
     pub ready: bool,
     pub telemetry_seen: bool,
+    /// The last exit said the session was missing and was not auto-recovered (M22.2).
+    pub session_missing: bool,
+    /// Session id of a fresh (`startup` or `clear`) session: saved only once the conversation
+    /// has activity, because the CLI cannot resume a session without a transcript (M22).
+    pub pending_session_id: Option<String>,
+    /// The session id the running process was started to resume, until the CLI reports a
+    /// session (M22: a missing session is recovered with one fresh start).
+    pub resumed_session: Option<String>,
     pub tele_offset: u64,
     pub last_tool: Option<String>,
     pub tokens: Option<u64>,
@@ -323,6 +331,9 @@ impl Runtime {
             state: AgentState::Idle,
             ready: false,
             telemetry_seen: false,
+            session_missing: false,
+            pending_session_id: None,
+            resumed_session: None,
             tele_offset: 0,
             last_tool: None,
             tokens: None,
@@ -417,6 +428,10 @@ pub(crate) struct TurnOutcome {
     pub done_ids: Vec<String>,
     pub log_exit: Option<Option<i32>>,
     pub session_file: Option<String>,
+    /// Delete the saved session id (before `session_file` is written).
+    pub session_forget: bool,
+    /// The CLI could not resume this session: forget it and start fresh.
+    pub resume_fallback: Option<String>,
     pub submit_logs: Vec<Value>,
     pub brief_events: Vec<Value>,
     pub brief_report: bool,
@@ -447,6 +462,27 @@ pub(crate) struct StepCfg {
     pub interrupt_idle: Duration,
     pub typing_guard: Duration,
     pub pause_on_failure: bool,
+}
+
+/// What a CLI prints when the session it should resume does not exist.
+const MISSING_SESSION: [&str; 4] = [
+    "no conversation found with session id",
+    "session not found",
+    "conversation not found",
+    "invalid session id",
+];
+
+/// True when the terminal text says the session to resume does not exist. Case and white space
+/// are ignored, so a message wrapped by the terminal is found too.
+pub(crate) fn is_missing_session(text: &str) -> bool {
+    let squash = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_whitespace())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    let text = squash(text);
+    MISSING_SESSION.iter().any(|m| text.contains(&squash(m)))
 }
 
 impl Floor {
@@ -491,6 +527,8 @@ impl Floor {
                 return;
             };
             if session.is_exited() {
+                // The last hook lines of a process that ended between two ticks.
+                rt.apply_telemetry(&*provider, &lines, &clear_brief, &mut out);
                 rt.handle_exit(&session, &mut out);
             } else {
                 rt.send_enter(&session);
@@ -614,6 +652,9 @@ impl Floor {
         if let Some(code) = out.log_exit {
             self.log(EventKind::Exit, Some(id), json!({ "code": code }));
         }
+        if out.session_forget {
+            self.forget_session(id);
+        }
         if let Some(sid) = out.session_file {
             {
                 let res = fsutil::atomic_write(&self.session_id_file(id), sid.as_bytes());
@@ -623,6 +664,9 @@ impl Floor {
         if !out.done_ids.is_empty() {
             self.file_done(id, &out.done_ids);
         }
+        if let Some(stale) = out.resume_fallback {
+            self.start_fresh_after_failed_resume(id, &stale);
+        }
     }
 }
 
@@ -631,6 +675,15 @@ impl Runtime {
     fn handle_exit(&mut self, session: &PtySession, out: &mut TurnOutcome) {
         if !self.exit_logged {
             self.exit_logged = true;
+            let missing = is_missing_session(&session.full_text());
+            match self.resumed_session.take() {
+                Some(stale) if !self.telemetry_seen && missing => {
+                    out.resume_fallback = Some(stale);
+                }
+                // Not recovered by the engine: the user decides (M22.2).
+                _ if missing => self.session_missing = true,
+                _ => {}
+            }
             out.log_exit = Some(session.exit_code());
             out.edges.push(TurnEdge::End {
                 at: now_iso(),
@@ -714,8 +767,20 @@ impl Runtime {
                     if model.is_some() {
                         self.model_seen = model;
                     }
+                    self.resumed_session = None;
+                    if source == "clear" {
+                        // The old conversation is gone, also if the new one never gets a turn.
+                        self.pending_session_id = None;
+                        out.session_file = None;
+                        out.session_forget = true;
+                    }
                     if let Some(s) = session_id {
-                        out.session_file = Some(s);
+                        if matches!(source.as_str(), "startup" | "clear") {
+                            self.pending_session_id = Some(s);
+                        } else {
+                            self.pending_session_id = None;
+                            out.session_file = Some(s);
+                        }
                     }
                     if self.state != AgentState::Active {
                         self.state = AgentState::Idle;
@@ -746,6 +811,7 @@ impl Runtime {
                     }
                 }
                 Telemetry::Prompt { text } => {
+                    self.keep_session_id(out);
                     self.state = AgentState::Active;
                     self.last_active = Some(now_iso());
                     if let (Some(b), Some(t)) = (self.brief.as_mut(), text.as_deref()) {
@@ -765,6 +831,7 @@ impl Runtime {
                     }
                 }
                 Telemetry::Tool { name, input } => {
+                    self.keep_session_id(out);
                     self.last_tool = Some(name.clone());
                     self.state = AgentState::Active;
                     out.tool_calls.push((name, input));
@@ -775,6 +842,7 @@ impl Runtime {
                     }
                 }
                 Telemetry::Stop => {
+                    self.keep_session_id(out);
                     self.state = AgentState::Idle;
                     self.last_active = Some(now_iso());
                     out.done_ids.extend(self.finish_turn());
@@ -809,6 +877,13 @@ impl Runtime {
                     self.ready = true;
                 }
             }
+        }
+    }
+
+    /// The conversation has activity, so its transcript exists: the session id can be saved.
+    fn keep_session_id(&mut self, out: &mut TurnOutcome) {
+        if let Some(s) = self.pending_session_id.take() {
+            out.session_file = Some(s);
         }
     }
 

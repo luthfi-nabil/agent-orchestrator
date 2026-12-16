@@ -238,6 +238,7 @@ impl Floor {
             }
             None => {
                 self.stop_session(id);
+                self.forget_session(id);
                 self.start_session(id, Some(protocol::start_prompt(&self.layout, &rec)));
                 // Done follows when the restarted session's brief is in (M4-RR2).
                 if let Some(rt) = self.rts.get_mut(id) {

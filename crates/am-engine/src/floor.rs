@@ -420,6 +420,7 @@ impl Floor {
                 let (skip_effective, src) = self.skip_for(rec);
                 AgentView {
                     skip_effective,
+                    session_missing: rt.is_some_and(|r| r.session_missing),
                     skip_from_agent: src == crate::skip::SkipSource::Agent,
                     skip_launched: if running {
                         rt.and_then(|r| r.launched_skip)
@@ -692,6 +693,25 @@ impl Floor {
                     }
                     self.pause_remove(&id, am_core::queue::PauseKind::BreakerStop);
                     self.reset_budget_counter(&id);
+                    self.start_session(&id, None);
+                }
+            }
+            EngineCommand::StartFreshAgent(id) => {
+                if self.registry.get(&id).is_some_and(|r| !r.archived) {
+                    self.stop_session(&id);
+                    // Without the delete the next start would resume the same session.
+                    if !self.forget_session(&id) {
+                        return;
+                    }
+                    self.ensure_runtime(&id);
+                    if let Some(rt) = self.rts.get_mut(&id) {
+                        rt.session_missing = false;
+                    }
+                    self.log(
+                        EventKind::Spawn,
+                        Some(&id),
+                        json!({ "event": "manual-fresh-start" }),
+                    );
                     self.start_session(&id, None);
                 }
             }

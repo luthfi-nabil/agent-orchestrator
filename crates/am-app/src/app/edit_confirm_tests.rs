@@ -229,3 +229,19 @@ fn scrolling_dialogs_draw_at_small_and_large_window_heights() {
         let _ = app.update(Message::Media(crate::media::MediaMsg::StartClose));
     }
 }
+
+#[test]
+fn start_fresh_message_is_handled_and_banner_shows_only_when_missing() {
+    let mut app = app_with_floor();
+    let mut a = running(&app);
+    assert!(!crate::screens::floor::needs_recovery(&a));
+    a.session_missing = true;
+    assert!(crate::screens::floor::needs_recovery(&a));
+    a.state = AgentState::Archived;
+    assert!(!crate::screens::floor::needs_recovery(&a));
+    let _ = app.update(Message::StartFresh(running(&app).id));
+    for _ in 0..2 {
+        let _ = app.update(Message::Tick);
+    }
+    assert!(!running(&app).session_missing);
+}

@@ -10,9 +10,15 @@ use crate::app::*;
 use crate::media::*;
 
 /// Used by the key listener in `view.rs`: a key nothing else took, offered to the shortcut box.
-pub(crate) fn raw_key(key: &Key, modifiers: Modifiers, free: bool) -> Option<Message> {
+pub(crate) fn raw_key(
+    win: Option<iced::window::Id>,
+    key: &Key,
+    modifiers: Modifiers,
+    free: bool,
+) -> Option<Message> {
     free.then(|| {
         Message::Media(MediaMsg::RawKey {
+            win,
             key: key.clone(),
             modifiers,
         })
@@ -34,10 +40,19 @@ pub fn key_name(key: &Key) -> Option<String> {
 
 impl App {
     pub(crate) fn media_send(&mut self, cmd: MediaCmd) {
+        if let Some(id) = self.active_floor_id() {
+            self.media_send_to(id, cmd);
+        } else {
+            #[cfg(test)]
+            self.media.ui.sent.push(cmd);
+        }
+    }
+
+    pub(crate) fn media_send_to(&mut self, floor: FloorId, cmd: MediaCmd) {
         #[cfg(test)]
         self.media.ui.sent.push(cmd.clone());
-        if let Some(id) = self.active_floor_id() {
-            self.backend.media_cmd(id, cmd);
+        if floor != 0 {
+            self.backend.media_cmd(floor, cmd);
         }
     }
 
@@ -66,6 +81,7 @@ impl App {
         if !self.media.data.available || !self.tabs.get(self.active).is_some_and(|t| t.ready) {
             return Task::none();
         }
+        self.assist_tick();
         if !self.media.requested {
             self.media.requested = true;
             self.media_send(MediaCmd::Read);
@@ -135,15 +151,22 @@ impl App {
                 if r.is_none() {
                     m.data.levels = (0, 0);
                 }
+                if let Some(r) = &r {
+                    if m.assist.realtime {
+                        m.assist.mute_changed(r.muted, r.seconds);
+                    }
+                }
                 m.data.recording = r;
             }
             MediaEvent::Refused(why) => m.data.refusal = Some(why),
+            MediaEvent::LiveLine { line, t1 } => self.apply_live_line(line, t1),
+            MediaEvent::Assist(e) => self.apply_assist(e),
             MediaEvent::Detail(_) | MediaEvent::Voice(_) => {}
         }
     }
 
     /// Change settings: show it now, send it, and say so.
-    fn media_edit(&mut self, f: impl FnOnce(&mut MediaSettings)) {
+    pub(crate) fn media_edit(&mut self, f: impl FnOnce(&mut MediaSettings)) {
         let mut s = self.media.data.settings.clone();
         f(&mut s);
         if s == self.media.data.settings {
@@ -198,6 +221,58 @@ impl App {
             MediaMsg::NotesAgent(l) => {
                 self.media_edit(|s| s.notes_agent = (l != NOTES_DEFAULT).then_some(l))
             }
+            MediaMsg::AssistPropose(a) => self.media_edit(|s| s.assist.propose = a),
+            MediaMsg::AssistAssistant(l) => {
+                let o = self.assistant_option(&l, false);
+                if let Some(o) = o {
+                    self.media_edit(|s| {
+                        s.assist.assistant = o.mode;
+                        if let Some((p, m)) = o.pick {
+                            s.assist.provider = Some(p);
+                            s.assist.model = (!m.is_empty()).then_some(m);
+                        }
+                    });
+                }
+            }
+            MediaMsg::AssistBackup(l) => {
+                if let Some(o) = self.assistant_option(&l, true) {
+                    self.media_edit(|s| match o.pick {
+                        Some((p, m)) => {
+                            s.assist.backup_provider = Some(p);
+                            s.assist.backup_model = (!m.is_empty()).then_some(m);
+                        }
+                        None => {
+                            s.assist.backup_provider = None;
+                            s.assist.backup_model = None;
+                        }
+                    });
+                }
+            }
+            MediaMsg::AssistPace(p) => self.media_edit(|s| s.assist.pace = p),
+            MediaMsg::AssistKind(k, on) => self.media_edit(|s| {
+                s.assist.kinds.retain(|x| *x != k);
+                if on {
+                    s.assist.kinds.push(k);
+                    s.assist.kinds.sort_by_key(|x| {
+                        crate::assist::SuggestionKind::ALL
+                            .iter()
+                            .position(|y| y == x)
+                    });
+                }
+            }),
+            MediaMsg::AssistHideOverlay(on) => {
+                self.media_edit(|s| s.assist.hide_overlay_from_capture = on)
+            }
+            MediaMsg::AssistHideApp(on) => self.media_edit(|s| s.assist.hide_app_from_capture = on),
+            MediaMsg::AssistOpacity(d) => self.media_edit(|s| {
+                s.assist.overlay_opacity =
+                    (s.assist.overlay_opacity as i32 + d as i32 * 5).clamp(40, 100) as u32
+            }),
+            MediaMsg::AssistRows(d) => self.media_edit(|s| {
+                s.assist.overlay_rows = (s.assist.overlay_rows as i32 + d as i32).clamp(1, 8) as u32
+            }),
+            MediaMsg::AssistLiveLine(on) => self.media_edit(|s| s.assist.overlay_live_line = on),
+            MediaMsg::AssistAutoOpen(on) => self.media_edit(|s| s.assist.overlay_auto_open = on),
             MediaMsg::KeyListen => {
                 self.media.ui.listening_key = true;
                 self.media.ui.key_note = None;
@@ -208,10 +283,21 @@ impl App {
                     Some(format!("Reset to {}.", DEFAULT_PTT.replace('+', " + ")));
                 self.media_edit(|s| s.ptt = DEFAULT_PTT.into());
             }
-            MediaMsg::RawKey { key, modifiers } => {
-                self.media_raw_key(&key, modifiers);
-                if !self.media.ui.listening_key {
-                    return self.update_voice(crate::voice::VoiceMsg::KeyDown { key, modifiers });
+            MediaMsg::RawKey {
+                win,
+                key,
+                modifiers,
+            } => {
+                let is_main = win.is_none_or(|w| self.is_main_win(w));
+                if is_main {
+                    self.media_raw_key(&key, modifiers);
+                }
+                if !(is_main && self.media.ui.listening_key) {
+                    return self.update_voice(crate::voice::VoiceMsg::KeyDown {
+                        win,
+                        key,
+                        modifiers,
+                    });
                 }
             }
             MediaMsg::VoiceMax(d) => {
@@ -251,10 +337,28 @@ impl App {
                 let on = !self.media.data.recording.as_ref().is_some_and(|r| r.muted);
                 if let Some(r) = &mut self.media.data.recording {
                     r.muted = on;
+                    if self.media.assist.realtime {
+                        self.media.assist.mute_changed(on, r.seconds);
+                    }
                 }
                 self.rec_send(MediaCmd::MeetingMute(on));
             }
             MediaMsg::GoToRecording => self.go_to_recording(),
+            m @ (MediaMsg::AssistAskEdit(_)
+            | MediaMsg::AssistAskSend
+            | MediaMsg::AssistPin(_)
+            | MediaMsg::AssistDismiss(_)
+            | MediaMsg::AssistCopy(_)
+            | MediaMsg::AssistClear
+            | MediaMsg::AssistPause
+            | MediaMsg::AssistResume
+            | MediaMsg::AssistRestart
+            | MediaMsg::AssistPickOther
+            | MediaMsg::AssistCard(_)
+            | MediaMsg::AssistDetach
+            | MediaMsg::AssistOpenPanel
+            | MediaMsg::AssistScrolled(_)
+            | MediaMsg::AssistLatest) => return self.update_assist(m),
             m => self.update_media_dialog(m),
         }
         Task::none()
@@ -296,6 +400,11 @@ impl App {
                     now.format("%H:%M").to_string(),
                 );
                 self.media.data.refusal = None;
+                let mut form = form;
+                // Realtime that cannot be chosen is not proposed (F19.1d).
+                if crate::assist::realtime_refusal(&self.media.data).is_some() {
+                    form.assist = crate::assist::Assist::After;
+                }
                 self.media.ui.dialog = Some(form);
                 self.media_send(MediaCmd::RefreshSources);
             }
@@ -304,6 +413,23 @@ impl App {
             MediaMsg::DMode(mode) => self.dialog_edit(|f| f.mode = mode),
             MediaMsg::DSource(i) => self.dialog_edit(|f| f.source = Some(i)),
             MediaMsg::DNotes(on) => self.dialog_edit(|f| f.notes = on),
+            MediaMsg::DAssist(a) => {
+                let ok = a == crate::assist::Assist::After
+                    || crate::assist::realtime_refusal(&self.media.data).is_none();
+                if ok {
+                    self.dialog_edit(|f| f.assist = a);
+                }
+            }
+            MediaMsg::DAssistant(l) => {
+                if let Some(o) = self.assistant_option(&l, false) {
+                    self.dialog_edit(|f| {
+                        f.assistant = o.mode;
+                        if o.pick.is_some() {
+                            f.pick = o.pick;
+                        }
+                    });
+                }
+            }
             MediaMsg::DRefresh => self.media_send(MediaCmd::RefreshSources),
             MediaMsg::DStart => self.start_recording(),
             MediaMsg::StopRecording => self.stop_recording(),
@@ -313,6 +439,38 @@ impl App {
             }
             m => self.update_meeting(m),
         }
+    }
+
+    /// The pick-list entry with this label (assistant list, or backup list with `backup`).
+    pub(crate) fn assistant_option(
+        &self,
+        label: &str,
+        backup: bool,
+    ) -> Option<crate::assist::AssistOption> {
+        let a = &self.media.data.settings.assist;
+        let opts = if backup {
+            crate::assist::backup_options(
+                &self.providers,
+                a.backup_provider
+                    .as_deref()
+                    .map(|p| (p, a.backup_model.as_deref().unwrap_or(""))),
+            )
+        } else {
+            self.assistant_options()
+        };
+        opts.into_iter().find(|o| o.label == label)
+    }
+
+    /// The assistant list as the dialog and the settings show it.
+    pub(crate) fn assistant_options(&self) -> Vec<crate::assist::AssistOption> {
+        let a = &self.media.data.settings.assist;
+        let orch = crate::assist::orchestrator_of(self.floor.as_ref());
+        let saved = crate::assist::saved_pick(a);
+        crate::assist::assistant_options(
+            &self.providers,
+            orch.as_ref(),
+            saved.as_ref().map(|(p, m)| (p.as_str(), m.as_str())),
+        )
     }
 
     /// Stop the running recording. The command goes to the floor that records, not the front one.
@@ -361,21 +519,33 @@ impl App {
                     .and_then(|i| self.media.data.sources.source_name(i))
             })
             .flatten();
-        let seen = self.media.data.settings.notice_seen;
-        if source.is_some() || !seen {
-            let last = source.clone();
-            self.media_edit(|s| {
-                s.notice_seen = true;
-                if last.is_some() {
-                    s.last_source = last;
-                }
-            });
-        }
+        // Realtime only when it can be chosen (F19.1d); the last choice is kept (F19.1a).
+        let assist = if crate::assist::realtime_refusal(&self.media.data).is_some() {
+            crate::assist::Assist::After
+        } else {
+            form.assist
+        };
+        let last = source.clone();
+        self.media_edit(|s| {
+            s.notice_seen = true;
+            if last.is_some() {
+                s.last_source = last;
+            }
+            s.assist.propose = assist;
+        });
+        // A new meeting: the panel of the last one goes (a Realtime start opens its page by itself).
+        self.media.assist =
+            crate::assist::AssistPanel::begin(assist == crate::assist::Assist::Realtime);
         self.media_send(MediaCmd::MeetingStart {
             title: form.title.trim().to_owned(),
             mode: form.mode,
             source,
             notes: form.notes,
+            assist,
+            assistant: crate::assist::AssistPick {
+                mode: form.assistant,
+                pick: form.pick.clone(),
+            },
         });
         self.media.ui.dialog = None;
     }
@@ -536,6 +706,8 @@ mod tests {
             mode: RecMode::Audio,
             source: None,
             notes: true,
+            assist: Default::default(),
+            assistant: Default::default(),
         };
         d.handle(1, &start);
         assert!(d.data.recording.is_some());

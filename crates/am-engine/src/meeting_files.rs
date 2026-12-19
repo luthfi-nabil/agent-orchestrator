@@ -71,6 +71,8 @@ pub fn detail(dir: &Path, id: &str, from: usize) -> Result<MeetingDetail, String
     }
     let notes_seconds = file.notes.seconds;
     let segs = read_segments(&layout);
+    // a meeting made without Realtime has no file: empty list, no topic (F19.8c)
+    let sug = am_core::assist::SuggestionsState::load(&dir.join("suggestions.jsonl"));
     let words = segs.iter().map(|s| meeting::word_count(&s.text)).sum();
     let from = from.min(segs.len());
     Ok(MeetingDetail {
@@ -91,6 +93,8 @@ pub fn detail(dir: &Path, id: &str, from: usize) -> Result<MeetingDetail, String
         wait: None,
         progress: None,
         notes_seconds,
+        topic: sug.topic.as_ref().map(|t| t.text.clone()),
+        suggestions: sug.views(),
     })
 }
 
@@ -248,6 +252,58 @@ mod tests {
             text: text.into(),
             pass: Pass::Final,
         }
+    }
+
+    /// F19.8c: a past meeting made without Realtime has no `suggestions.jsonl`: an empty list and no
+    /// topic. With the file, the page carries every suggestion with its mark and the last topic.
+    #[test]
+    fn a_meeting_page_carries_the_suggestions_when_there_are_some() {
+        use am_core::assist::{self, Line, MarkLine, MarkState, SuggestionLine, TopicLine};
+        let d = tmp("sug");
+        let f = MeetingFile {
+            id: "m".into(),
+            title: "Sync".into(),
+            ..Default::default()
+        };
+        f.write(&d).unwrap();
+        let page = detail(&d, "m", 0).unwrap();
+        assert!(page.suggestions.is_empty() && page.topic.is_none());
+        let p = d.join("suggestions.jsonl");
+        let sug = |seq: u32, text: &str| {
+            Line::Suggestion(SuggestionLine {
+                seq,
+                text: text.into(),
+                quote: "we still check".into(),
+                t: 12.5,
+                ..Default::default()
+            })
+        };
+        assist::append(&p, &sug(1, "AMN-1 is done")).unwrap();
+        assist::append(&p, &sug(2, "AMN-2 is blocked")).unwrap();
+        assist::append(
+            &p,
+            &Line::Topic(TopicLine {
+                text: "release".into(),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        assist::append(
+            &p,
+            &Line::Mark(MarkLine {
+                seq: 2,
+                state: MarkState::Pinned,
+                time: String::new(),
+            }),
+        )
+        .unwrap();
+        let page = detail(&d, "m", 0).unwrap();
+        assert_eq!(page.topic.as_deref(), Some("release"));
+        assert_eq!(page.suggestions.len(), 2);
+        assert_eq!(page.suggestions[0].state, MarkState::New);
+        assert_eq!(page.suggestions[1].state, MarkState::Pinned);
+        assert_eq!(page.suggestions[1].quote, "we still check");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

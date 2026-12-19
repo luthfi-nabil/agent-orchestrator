@@ -46,7 +46,14 @@ impl App {
             Message::OpenDataFolder(i) => {
                 self.about_note = screens::about::data_folders(self)
                     .get(i)
-                    .and_then(|(_, p)| screens::about::open_folder(p).err());
+                    .and_then(|(_, p)| {
+                        let res = if cfg!(test) || std::env::var_os("AM_DEMO").is_some() {
+                            screens::about::open_folder_with(p, &|_| Ok(()))
+                        } else {
+                            screens::about::open_folder(p)
+                        };
+                        res.err()
+                    });
             }
             _ => {}
         }

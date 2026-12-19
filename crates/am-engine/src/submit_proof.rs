@@ -40,20 +40,18 @@ pub(crate) struct ScreenProofCtx<'a> {
 /// 4. **Classic input-cleared** (generic/non-screen CLIs and fallback): output grew and the
 ///    snippet was seen before Enter and is no longer inside `input_area`.
 pub(crate) fn evaluate_screen_proof(ctx: &ScreenProofCtx<'_>) -> bool {
-    if ctx.screen_detection {
-        if ctx.output_bytes > ctx.paste_baseline_bytes {
-            // 1. Busy-transition proof (never fires on Steer `join` where `was_busy_before == true`).
-            if !ctx.was_busy_before && ctx.screen_state == ScreenState::Busy {
-                return true;
-            }
-            // 2. Transcript-history expansion proof (handles collapsed/scrolled pastes).
-            if !ctx.snippet.is_empty() && ctx.history_now > ctx.history_before {
-                return true;
-            }
-            // 3. Steer-join proof (busy turn already running before paste).
-            if ctx.was_busy_before && !ctx.had_steer_hold_before && ctx.has_steer_hold_now {
-                return true;
-            }
+    if ctx.screen_detection && ctx.output_bytes > ctx.paste_baseline_bytes {
+        // 1. Busy-transition proof (never fires on Steer `join` where `was_busy_before == true`).
+        if !ctx.was_busy_before && ctx.screen_state == ScreenState::Busy {
+            return true;
+        }
+        // 2. Transcript-history expansion proof (handles collapsed/scrolled pastes).
+        if !ctx.snippet.is_empty() && ctx.history_now > ctx.history_before {
+            return true;
+        }
+        // 3. Steer-join proof (busy turn already running before paste).
+        if ctx.was_busy_before && !ctx.had_steer_hold_before && ctx.has_steer_hold_now {
+            return true;
         }
     }
 
@@ -164,7 +162,10 @@ mod tests {
         assert!(!screen_proof(false, "Please review the", ""));
 
         // R1 safety invariant: unsent collapsed paste sitting in Ready input box returns false.
-        let ctx = base_ctx("Please review the", "────\n> [Pasted text #1 +3 lines]\n────\n? for shortcuts");
+        let ctx = base_ctx(
+            "Please review the",
+            "────\n> [Pasted text #1 +3 lines]\n────\n? for shortcuts",
+        );
         assert!(!evaluate_screen_proof(&ctx));
     }
 
@@ -185,7 +186,10 @@ mod tests {
     fn horizontal_scroll_proves_when_busy_or_in_history() {
         // Input box scrolled horizontally before Enter so snippet wasn't visible (`snippet_seen=false`).
         let mut ctx = base_ctx("Very long prompt first ", "> ...tail of line");
-        assert!(!evaluate_screen_proof(&ctx), "still Ready and not in history");
+        assert!(
+            !evaluate_screen_proof(&ctx),
+            "still Ready and not in history"
+        );
         ctx.screen_state = ScreenState::Busy;
         assert!(evaluate_screen_proof(&ctx), "busy proves horizontal scroll");
     }
@@ -193,7 +197,10 @@ mod tests {
     #[test]
     fn steer_join_never_self_proves_on_preexisting_busy_and_proves_on_hold_or_history() {
         // Steer join: was_busy_before == true, screen_state is still Busy -> must NOT self-prove!
-        let mut ctx = base_ctx("Please stop and check", "────\n> [Pasted text #1]\n────\nesc to cancel");
+        let mut ctx = base_ctx(
+            "Please stop and check",
+            "────\n> [Pasted text #1]\n────\nesc to cancel",
+        );
         ctx.was_busy_before = true;
         ctx.screen_state = ScreenState::Busy;
         assert!(

@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workflow creator (M24.2) — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m10.css">
+<link rel="stylesheet" href="styles-m23a.css">
+<link rel="stylesheet" href="styles-m24.css">
+</head>
+<body>
+<div class="shell">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="muted small">Workflow creator · M24.2</span>
+    <span class="grow"></span>
+    <span class="tag m24-tag">M24a · Workflow file</span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle title="Toggle dark / light theme">◐</button>
+  </header>
+
+  <nav class="sidebar">
+    <div class="nav-label">M24 mockups</div>
+    <a class="nav-item" href="workflow-flag-m24.html"><span class="glyph">⚑</span><span class="grow">Workflow flag</span></a>
+    <a class="nav-item active" href="workflow-creator-m24.html"><span class="glyph">＋</span><span class="grow">Workflow creator</span></a>
+    <a class="nav-item" href="workflow-editor-m24.html"><span class="glyph">✎</span><span class="grow">Workflow editor</span></a>
+    <a class="nav-item" href="window-move-m24.html"><span class="glyph">⧉</span><span class="grow">Folder in own window</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#live"><span class="grow">1 · Live state switcher</span></a>
+    <a class="nav-item" href="#convert"><span class="grow">2 · List ↔ Description rule</span></a>
+    <a class="nav-item" href="#review-spec"><span class="grow">3 · Save review &amp; bridges</span></a>
+    <a class="nav-item" href="#rules"><span class="grow">4 · Template &amp; save rules</span></a>
+    <div class="nav-label">Related mockups</div>
+    <a class="nav-item" href="workflow-editor-m24.html"><span class="glyph">↗</span><span class="grow">Edit existing file</span></a>
+    <div class="sidebar-foot">Card AMN-77 · M24.2 workflow creator (G1, G2, G4, G6).</div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Create a workflow file (<code>AGENTS.md</code>) · M24.2</h1>
+        <span class="muted small">Builds a project-wide <code>AGENTS.md</code> from a generic multi-agent template or from scratch. Every section edits as a structured <b>List</b> (bullets or numbered) or a verbatim <b>Description</b>, with live Markdown preview and a save review showing the <code>CLAUDE.md</code> <code>@AGENTS.md</code> bridge and per-provider reach.</span>
+      </div>
+      <span class="grow"></span>
+      <a class="btn" href="workflow-editor-m24.html">Workflow editor ↗</a>
+    </div>
+
+    <div class="page-body">
+
+      <!-- ============ 1. LIVE INTERACTIVE WORKSPACE ============ -->
+      <section class="col gap-3" id="live">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>1 · State switcher &amp; interactive creator</h2>
+          <span class="muted small">All controls are live: pick a state, edit section titles or rows, add/remove/reorder sections, switch <b>List | Description</b>, open <b>Preview</b>, or click <b>Review and save</b>.</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-body col gap-3">
+            <div class="state-sw" id="creator-switcher"></div>
+            <span class="muted small" id="creator-note"></span>
+          </div>
+        </div>
+
+        <div class="wf-workspace" id="creator-workspace"></div>
+      </section>
+
+      <!-- ============ 2. LIST <-> DESCRIPTION CONVERSION ============ -->
+      <section class="col gap-3" id="convert">
+        <h2>2 · List ↔ Description switching (lossless rule)</h2>
+        <div class="m24-gallery">
+          <div class="panel">
+            <div class="panel-head"><span class="tag m24-tag">List → Description</span><h3>Always allowed</h3></div>
+            <div class="panel-body col gap-2 small">
+              <span class="muted">Joins rows into plain Markdown lines using the chosen marker (<code>- </code> for Bullets or <code>1. </code> for Numbered) in the mono Description box.</span>
+              <pre class="wf-raw-pre">- Code goes in &lt;folder&gt;.
+- Write progress in &lt;folder&gt;, one file per agent per day.
+- Never commit; the user commits.</pre>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><span class="tag" style="color:var(--warn);border-color:var(--warn)">Description → List</span><h3>Only when every line is a flat list item</h3></div>
+            <div class="panel-body col gap-2 small">
+              <span class="muted">If a section contains nested bullets, paragraphs, tables or sub-headings (like <b>Features and acceptance criteria</b>), the <b>List</b> button is disabled so nothing is reformatted or lost.</span>
+              <div class="row" style="flex-wrap:wrap;gap:var(--sp-3);align-items:flex-start;margin-top:4px">
+                <div class="seg sm">
+                  <button type="button" class="disabled" disabled>List</button>
+                  <button type="button" class="on">Description</button>
+                </div>
+                <div class="iced-tip">
+                  <b>List disabled</b>
+                  <span class="sub">Text has more than list items</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 3. SAVE REVIEW & BRIDGES ============ -->
+      <section class="col gap-3" id="review-spec">
+        <h2>3 · Save review: bridge files &amp; provider reach (G1, G2, G6)</h2>
+        <div class="panel">
+          <div class="panel-body col gap-3">
+            <span class="small muted">Claude Code 2.1.352 ignores <code>AGENTS.md</code> whenever any <code>CLAUDE.md</code> exists in the folder or a parent folder (such as <code>D:\Koding\CLAUDE.md</code>). On save, the creator defaults to adding <code>@AGENTS.md</code> to the folder's own <code>CLAUDE.md</code> (never touching a parent folder) and queueing a re-read note to running agents.</span>
+            <div class="row" style="flex-wrap:wrap;gap:var(--sp-4);align-items:flex-start">
+              <div class="col gap-2 grow" style="min-width:280px">
+                <span class="section-label">Case A · Folder has no CLAUDE.md yet</span>
+                <div class="wf-diff">
+                  <div class="wf-diff-line hdr">creates D:\Projects\billing-api\CLAUDE.md</div>
+                  <div class="wf-diff-line add">+ @AGENTS.md</div>
+                </div>
+              </div>
+              <div class="col gap-2 grow" style="min-width:280px">
+                <span class="section-label">Case B · Folder already has CLAUDE.md</span>
+                <div class="wf-diff">
+                  <div class="wf-diff-line hdr">adds 1 line at the top of D:\Projects\billing-api\CLAUDE.md</div>
+                  <div class="wf-diff-line add">+ @AGENTS.md</div>
+                  <div class="wf-diff-line add">+</div>
+                  <div class="wf-diff-line ctx">  # Existing project notes</div>
+                  <div class="wf-diff-line ctx">  Keep local scripts in tools/.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 4. RULES ============ -->
+      <section class="col gap-3" id="rules">
+        <h2>4 · Template &amp; save rules</h2>
+        <div class="panel"><table class="table rules"><tbody>
+          <tr><td>File name</td><td>Fixed to <code>AGENTS.md</code> for a new workflow file, saved atomically at the project root via <code>am-core::fsutil::atomic_write</code> (Windows default CRLF).</td></tr>
+          <tr><td>Generic template</td><td>Modeled on the 5 sections (<code>Rules</code>, <code>Agents</code>, <code>Work queue</code>, <code>Features and acceptance criteria</code>, <code>Specs</code>) with generic placeholders in <code>&lt;angle brackets&gt;</code> — no Agent Monitor project text and no provider/model names.</td></tr>
+          <tr><td>Placeholders</td><td>Any token matching <code>&lt;...&gt;</code> is highlighted with an amber border and badge count until replaced. Users can still save if they want to finish placeholders later.</td></tr>
+          <tr><td>Bridge tick boxes</td><td><b>CLAUDE.md</b> (<code>@AGENTS.md</code>): always shown, default <b>on</b>; never edits any parent folder. <b>GEMINI.md</b> (<code>@AGENTS.md</code>): shown <b>only</b> when the floor has a Gemini agent (Decision 11).</td></tr>
+          <tr><td>Running agents (G6, D5)</td><td>Tick box <i>"Tell the 3 running agents to re-read it"</i> (default <b>on</b>) sends a queued <code>note</code> through each agent's queue. No forced restart.</td></tr>
+        </tbody></table></div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script src="mock.js"></script>
+<script src="workflow-creator-m24.js"></script>
+</body>
+</html>

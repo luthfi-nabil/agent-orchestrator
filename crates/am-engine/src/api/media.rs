@@ -77,7 +77,12 @@ pub struct MediaSourcesView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", content = "data", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum ModelStateView {
     Missing,
     /// A download that broke off; it continues where it stopped.
@@ -107,7 +112,12 @@ pub struct ModelRowView {
 
 /// App wide recording and speech news (empty floor id).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", content = "data", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum MediaEvent {
     Sources(MediaSourcesView),
     Settings(Box<MediaSettings>),
@@ -139,7 +149,12 @@ pub enum MediaEvent {
 
 /// Something worth a word on the recording bar (plan-m10.md 2.4, 2.5).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", content = "data", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum MeetingHint {
     /// No sound from the microphone for 30 seconds while the PC plays.
     NoMic,
@@ -182,10 +197,22 @@ pub struct MeetingDetail {
     pub progress: Option<(u8, Option<u64>)>,
     /// Seconds the notes temp has run (or ran).
     pub notes_seconds: u64,
+    /// Every suggestion of a Realtime meeting with its mark, in arrival order (milestone 11);
+    /// empty when there is no `suggestions.jsonl`.
+    #[serde(default)]
+    pub suggestions: Vec<am_core::assist::SuggestionView>,
+    /// The last topic line of a Realtime meeting.
+    #[serde(default)]
+    pub topic: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", content = "data", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum MeetingWait {
     /// The speech model is not on disk yet (still downloading, or not asked for).
     Model { name: String, percent: Option<u8> },
@@ -195,7 +222,12 @@ pub enum MeetingWait {
 
 /// News of the meetings of one floor.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", content = "data", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum MeetingEvent {
     /// The state of the running meeting changed, or it ended (`state` is then the last one).
     State(MeetingView),
@@ -221,7 +253,12 @@ pub enum MeetingEvent {
 
 /// Voice input news (plan-m10.md 2.13), sent with the id of the floor whose composer asked.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", content = "data", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum VoiceEvent {
     /// Recording: the level 0 to 100 and whole seconds, four times a second. The first one, with
     /// `seconds` 0, says the microphone is open.

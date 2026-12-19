@@ -4,9 +4,15 @@
 #[cfg(test)]
 mod activity_tests;
 #[cfg(test)]
+mod assist_tests;
+#[cfg(test)]
 mod clear_dialog_tests;
 #[cfg(test)]
 mod edit_confirm_tests;
+#[cfg(test)]
+mod m24b_step1_tests;
+#[cfg(test)]
+mod panel_tests;
 #[cfg(test)]
 mod popout_tests;
 #[cfg(test)]
@@ -18,6 +24,10 @@ mod update;
 #[cfg(test)]
 mod usage_tests;
 mod view;
+#[cfg(test)]
+mod window_tests;
+#[cfg(test)]
+mod workflow_tests;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -117,6 +127,8 @@ impl App {
             term_dock,
             popout: None,
             usage_win: None,
+            overlay: Default::default(),
+            app_capture: Default::default(),
             composer_h: if demo || cfg!(test) {
                 None
             } else {
@@ -125,6 +137,9 @@ impl App {
             composer_drag: None,
             restart_pending: Default::default(),
             main_win: None,
+            focused_win: None,
+            #[cfg(test)]
+            last_copied_path: None,
             terms: HashMap::new(),
             term_find: TermFindState::default(),
             drawer: None,
@@ -148,6 +163,7 @@ impl App {
             ask_ui: AskUi::default(),
             plan_ui: PlanUi::default(),
             mem_ui: MemUi::default(),
+            workflow_ui: HashMap::new(),
             modal: None,
             error: None,
             faults: Default::default(),
@@ -156,6 +172,7 @@ impl App {
             win_save: std::env::var_os("AM_DEMO").is_none(),
             about_note: None,
         };
+        app.overlay_init(app.win_save);
         app.sync_prov_editors();
         // Restore the tabs of the last run: the engine opens every floor in order and starts the
         // front one first; the others start behind it ("starting…" until their first state).
@@ -227,15 +244,20 @@ impl App {
         if self.usage_win == Some(win) {
             return "Usage · Agent Monitor".to_string();
         }
+        if self.overlay.win == Some(win) {
+            return "Suggestions · Agent Monitor".to_string();
+        }
         if let Some(p) = self.popout.as_ref().filter(|p| p.win == win) {
-            let name = self.agent(&p.agent).map_or(p.agent.as_str(), |a| &a.name);
+            let name = self
+                .agent_in_floor(p.floor, &p.agent)
+                .map_or(p.agent.as_str(), |a| &a.name);
             return format!("{name} — terminal · Agent Monitor");
         }
         match self.tabs.get(self.active) {
             Some(t) => format!(
-                "{} — Agent Monitor {}",
+                "Agent Monitor {} — {}",
+                screens::about::title_version(),
                 t.name,
-                screens::about::title_version()
             ),
             None => format!("Agent Monitor {}", screens::about::title_version()),
         }
@@ -243,6 +265,16 @@ impl App {
 
     pub fn theme(&self, _win: iced::window::Id) -> Theme {
         self.t.iced_theme()
+    }
+
+    /// The daemon's one style for every window (it is given no window id): a clear background, so a
+    /// see-through window (the suggestions window, M11-F05) can show what is under it. The main
+    /// window, the terminal window and the usage window each paint their own solid background.
+    pub fn style(&self, theme: &Theme) -> iced::theme::Style {
+        iced::theme::Style {
+            background_color: iced::Color::TRANSPARENT,
+            text_color: theme.palette().text,
+        }
     }
 
     pub fn agent(&self, id: &str) -> Option<&AgentInfo> {
@@ -255,6 +287,60 @@ impl App {
 
     pub fn active_floor_id(&self) -> Option<FloorId> {
         self.tabs.get(self.active).and_then(|t| t.id)
+    }
+
+    pub fn term_snapshot(&self, floor: FloorId, agent: &str) -> Option<&TermSnapshot> {
+        self.terms.get(&(floor, agent.to_owned()))
+    }
+
+    pub fn is_floor_visible_without_popout(&self, floor: FloorId) -> bool {
+        Some(floor) == self.active_floor_id()
+    }
+
+    pub fn is_floor_visible(&self, floor: FloorId) -> bool {
+        self.is_floor_visible_without_popout(floor)
+            || self.popout.as_ref().is_some_and(|p| p.floor == floor)
+    }
+
+    pub(crate) fn is_main_win(&self, win: iced::window::Id) -> bool {
+        if self.usage_win == Some(win)
+            || self.overlay.win == Some(win)
+            || self.popout.as_ref().is_some_and(|p| p.win == win)
+        {
+            return false;
+        }
+        self.main_win.is_none_or(|m| m == win)
+    }
+
+    /// Number of tabs currently visible in the main window's tab bar (M24b).
+    pub fn main_visible_tab_count(&self) -> usize {
+        self.tabs.len()
+    }
+
+    pub(crate) fn tab_key_of_floor(&self, floor: FloorId) -> Option<TabKey> {
+        self.tabs
+            .iter()
+            .find(|t| t.id == Some(floor))
+            .map(|t| t.key)
+    }
+
+    pub(crate) fn floor_snapshot_by_id(&self, floor: FloorId) -> Option<&FloorSnapshot> {
+        if self.active_floor_id() == Some(floor) {
+            self.floor.as_ref()
+        } else {
+            self.tabs
+                .iter()
+                .find(|t| t.id == Some(floor))?
+                .snap
+                .as_ref()
+        }
+    }
+
+    pub(crate) fn agent_in_floor(&self, floor: FloorId, id: &str) -> Option<&AgentInfo> {
+        self.floor_snapshot_by_id(floor)?
+            .agents
+            .iter()
+            .find(|a| a.id == id)
     }
 
     /// Snapshot of tab `i` (the active one lives in `self.floor`).
@@ -310,7 +396,10 @@ impl App {
 
     /// Search hits in the watched terminal for the open search bar.
     pub fn term_matches(&self) -> Vec<term::Match> {
-        let snap = self.selected.as_ref().and_then(|a| self.terms.get(a));
+        let snap = self
+            .active_floor_id()
+            .zip(self.selected.as_ref())
+            .and_then(|(fid, a)| self.term_snapshot(fid, a));
         match snap {
             Some(s) if self.term_find.open => term::find_matches(s, &self.term_find.query),
             _ => vec![],
@@ -325,7 +414,7 @@ impl App {
                 self.ensure_prompt_history(&id);
                 // The popped-out agent keeps the size of its own window.
                 let (cols, rows) = match &self.popout {
-                    Some(p) if p.agent == id => p.grid,
+                    Some(p) if Some(p.floor) == self.active_floor_id() && p.agent == id => p.grid,
                     _ => self.term_grid,
                 };
                 self.term_resize(id, cols, rows);
@@ -365,7 +454,6 @@ impl App {
 
     fn reset_view(&mut self) {
         self.selected = None;
-        self.terms.clear();
         self.screen = Screen::Agents;
         self.detail_tab = DetailTab::Terminal;
         self.term_focused = false;
@@ -377,11 +465,13 @@ impl App {
             t.selected = self.selected.clone();
             t.detail_tab = self.detail_tab;
             t.snap = self.floor.take();
+            if let Some(fid) = t.id {
+                self.backend.watch_terminal(fid, None);
+            }
         }
     }
 
     fn restore_view(&mut self, i: usize) {
-        self.terms.clear();
         self.term_focused = false;
         let t = &self.tabs[i];
         self.screen = t.screen.clone();
@@ -475,6 +565,7 @@ impl App {
         let Some(i) = self.tab_index(key) else { return };
         if let Some(id) = self.tabs[i].id {
             self.backend.close_floor(id);
+            self.terms.retain(|(f, _), _| *f != id);
         }
         let path = self.tabs[i].path.clone();
         self.closed.retain(|c| *c != path);
@@ -493,11 +584,16 @@ impl App {
         self.recent = self.backend.recent_folders();
     }
 
-    fn apply_floor(&mut self, fid: FloorId, snap: FloorSnapshot) {
+    pub(crate) fn apply_floor(&mut self, fid: FloorId, snap: FloorSnapshot) {
         let Some(i) = self.tabs.iter().position(|t| t.id == Some(fid)) else {
             return;
         };
         self.tabs[i].ready = true;
+        self.sync_workflow_summary(fid, snap.workflow.clone());
+        self.tabs[i].observe_working(
+            screens::tabs::floor_is_working(&snap),
+            std::time::Instant::now(),
+        );
         if i != self.active {
             self.tabs[i].snap = Some(snap);
             return;
@@ -580,12 +676,14 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let ticked = matches!(message, Message::Tick);
         let task = self.update_main(message);
         self.activity_sync();
-        match self.popout_sync() {
-            Some(close) => Task::batch([task, close]),
-            None => task,
-        }
+        self.app_capture_sync();
+        let mut tasks = vec![task];
+        tasks.extend(self.overlay_sync(ticked));
+        tasks.extend(self.popout_sync());
+        Task::batch(tasks)
     }
 
     fn update_main(&mut self, message: Message) -> Task<Message> {
@@ -614,6 +712,9 @@ impl App {
             | Message::OpenFolderGo(..)
             | Message::ReopenClosed(..)
             | Message::ReopenLast
+            | Message::MoveTabToWindow(..)
+            | Message::TabCopyPath(..)
+            | Message::TabShowInExplorer(..)
             | Message::WindowResized(..) => self.update_nav(message),
             Message::SelectAgent(..)
             | Message::OpenDetail(..)
@@ -659,6 +760,110 @@ impl App {
             | Message::MsgAct(..)
             | Message::SelectMsg(..) => self.update_detail(message),
             Message::Composer(m) => self.update_composer(m),
+            Message::ComposerIn(origin, agent, m) => self.update_composer_in(origin, agent, m),
+            Message::WindowShortcut(win, s) => {
+                if self.is_main_win(win) {
+                    return self.update_shortcut(Message::Shortcut(s));
+                }
+                Task::none()
+            }
+            Message::WindowEscape(win) => {
+                if self.is_main_win(win) {
+                    return self.update_nav(Message::Escape);
+                }
+                if self.popout.as_ref().is_some_and(|p| p.win == win)
+                    && self.voice.stage.matches_win(Some(win), self.main_win)
+                {
+                    self.voice_cancel();
+                }
+                Task::none()
+            }
+            Message::WindowCycleTab(win, fwd) => {
+                if self.is_main_win(win) {
+                    return self.update_nav(Message::CycleTab(fwd));
+                }
+                Task::none()
+            }
+            Message::WindowOpenFolderShortcut(win) => {
+                if self.is_main_win(win) {
+                    return self.update_nav(Message::OpenFolderDialog);
+                }
+                Task::none()
+            }
+            Message::WindowReopenLast(win) => {
+                if self.is_main_win(win) {
+                    return self.update_nav(Message::ReopenLast);
+                }
+                Task::none()
+            }
+            Message::WindowCloseTab(win) => {
+                if self.is_main_win(win) {
+                    return self.update_nav(Message::CloseActiveTab);
+                }
+                Task::none()
+            }
+            Message::WindowDragEnd(win) => {
+                if self.is_main_win(win) {
+                    return self.update_nav(Message::DragEnd);
+                }
+                Task::none()
+            }
+            Message::WindowMovedIn(win, p) => {
+                self.update_overlay(crate::overlay::OverlayMsg::Moved(win, p))
+            }
+            Message::WindowFileDragOver(win, on) => {
+                if self.usage_win == Some(win) || self.overlay.win == Some(win) {
+                    return Task::none();
+                }
+                let is_pop = self.popout.as_ref().is_some_and(|p| p.win == win);
+                let is_main = self.is_main_win(win);
+                if is_pop || is_main {
+                    if on {
+                        self.composer.drag_win = Some(win);
+                        if self.main_win.is_none() && is_main {
+                            self.composer.drag_fallback = true;
+                        }
+                    } else {
+                        if self.composer.drag_win == Some(win) {
+                            self.composer.drag_win = None;
+                        }
+                        if self.main_win.is_none() && is_main {
+                            self.composer.drag_fallback = false;
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::WindowFileDropped(win, p) => {
+                if self.composer.drag_win == Some(win) {
+                    self.composer.drag_win = None;
+                }
+                if self.main_win.is_none() && self.is_main_win(win) {
+                    self.composer.drag_fallback = false;
+                }
+                if self.usage_win == Some(win) || self.overlay.win == Some(win) {
+                    return Task::none();
+                }
+                if let Some(pop) = self.popout.as_ref().filter(|pop| pop.win == win) {
+                    let (floor, agent) = (pop.floor, pop.agent.clone());
+                    let tab_key = self
+                        .tab_key_of_floor(floor)
+                        .unwrap_or_else(|| self.tab_key());
+                    return self.update_composer_in(
+                        crate::composer::ComposerOrigin::Popout {
+                            win,
+                            tab_key,
+                            floor,
+                        },
+                        agent,
+                        crate::composer::ComposerMsg::Dropped(p),
+                    );
+                }
+                if self.is_main_win(win) {
+                    return self.update_composer(crate::composer::ComposerMsg::Dropped(p));
+                }
+                Task::none()
+            }
             Message::OpenLink(u) => {
                 crate::app::update::open_link(&u);
                 Task::none()
@@ -667,11 +872,13 @@ impl App {
             Message::Activity(m) => self.update_activity(m),
             Message::Auto(m) => self.update_auto(m),
             Message::Media(m) => self.update_media(m),
+            Message::Overlay(m) => self.update_overlay(m),
             Message::Voice(m) => self.update_voice(m),
             Message::WindowResizedIn(..)
             | Message::WindowFocusIn(..)
             | Message::CloseRequested(..)
             | Message::MainOpened
+            | Message::AppHandle(..)
             | Message::TermDockSet(..)
             | Message::TermPopOut(..)
             | Message::TermDockBack
@@ -691,7 +898,7 @@ impl App {
                 self.chat_ui.focused = on;
                 if !on {
                     // F16.8d: the recording stops and what was said is transcribed.
-                    self.voice_stop();
+                    self.voice_stop_if_win(self.main_win);
                 }
                 if on {
                     self.chat_mark_visible();
@@ -798,6 +1005,7 @@ impl App {
             Message::Shortcut(..) | Message::JumpQuery(..) | Message::JumpGo(..) => {
                 self.update_shortcut(message)
             }
+            Message::Workflow(m) => self.update_workflow(m),
         }
     }
 
@@ -989,10 +1197,11 @@ impl App {
     }
 }
 
-/// Helper for tab-bar drag: a transparent mouse area that reports press and enter.
+/// Helper for tab-bar drag and per-tab context menu: reports press, right-press, and enter.
 pub fn tab_area<'a>(content: impl Into<Element<'a, Message>>, key: TabKey) -> Element<'a, Message> {
     mouse_area(content)
         .on_press(Message::TabPress(key))
+        .on_right_press(Message::TabMenu(Some(TabMenu::Tab(key))))
         .on_enter(Message::TabEnter(key))
         .into()
 }

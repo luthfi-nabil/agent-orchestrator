@@ -42,20 +42,31 @@ pub fn data_folders(app: &App) -> Vec<(&'static str, PathBuf)> {
     v
 }
 
-/// Open a folder in the file manager. Returns the reason when it did not start.
-pub fn open_folder(p: &Path) -> Result<(), String> {
-    #[cfg(windows)]
-    let cmd = "explorer";
-    #[cfg(not(windows))]
-    let cmd = "xdg-open";
+/// [`open_folder`] with the opener passed in, so tests and demo mode can check path existence
+/// without launching a file manager window.
+pub fn open_folder_with(
+    p: &Path,
+    opener: &dyn Fn(&Path) -> Result<(), String>,
+) -> Result<(), String> {
     if !p.exists() {
         return Err(format!("{} does not exist yet.", p.display()));
     }
-    std::process::Command::new(cmd)
-        .arg(p)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("cannot open {}: {e}", p.display()))
+    opener(p)
+}
+
+/// Open a folder in the file manager. Returns the reason when it did not start.
+pub fn open_folder(p: &Path) -> Result<(), String> {
+    open_folder_with(p, &|dir| {
+        #[cfg(windows)]
+        let cmd = "explorer";
+        #[cfg(not(windows))]
+        let cmd = "xdg-open";
+        std::process::Command::new(cmd)
+            .arg(dir)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("cannot open {}: {e}", dir.display()))
+    })
 }
 
 pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
@@ -135,5 +146,30 @@ mod tests {
     fn a_missing_folder_is_reported_not_opened() {
         let e = open_folder(Path::new("Z:/no/such/folder-xyz")).unwrap_err();
         assert!(e.contains("does not exist"));
+    }
+
+    #[test]
+    fn open_folder_with_checks_existence_before_invoking_opener() {
+        let called = std::cell::Cell::new(false);
+        let missing = Path::new("Z:/no/such/folder-xyz-open-folder-with");
+        let err = open_folder_with(missing, &|_| {
+            called.set(true);
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(err.contains("does not exist"));
+        assert!(!called.get(), "missing path must not invoke opener");
+
+        let dir = std::env::temp_dir().join(format!("am-about-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let seen = std::cell::RefCell::new(None);
+        open_folder_with(&dir, &|p| {
+            *seen.borrow_mut() = Some(p.to_path_buf());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen.borrow().as_deref(), Some(dir.as_path()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

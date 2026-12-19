@@ -69,6 +69,8 @@ struct FloorSim {
     prompt_history: HashMap<String, am_core::prompt_history::PromptHistory>,
     /// M16: non-blocking failed queue toggle mirrored from FakeBackend.
     queue_continue_on_failure: bool,
+    /// M24a: in-memory project workflow file simulation.
+    pub(crate) workflow: Option<crate::fake_workflow::DemoWorkflow>,
 }
 
 fn clock(minutes_from_start: u32) -> String {
@@ -76,7 +78,7 @@ fn clock(minutes_from_start: u32) -> String {
     format!("{:02}:{:02}", (m / 60) % 24, m % 60)
 }
 
-fn agent(
+pub(crate) fn agent(
     id: &str,
     name: &str,
     role: &str,
@@ -98,6 +100,7 @@ fn agent(
         skip_override: None,
         skip_effective: true,
         skip_launched: None,
+        assist: false,
         state: AgentState::Idle,
         state_age_min: Some(0),
         last_tool: None,
@@ -115,6 +118,7 @@ fn agent(
         queue: QueueSummary::default(),
         health: Health::Ok,
         session_missing: false,
+        cancelling: false,
     }
 }
 
@@ -139,6 +143,7 @@ impl FloorSim {
             activity: crate::fake_activity::DemoActivity::new(),
             prompt_history: seed_prompt_history(),
             queue_continue_on_failure: false,
+            workflow: None,
         }
     }
 
@@ -179,7 +184,24 @@ impl FloorSim {
             guard: self.guard_view(),
             chat_unread: self.chat.as_ref().map_or((0, 0), |c| c.unread()),
             chat_confirm: self.chat_confirm,
+            workflow: self
+                .workflow
+                .as_ref()
+                .map(|w| {
+                    let refs: Vec<&AgentInfo> = f.agents.iter().map(|a| &a.info).collect();
+                    w.summary(&refs)
+                })
+                .unwrap_or_default(),
         })
+    }
+
+    pub(crate) fn init_workflow(&mut self) {
+        if self.workflow.is_some() {
+            return;
+        }
+        if let Some(f) = self.floor.as_ref() {
+            self.workflow = Some(crate::fake_workflow::DemoWorkflow::seed(&f.path));
+        }
     }
 
     /// Seed the demo chat from the board (once the floor exists).
@@ -541,6 +563,7 @@ impl FloorSim {
     fn emit_floor(&mut self) {
         self.init_guard();
         self.init_chat();
+        self.init_workflow();
         if let Some(s) = self.snapshot() {
             self.events.push(EngineEvent::Floor(self.fid, Box::new(s)));
         }
@@ -898,16 +921,28 @@ impl FloorSim {
     }
 }
 
+fn provider_version_command(prog: &str) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut c = Command::new("cmd");
+        c.args(["/C", prog, "--version"])
+            .stdin(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
+        c
+    }
+    #[cfg(not(windows))]
+    {
+        let mut c = Command::new(prog);
+        c.arg("--version").stdin(std::process::Stdio::null());
+        c
+    }
+}
+
 pub(crate) fn run_provider_checks() -> Vec<ProviderCheck> {
     let version = |prog: &str| -> Option<String> {
-        let out = if cfg!(windows) {
-            Command::new("cmd")
-                .args(["/C", prog, "--version"])
-                .output()
-                .ok()?
-        } else {
-            Command::new(prog).arg("--version").output().ok()?
-        };
+        let out = provider_version_command(prog).output().ok()?;
         if !out.status.success() {
             return None;
         }

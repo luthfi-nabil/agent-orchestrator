@@ -56,30 +56,92 @@ pub struct ProviderSetting {
     /// Empty = use the provider's built-in `Spec.skip_env`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skip_env: BTreeMap<String, String>,
+    /// Key sent once to cancel a running turn (`esc`, `ctrl+c`, `alt+k`, `none`). Empty = built-in
+    /// default (M23a).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cancel_key: String,
+}
+
+/// True when a key setting explicitly disables a key (`none` or `off`).
+pub fn is_disabled_key_spec(s: &str) -> bool {
+    let l = s.trim().to_ascii_lowercase();
+    l == "none" || l == "off"
+}
+
+/// Bytes of a key setting: `esc` is `0x1b`, `ctrl+<a..z>` is `0x01..0x1a`, `alt+<k>` is ESC then
+/// `<k>`, `none`/`off`/empty is empty, anything else is literal UTF-8 bytes.
+pub fn parse_key_spec(s: &str) -> Vec<u8> {
+    let t = s.trim();
+    let l = t.to_ascii_lowercase();
+    if l.is_empty() || l == "none" || l == "off" {
+        return Vec::new();
+    }
+    if l == "esc" || l == "escape" {
+        return vec![0x1b];
+    }
+    if l == "esc+esc" {
+        return vec![0x1b, 0x1b];
+    }
+    if let Some(c) = l.strip_prefix("ctrl+") {
+        let bytes = c.as_bytes();
+        if bytes.len() == 1 && bytes[0].is_ascii_lowercase() {
+            return vec![bytes[0] - b'a' + 1];
+        }
+        return Vec::new();
+    }
+    if let Some(c) = l.strip_prefix("alt+") {
+        let mut v = vec![0x1b];
+        v.extend_from_slice(c.as_bytes());
+        return v;
+    }
+    t.as_bytes().to_vec()
+}
+
+/// Human-readable representation of key bytes (`esc`, `ctrl+<a..z>`, `alt+<k>`, or literal).
+pub fn key_spec_text(b: &[u8]) -> String {
+    match b {
+        [] => String::new(),
+        [0x1b] => "esc".into(),
+        [0x1b, 0x1b] => "esc+esc".into(),
+        [byte] if (0x01..=0x1a).contains(byte) => {
+            format!("ctrl+{}", (b'a' + byte - 1) as char)
+        }
+        [0x1b, rest @ ..] => format!("alt+{}", String::from_utf8_lossy(rest)),
+        _ => String::from_utf8_lossy(b).into_owned(),
+    }
+}
+
+pub(crate) fn resolve_cancel_key(override_key: &str, builtin: &[u8]) -> Vec<u8> {
+    if override_key.trim().is_empty() {
+        builtin.to_vec()
+    } else if is_disabled_key_spec(override_key) {
+        Vec::new()
+    } else {
+        parse_key_spec(override_key)
+    }
+}
+
+pub(crate) fn resolve_cancel_supported(
+    override_key: &str,
+    builtin: &[u8],
+    builtin_verified: bool,
+) -> bool {
+    if override_key.trim().is_empty() {
+        builtin_verified && !builtin.is_empty()
+    } else if is_disabled_key_spec(override_key) {
+        false
+    } else {
+        !parse_key_spec(override_key).is_empty()
+    }
 }
 
 /// Bytes of a send-key setting: `alt+m` is ESC then `m`, `esc` is ESC, anything else is literal.
 pub fn parse_send_key(s: &str) -> Vec<u8> {
-    let t = s.trim();
-    let l = t.to_ascii_lowercase();
-    if let Some(c) = l.strip_prefix("alt+") {
-        let mut v = vec![0x1b];
-        v.extend_from_slice(c.as_bytes());
-        v
-    } else if l == "esc" {
-        vec![0x1b]
-    } else {
-        t.as_bytes().to_vec()
-    }
+    parse_key_spec(s)
 }
 
 fn send_key_text(b: &[u8]) -> String {
-    match b {
-        [] => String::new(),
-        [0x1b] => "esc".into(),
-        [0x1b, rest @ ..] => format!("alt+{}", String::from_utf8_lossy(rest)),
-        _ => String::from_utf8_lossy(b).into_owned(),
-    }
+    key_spec_text(b)
 }
 
 /// What the Providers screen shows for one provider.
@@ -105,6 +167,15 @@ pub struct ProviderInfo {
     pub cli_env: BTreeMap<String, String>,
     /// Effective `KEY -> VALUE` environment variables applied only when `PermissionMode::Bypass` is active.
     pub skip_env: BTreeMap<String, String>,
+    /// Effective cancel key (`esc`, `ctrl+c`, `alt+k`, `none`, or empty when unconfigured, M23a).
+    #[serde(default)]
+    pub cancel_key: String,
+    /// True when the effective cancel key is verified by `M23a-S01` or built-in spike.
+    #[serde(default)]
+    pub cancel_verified: bool,
+    /// True when Cancel is enabled for this provider (verified built-in or user-set key).
+    #[serde(default)]
+    pub cancel_enabled: bool,
 }
 
 /// Static facts of a built-in provider.
@@ -136,6 +207,12 @@ struct Spec {
     mid_turn: MidTurnInput,
     /// Bytes sent about a second after Enter on a `join` (Antigravity: Alt+M).
     send_key: &'static [u8],
+    /// Built-in cancel key bytes (M23a).
+    cancel_key: &'static [u8],
+    /// True when the built-in cancel key is verified on a real CLI.
+    cancel_verified: bool,
+    /// True when `Ctrl+U` (`clear_input_keys`) was verified on the real CLI (M23a-S01, OQ3).
+    clear_input_verified: bool,
 }
 
 static SPECS: [Spec; 6] = [
@@ -159,6 +236,9 @@ static SPECS: [Spec; 6] = [
         verified: true,
         mid_turn: MidTurnInput::Join,
         send_key: b"\x1bm",
+        cancel_key: b"\x1b",
+        cancel_verified: true,
+        clear_input_verified: true,
     },
     Spec {
         name: "gemini",
@@ -179,6 +259,9 @@ static SPECS: [Spec; 6] = [
         verified: false,
         mid_turn: MidTurnInput::Interrupt,
         send_key: b"",
+        cancel_key: b"\x1b",
+        cancel_verified: false,
+        clear_input_verified: false,
     },
     Spec {
         name: "opencode",
@@ -201,6 +284,9 @@ static SPECS: [Spec; 6] = [
         // Probed 2026-11-15 (v2.1.3, docs/spike-steer.md): typed text is held and joins the turn.
         mid_turn: MidTurnInput::Join,
         send_key: b"",
+        cancel_key: b"\x1b\x1b",
+        cancel_verified: true,
+        clear_input_verified: true,
     },
     Spec {
         name: "opencode-go",
@@ -221,6 +307,9 @@ static SPECS: [Spec; 6] = [
         verified: true,
         mid_turn: MidTurnInput::Join,
         send_key: b"",
+        cancel_key: b"\x1b\x1b",
+        cancel_verified: true,
+        clear_input_verified: true,
     },
     // codex and cursor: from documentation only, not installed here (unverified).
     Spec {
@@ -242,6 +331,9 @@ static SPECS: [Spec; 6] = [
         verified: false,
         mid_turn: MidTurnInput::Interrupt,
         send_key: b"",
+        cancel_key: b"\x1b",
+        cancel_verified: true,
+        clear_input_verified: false,
     },
     Spec {
         name: "cursor",
@@ -262,6 +354,9 @@ static SPECS: [Spec; 6] = [
         verified: false,
         mid_turn: MidTurnInput::Interrupt,
         send_key: b"",
+        cancel_key: b"\x03",
+        cancel_verified: false,
+        clear_input_verified: false,
     },
 ];
 
@@ -527,6 +622,12 @@ impl Provider for CustomProvider {
             parse_send_key(&self.setting.mid_turn_send_key)
         }
     }
+    fn cancel_key(&self) -> Vec<u8> {
+        resolve_cancel_key(&self.setting.cancel_key, b"")
+    }
+    fn cancel_supported(&self) -> bool {
+        resolve_cancel_supported(&self.setting.cancel_key, b"", false)
+    }
 }
 
 impl Provider for AdapterProvider {
@@ -579,6 +680,22 @@ impl Provider for AdapterProvider {
         } else {
             parse_send_key(&self.setting.mid_turn_send_key)
         }
+    }
+
+    fn cancel_key(&self) -> Vec<u8> {
+        resolve_cancel_key(&self.setting.cancel_key, self.spec.cancel_key)
+    }
+
+    fn cancel_supported(&self) -> bool {
+        resolve_cancel_supported(
+            &self.setting.cancel_key,
+            self.spec.cancel_key,
+            self.spec.cancel_verified,
+        )
+    }
+
+    fn clear_input_verified(&self) -> bool {
+        self.spec.clear_input_verified
     }
 
     fn capabilities(&self) -> Capabilities {
@@ -648,6 +765,7 @@ impl ProviderRegistry {
                 cli_env: st.cli_env,
                 skip_env: st.skip_env,
                 allow_api_keys: st.allow_api_keys,
+                cancel_key: st.cancel_key,
             });
         }
         match spec_for(&key) {
@@ -666,6 +784,7 @@ impl ProviderRegistry {
                 let st = self.setting(&key);
                 if st.mid_turn_input.trim().is_empty()
                     && st.mid_turn_send_key.trim().is_empty()
+                    && st.cancel_key.trim().is_empty()
                     && st.model_args.trim().is_empty()
                     && st.extra_args.trim().is_empty()
                     && st.skip_flag.trim().is_empty()
@@ -736,6 +855,22 @@ impl ProviderRegistry {
                 } else {
                     BTreeMap::new()
                 };
+                let prov = self.get(n);
+                let (builtin_cancel, builtin_verified): (&[u8], bool) = match (n, spec) {
+                    (&"claude", _) => (b"\x1b", true),
+                    (_, Some(s)) => (s.cancel_key, s.cancel_verified),
+                    _ => (b"", false),
+                };
+                let cancel_key = if is_disabled_key_spec(&st.cancel_key) {
+                    "none".to_owned()
+                } else {
+                    key_spec_text(&prov.cancel_key())
+                };
+                let cancel_verified = builtin_verified
+                    && (st.cancel_key.trim().is_empty()
+                        || (!is_disabled_key_spec(&st.cancel_key)
+                            && parse_key_spec(&st.cancel_key) == builtin_cancel));
+                let cancel_enabled = prov.cancel_supported();
                 ProviderInfo {
                     name: n,
                     command: effective_cmd.to_owned(),
@@ -747,16 +882,19 @@ impl ProviderRegistry {
                     default_model: st.default_model.clone(),
                     models,
                     allow_api_keys: st.allow_api_keys,
-                    capabilities: self.get(n).capabilities(),
-                    mid_turn_input: match self.get(n).mid_turn_input() {
+                    capabilities: prov.capabilities(),
+                    mid_turn_input: match prov.mid_turn_input() {
                         MidTurnInput::Join => "join".into(),
                         MidTurnInput::Interrupt => "interrupt".into(),
                     },
-                    mid_turn_send_key: send_key_text(&self.get(n).mid_turn_send_key()),
+                    mid_turn_send_key: send_key_text(&prov.mid_turn_send_key()),
                     skills: self.skills_plan(n),
                     model_args,
                     cli_env: st.cli_env.clone(),
                     skip_env,
+                    cancel_key,
+                    cancel_verified,
+                    cancel_enabled,
                 }
             })
             .collect()
@@ -790,6 +928,7 @@ mod tests {
             command: None,
             allow_api_keys: false,
             skip_permissions: None,
+            duty: String::new(),
             created_at: String::new(),
         }
     }
@@ -811,7 +950,13 @@ mod tests {
         resume: bool,
         brief: Option<&str>,
     ) -> LaunchSpec {
-        let layout = FloorLayout::new(std::env::temp_dir());
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let base =
+            std::env::temp_dir().join(format!("am-reg-launch-{}-{}", std::process::id(), seq));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let layout = FloorLayout::new(&base);
         let a = rec(provider, model, mode);
         let ctx = LaunchCtx {
             layout: &layout,
@@ -821,7 +966,9 @@ mod tests {
             hook_exe: Path::new("x"),
             session_id: None,
         };
-        reg.get(provider).launch_with_brief(&ctx, brief).unwrap()
+        let spec = reg.get(provider).launch_with_brief(&ctx, brief).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+        spec
     }
 
     fn reg() -> ProviderRegistry {
@@ -917,7 +1064,10 @@ mod tests {
             vec!["provider default".to_owned()]
         );
         assert_eq!(
-            cold.iter().find(|i| i.name == "opencode-go").unwrap().models,
+            cold.iter()
+                .find(|i| i.name == "opencode-go")
+                .unwrap()
+                .models,
             vec!["provider default".to_owned()]
         );
         cache.put(
@@ -938,7 +1088,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            warm.iter().find(|i| i.name == "opencode-go").unwrap().models,
+            warm.iter()
+                .find(|i| i.name == "opencode-go")
+                .unwrap()
+                .models,
             vec!["opencode-go/claude-haiku-5-5".to_owned()]
         );
         let mut oc_custom = BTreeMap::new();
@@ -1011,12 +1164,19 @@ mod tests {
         );
         assert_eq!(
             s.args,
-            vec!["mini", "--model", "opencode/claude-sonnet-5-5", "--prompt", "BR-4"]
+            vec![
+                "mini",
+                "--model",
+                "opencode/claude-sonnet-5-5",
+                "--prompt",
+                "BR-4"
+            ]
         );
         assert!(!s.args.iter().any(|a| a == "--auto"));
-        assert!(s.env.iter().any(|(k, v)| {
-            k == "OPENCODE_CONFIG_CONTENT" && v == r#"{"permission":"allow"}"#
-        }));
+        assert!(s
+            .env
+            .iter()
+            .any(|(k, v)| { k == "OPENCODE_CONFIG_CONTENT" && v == r#"{"permission":"allow"}"# }));
     }
 
     #[test]
@@ -1351,11 +1511,18 @@ mod tests {
         );
         assert_eq!(
             go_bypass.args,
-            vec!["mini", "--model", "opencode-go/claude-sonnet-5-5", "--prompt", "hi"]
+            vec![
+                "mini",
+                "--model",
+                "opencode-go/claude-sonnet-5-5",
+                "--prompt",
+                "hi"
+            ]
         );
-        assert!(go_bypass.env.iter().any(|(k, v)| {
-            k == "OPENCODE_CONFIG_CONTENT" && v == r#"{"permission":"allow"}"#
-        }));
+        assert!(go_bypass
+            .env
+            .iter()
+            .any(|(k, v)| { k == "OPENCODE_CONFIG_CONTENT" && v == r#"{"permission":"allow"}"# }));
         assert!(!go_bypass.env.iter().any(|(_, v)| v.starts_with('\'')));
 
         // Ask mode: no OPENCODE_CONFIG_CONTENT.
@@ -1367,7 +1534,10 @@ mod tests {
             false,
             Some("hi"),
         );
-        assert!(!go_ask.env.iter().any(|(k, _)| k == "OPENCODE_CONFIG_CONTENT"));
+        assert!(!go_ask
+            .env
+            .iter()
+            .any(|(k, _)| k == "OPENCODE_CONFIG_CONTENT"));
 
         // `provider default` or empty model omits `--model` cleanly.
         for sentinel in ["", "provider default"] {
@@ -1462,7 +1632,10 @@ mod tests {
             r#"{"permission":"allow"}"#.into(),
         );
         let json = serde_json::to_string(&full).unwrap();
-        assert!(json.contains("\"modelArgs\":\"mini --model $models\""), "{json}");
+        assert!(
+            json.contains("\"modelArgs\":\"mini --model $models\""),
+            "{json}"
+        );
         assert!(json.contains("\"cliEnv\":{\"FOO\":\"bar\"}"), "{json}");
         assert!(json.contains("\"skipEnv\":"), "{json}");
         let back: ProviderSetting = serde_json::from_str(&json).unwrap();
@@ -1481,11 +1654,18 @@ mod tests {
         let plain_agent = crate::provider::plain_arg(layout.agent("bob").dir());
         let plain_floor = crate::provider::plain_arg(&layout.floor());
         let claude_settings = crate::provider::plain_arg(&layout.agent("bob").provider_settings());
-        let claude_brief = crate::provider::plain_arg(&layout.agent("bob").dir().join("protocol-brief.md"));
-        let agy_log = crate::provider::plain_arg(&crate::model_detect::agy_log_path(layout.agent("bob").dir()));
+        let claude_brief =
+            crate::provider::plain_arg(&layout.agent("bob").dir().join("protocol-brief.md"));
+        let agy_log = crate::provider::plain_arg(&crate::model_detect::agy_log_path(
+            layout.agent("bob").dir(),
+        ));
 
         let reg = ProviderRegistry::default();
-        let run = |provider: &str, model: &str, mode: PermissionMode, resume: bool, brief: Option<&str>| {
+        let run = |provider: &str,
+                   model: &str,
+                   mode: PermissionMode,
+                   resume: bool,
+                   brief: Option<&str>| {
             let a = rec(provider, model, mode);
             let ctx = LaunchCtx {
                 layout: &layout,
@@ -1498,7 +1678,11 @@ mod tests {
             let spec = reg.get(provider).launch_with_brief(&ctx, brief).unwrap();
             let expected_env = crate::provider::base_env(&ctx);
             assert_eq!(spec.env, expected_env, "{provider} env changed");
-            assert_eq!(spec.env_remove, env_to_remove(false), "{provider} env_remove changed");
+            assert_eq!(
+                spec.env_remove,
+                env_to_remove(false),
+                "{provider} env_remove changed"
+            );
             spec
         };
 
@@ -1507,61 +1691,95 @@ mod tests {
         assert_eq!(
             claude_ask.args,
             vec![
-                "--model", "claude-opus-5-5",
-                "--add-dir", &plain_agent,
-                "--add-dir", &plain_floor,
-                "--append-system-prompt-file", &claude_brief,
-                "--settings", &claude_settings,
+                "--model",
+                "claude-opus-5-5",
+                "--add-dir",
+                &plain_agent,
+                "--add-dir",
+                &plain_floor,
+                "--append-system-prompt-file",
+                &claude_brief,
+                "--settings",
+                &claude_settings,
             ]
         );
         let claude_bypass = run("claude", "opus-5.5", PermissionMode::Bypass, true, None);
         assert_eq!(
             claude_bypass.args,
             vec![
-                "--model", "claude-opus-5-5",
-                "--add-dir", &plain_agent,
-                "--add-dir", &plain_floor,
-                "--append-system-prompt-file", &claude_brief,
-                "--settings", &claude_settings,
+                "--model",
+                "claude-opus-5-5",
+                "--add-dir",
+                &plain_agent,
+                "--add-dir",
+                &plain_floor,
+                "--append-system-prompt-file",
+                &claude_brief,
+                "--settings",
+                &claude_settings,
                 "--dangerously-skip-permissions",
                 "-c",
             ]
         );
 
         // antigravity / agy
-        let agy_ask = run("antigravity", "claude-opus-5-5-medium", PermissionMode::Ask, false, Some("BR"));
+        let agy_ask = run(
+            "antigravity",
+            "claude-opus-5-5-medium",
+            PermissionMode::Ask,
+            false,
+            Some("BR"),
+        );
         assert_eq!(
             agy_ask.args,
             vec![
-                "--model", "claude-opus-5-5-medium",
-                "--log-file", &agy_log,
-                "--add-dir", &plain_agent,
-                "--add-dir", &plain_floor,
-                "-i", "BR",
+                "--model",
+                "claude-opus-5-5-medium",
+                "--log-file",
+                &agy_log,
+                "--add-dir",
+                &plain_agent,
+                "--add-dir",
+                &plain_floor,
+                "-i",
+                "BR",
             ]
         );
         let agy_bypass = run("agy", "", PermissionMode::Bypass, true, Some("BR"));
         assert_eq!(
             agy_bypass.args,
             vec![
-                "--log-file", &agy_log,
+                "--log-file",
+                &agy_log,
                 "--dangerously-skip-permissions",
-                "--add-dir", &plain_agent,
-                "--add-dir", &plain_floor,
+                "--add-dir",
+                &plain_agent,
+                "--add-dir",
+                &plain_floor,
                 "-c",
             ]
         );
 
         // gemini
-        let gem_bypass = run("gemini", "gemini-3-pro", PermissionMode::Bypass, false, Some("BR"));
+        let gem_bypass = run(
+            "gemini",
+            "gemini-3-pro",
+            PermissionMode::Bypass,
+            false,
+            Some("BR"),
+        );
         assert_eq!(
             gem_bypass.args,
             vec![
                 "--skip-trust",
-                "-m", "gemini-3-pro",
-                "--approval-mode", "yolo",
-                "--include-directories", &format!("{plain_agent},{plain_floor}"),
-                "-i", "BR",
+                "-m",
+                "gemini-3-pro",
+                "--approval-mode",
+                "yolo",
+                "--include-directories",
+                &format!("{plain_agent},{plain_floor}"),
+                "-i",
+                "BR",
             ]
         );
         let gem_ask = run("gemini", "", PermissionMode::Ask, true, None);
@@ -1569,35 +1787,50 @@ mod tests {
             gem_ask.args,
             vec![
                 "--skip-trust",
-                "--include-directories", &format!("{plain_agent},{plain_floor}"),
-                "-r", "latest",
+                "--include-directories",
+                &format!("{plain_agent},{plain_floor}"),
+                "-r",
+                "latest",
             ]
         );
 
         // codex
-        let codex_bypass = run("codex", "gpt-5.1-codex", PermissionMode::Bypass, false, Some("BR"));
+        let codex_bypass = run(
+            "codex",
+            "gpt-5.1-codex",
+            PermissionMode::Bypass,
+            false,
+            Some("BR"),
+        );
         assert_eq!(
             codex_bypass.args,
             vec![
-                "--model", "gpt-5.1-codex",
+                "--model",
+                "gpt-5.1-codex",
                 "--dangerously-bypass-approvals-and-sandbox",
-                "--add-dir", &plain_agent,
-                "--add-dir", &plain_floor,
+                "--add-dir",
+                &plain_agent,
+                "--add-dir",
+                &plain_floor,
                 "BR",
             ]
         );
         let codex_resume = run("codex", "", PermissionMode::Ask, true, Some("BR"));
         assert_eq!(
             codex_resume.args,
-            vec!["resume", "--last", "--add-dir", &plain_agent, "--add-dir", &plain_floor]
+            vec![
+                "resume",
+                "--last",
+                "--add-dir",
+                &plain_agent,
+                "--add-dir",
+                &plain_floor
+            ]
         );
 
         // cursor
         let cursor_bypass = run("cursor", "auto", PermissionMode::Bypass, false, Some("BR"));
-        assert_eq!(
-            cursor_bypass.args,
-            vec!["--model", "auto", "--force", "BR"]
-        );
+        assert_eq!(cursor_bypass.args, vec!["--model", "auto", "--force", "BR"]);
         let cursor_resume = run("cursor", "", PermissionMode::Ask, true, None);
         assert_eq!(cursor_resume.args, vec!["--resume"]);
 
@@ -1627,7 +1860,14 @@ mod tests {
             },
         );
         let r = ProviderRegistry::new(m);
-        let s = launch(&r, "custom", "my-model", PermissionMode::Bypass, false, None);
+        let s = launch(
+            &r,
+            "custom",
+            "my-model",
+            PermissionMode::Bypass,
+            false,
+            None,
+        );
         assert_eq!(s.args, vec!["--m", "my-model", "--extra", "--yes"]);
         assert!(s.env.iter().any(|(k, v)| k == "CUSTOM_ENV" && v == "1"));
         assert!(!s.env.iter().any(|(k, _)| k == "OPENAI_API_KEY"));
@@ -1648,5 +1888,100 @@ mod tests {
         assert!(r.allows_api_keys("opencode-go"));
         assert!(r.allows_api_keys("opencode_go"));
         assert!(!r.allows_api_keys("opencode"));
+    }
+
+    #[test]
+    fn parse_key_spec_and_text_round_trip() {
+        assert_eq!(parse_key_spec("esc"), vec![0x1b]);
+        assert_eq!(parse_key_spec(" ESC "), vec![0x1b]);
+        assert_eq!(parse_key_spec("esc+esc"), vec![0x1b, 0x1b]);
+        assert_eq!(parse_key_spec("ctrl+c"), vec![0x03]);
+        assert_eq!(parse_key_spec("CTRL+U"), vec![0x15]);
+        assert_eq!(parse_key_spec("alt+m"), vec![0x1b, b'm']);
+        assert!(parse_key_spec("none").is_empty());
+        assert!(parse_key_spec("off").is_empty());
+        assert!(parse_key_spec("").is_empty());
+
+        assert_eq!(key_spec_text(&[0x1b]), "esc");
+        assert_eq!(key_spec_text(&[0x1b, 0x1b]), "esc+esc");
+        assert_eq!(key_spec_text(&[0x03]), "ctrl+c");
+        assert_eq!(key_spec_text(&[0x15]), "ctrl+u");
+        assert_eq!(key_spec_text(&[0x1b, b'm']), "alt+m");
+        assert_eq!(key_spec_text(&[]), "");
+    }
+
+    #[test]
+    fn cancel_key_defaults_overrides_and_legacy_json() {
+        let legacy: ProviderSetting =
+            serde_json::from_str(r#"{"command":"claude","skipFlag":"--yolo"}"#).unwrap();
+        assert!(legacy.cancel_key.is_empty());
+        assert!(!serde_json::to_string(&legacy)
+            .unwrap()
+            .contains("cancelKey"));
+
+        let r = ProviderRegistry::default();
+        assert!(r.get("claude").cancel_supported());
+        assert_eq!(r.get("claude").cancel_key(), vec![0x1b]);
+        assert!(r.get("claude").clear_input_verified());
+        assert!(r.get("antigravity").cancel_supported());
+        assert_eq!(r.get("antigravity").cancel_key(), vec![0x1b]);
+        assert!(r.get("antigravity").clear_input_verified());
+        assert!(r.get("opencode").cancel_supported());
+        assert_eq!(r.get("opencode").cancel_key(), vec![0x1b, 0x1b]);
+        assert!(r.get("opencode-go").cancel_supported());
+        assert_eq!(r.get("opencode-go").cancel_key(), vec![0x1b, 0x1b]);
+        assert!(r.get("codex").cancel_supported());
+        assert_eq!(r.get("codex").cancel_key(), vec![0x1b]);
+        assert!(!r.get("codex").clear_input_verified());
+        assert!(!r.get("gemini").cancel_supported());
+        assert_eq!(r.get("gemini").cancel_key(), vec![0x1b]);
+        assert!(!r.get("cursor").cancel_supported());
+        assert_eq!(r.get("cursor").cancel_key(), vec![0x03]);
+        assert!(!r.get("custom").cancel_supported());
+        assert!(r.get("custom").cancel_key().is_empty());
+
+        // User override enables untested provider (marked unverified) and custom; "none" disables.
+        let mut m = BTreeMap::new();
+        m.insert(
+            "claude".into(),
+            ProviderSetting {
+                cancel_key: "none".into(),
+                ..Default::default()
+            },
+        );
+        m.insert(
+            "gemini".into(),
+            ProviderSetting {
+                cancel_key: "ctrl+c".into(),
+                ..Default::default()
+            },
+        );
+        m.insert(
+            "custom".into(),
+            ProviderSetting {
+                cancel_key: "esc".into(),
+                ..Default::default()
+            },
+        );
+        let r2 = ProviderRegistry::new(m);
+        assert!(!r2.get("claude").cancel_supported());
+        assert!(r2.get("claude").cancel_key().is_empty());
+        assert!(r2.get("gemini").cancel_supported());
+        assert_eq!(r2.get("gemini").cancel_key(), vec![0x03]);
+        assert!(r2.get("custom").cancel_supported());
+        assert_eq!(r2.get("custom").cancel_key(), vec![0x1b]);
+
+        let infos = r2.infos();
+        let claude = infos.iter().find(|i| i.name == "claude").unwrap();
+        assert_eq!(claude.cancel_key, "none");
+        assert!(!claude.cancel_enabled);
+        let gemini = infos.iter().find(|i| i.name == "gemini").unwrap();
+        assert_eq!(gemini.cancel_key, "ctrl+c");
+        assert!(!gemini.cancel_verified);
+        assert!(gemini.cancel_enabled);
+        let opencode = infos.iter().find(|i| i.name == "opencode").unwrap();
+        assert_eq!(opencode.cancel_key, "esc+esc");
+        assert!(opencode.cancel_verified);
+        assert!(opencode.cancel_enabled);
     }
 }

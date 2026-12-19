@@ -13,10 +13,16 @@
   Skip the checks while iterating: powershell -File scripts\package.ps1 -SkipChecks
   Skip building the installer:     powershell -File scripts\package.ps1 -SkipInstaller
   A private build folder:          $env:CARGO_TARGET_DIR = 'target-pkg'
+  Build without the speech engine: powershell -File scripts\package.ps1 -NoSpeech
+
+  The release build has the Whisper speech engine on the graphics card (`--features vulkan`):
+  meeting transcripts, Realtime and voice input need it. It needs CMake, LLVM and the Vulkan SDK
+  (docs\run.md, "Media crate"); the script stops when one is missing.
 #>
 param(
     [switch]$SkipChecks,
-    [switch]$SkipInstaller
+    [switch]$SkipInstaller,
+    [switch]$NoSpeech
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,9 +59,46 @@ if (-not $SkipChecks) {
 }
 
 # --- build -------------------------------------------------------------------------------
-Step 'cargo build --release'
-Run 'cargo' @('build', '--release', '-p', 'am-app', '-p', 'am-helper')
 $targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+if ($NoSpeech) {
+    Step 'cargo build --release (no speech engine)'
+    Run 'cargo' @('build', '--release', '-p', 'am-app', '-p', 'am-helper')
+}
+else {
+    # The recipe of docs\run.md "Media crate": CMake, libclang and the Vulkan SDK.
+    if (-not $env:VULKAN_SDK -or -not (Test-Path $env:VULKAN_SDK)) {
+        $sdk = Get-ChildItem 'C:\VulkanSDK' -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+        if (-not $sdk) { throw 'the speech engine needs the Vulkan SDK (or pass -NoSpeech)' }
+        $env:VULKAN_SDK = $sdk.FullName
+    }
+    if (-not $env:LIBCLANG_PATH) { $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin' }
+    if (-not (Test-Path (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) { throw 'the speech engine needs LLVM (libclang.dll; or pass -NoSpeech)' }
+    if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+        if (-not (Test-Path 'C:\Program Files\CMake\bin\cmake.exe')) { throw 'the speech engine needs CMake (or pass -NoSpeech)' }
+        $env:PATH = "$env:PATH;C:\Program Files\CMake\bin"
+    }
+    if (-not $env:BINDGEN_EXTRA_CLANG_ARGS -and (rustc -vV | Select-String 'host: .*windows-gnu')) {
+        $clangInc = Get-ChildItem 'C:\Program Files\LLVM\lib\clang' -Directory | Sort-Object { [int]($_.Name -split '\.')[0] } | Select-Object -Last 1
+        $env:BINDGEN_EXTRA_CLANG_ARGS = "--target=x86_64-w64-windows-gnu -isystem C:/PROGRA~1/LLVM/lib/clang/$($clangInc.Name)/include -isystem C:/msys64/mingw64/include"
+    }
+    # CMake stops at object paths over 250 characters, so the build folder gets a short drive name
+    # for the time of the build. One job: several C++ jobs at once ran out of memory before.
+    New-Item -ItemType Directory -Force -Path $targetRoot | Out-Null
+    $fullTarget = (Resolve-Path $targetRoot).ProviderPath
+    $letter = 'T', 'S', 'R', 'Q', 'P' | Where-Object { -not (Test-Path "${_}:\") -and -not (Get-PSDrive $_ -ErrorAction SilentlyContinue) } | Select-Object -First 1
+    if (-not $letter) { throw 'no free drive letter for the short build path' }
+    $oldTarget = $env:CARGO_TARGET_DIR
+    Step "cargo build --release --features vulkan (${letter}: = $fullTarget)"
+    Run 'subst' @("${letter}:", $fullTarget)
+    try {
+        $env:CARGO_TARGET_DIR = "${letter}:\"
+        Run 'cargo' @('build', '--release', '-j', '1', '-p', 'am-app', '-p', 'am-helper', '--features', 'am-app/vulkan')
+    }
+    finally {
+        $env:CARGO_TARGET_DIR = $oldTarget
+        & subst "${letter}:" /D
+    }
+}
 $rel = Join-Path $targetRoot 'release'
 foreach ($f in 'agent-monitor.exe', 'am-helper.exe') {
     if (-not (Test-Path (Join-Path $rel $f))) { throw "missing build output $f in $rel" }
@@ -77,6 +120,8 @@ Agent Monitor $version
 2. Start agent-monitor.exe. There is no installer, no service and no registry entry.
    Windows SmartScreen may warn on the first start because the program is not signed:
    choose "More info", then "Run anyway".
+   Meeting transcripts and Realtime need a graphics driver with Vulkan (current NVIDIA, AMD and
+   Intel drivers have it) and the speech model (Settings > Recording and speech > Download).
 3. Keep am-helper.exe next to agent-monitor.exe: agents call it to report what they do.
 4. Agents use your own subscription CLIs (Claude Code, Antigravity, ...). No API key is needed.
 
@@ -96,6 +141,7 @@ version:    $version
 commit:     $commit
 build date: $date
 compiler:   $rustc
+speech:     $(if ($NoSpeech) { 'none' } else { 'whisper.cpp (Vulkan)' })
 "@ | Set-Content -Encoding UTF8 (Join-Path $out 'VERSION.txt')
 
 # Licences of the crates in the build (name, version, licence), from cargo metadata.
@@ -103,6 +149,7 @@ Step 'THIRD-PARTY.txt'
 $meta = cargo metadata --format-version 1 --locked | ConvertFrom-Json
 $lines = $meta.packages | Where-Object { $_.source } | Sort-Object name, version |
     ForEach-Object { '{0} {1}: {2}' -f $_.name, $_.version, $(if ($_.license) { $_.license } else { 'see the crate' }) }
+if (-not $NoSpeech) { $lines = @($lines) + 'whisper.cpp and ggml (built by whisper-rs-sys): MIT' }
 ("Crates used by Agent Monitor $version`r`n" + ($lines -join "`r`n")) | Set-Content -Encoding UTF8 (Join-Path $out 'THIRD-PARTY.txt')
 
 $userDocs = Join-Path $app 'docs\user'

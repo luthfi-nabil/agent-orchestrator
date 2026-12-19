@@ -234,6 +234,10 @@ pub trait Provider: Send + Sync {
     fn clear_input_keys(&self) -> Option<&'static [u8]> {
         Some(b"\x15")
     }
+    /// True when `clear_input_keys()` was verified on the real CLI for post-cancel cleanup (M23a-S01, OQ3).
+    fn clear_input_verified(&self) -> bool {
+        false
+    }
 
     fn capabilities(&self) -> Capabilities {
         Capabilities::GENERIC
@@ -271,6 +275,19 @@ pub trait Provider: Send + Sync {
             self.screen_state(screen_text),
             ScreenState::PermissionPrompt | ScreenState::TrustPrompt | ScreenState::LoginRequired
         )
+    }
+    /// True while the screen shows an interactive question or plan-approval dialog that must not
+    /// receive injected text or cancel keys (AMN-82).
+    fn at_question_dialog(&self, screen_text: &str) -> bool {
+        self.screen_state(screen_text) == ScreenState::QuestionPrompt
+    }
+    /// Bytes sent once to cancel a running turn (empty when disabled or unconfigured, M23a).
+    fn cancel_key(&self) -> Vec<u8> {
+        vec![]
+    }
+    /// True when Cancel is enabled for this provider (verified built-in or user-configured, M23a).
+    fn cancel_supported(&self) -> bool {
+        false
     }
 }
 
@@ -426,8 +443,7 @@ pub const API_CREDENTIAL_VARS: [&str; 5] = [
 ];
 
 /// Harness variables injected by [`base_env`] that provider env overrides may never clobber.
-pub const RESERVED_HARNESS_VARS: [&str; 4] =
-    ["AGENT_ID", "AGENT_NAME", "AGENT_DIR", "FLOOR_ROOT"];
+pub const RESERVED_HARNESS_VARS: [&str; 4] = ["AGENT_ID", "AGENT_NAME", "AGENT_DIR", "FLOOR_ROOT"];
 
 /// True if `k` is an API credential environment variable gated by Feature 13.
 pub fn is_api_credential_var(k: &str) -> bool {
@@ -553,6 +569,8 @@ pub struct ClaudeProvider {
     pub skip_env: BTreeMap<String, String>,
     /// Opt out of removing API keys from this provider's environment (Feature 13).
     pub allow_api_keys: bool,
+    /// User-configured cancel key (`""` = built-in `esc`, `"none"` = off, M23a).
+    pub cancel_key: String,
 }
 
 /// `opus-5.5` -> `claude-opus-5-5`; anything else is passed through unchanged
@@ -854,6 +872,18 @@ impl Provider for ClaudeProvider {
     fn clear_text(&self) -> Option<&'static str> {
         Some("/clear")
     }
+
+    fn clear_input_verified(&self) -> bool {
+        true
+    }
+
+    fn cancel_key(&self) -> Vec<u8> {
+        crate::provider_registry::resolve_cancel_key(&self.cancel_key, b"\x1b")
+    }
+
+    fn cancel_supported(&self) -> bool {
+        crate::provider_registry::resolve_cancel_supported(&self.cancel_key, b"\x1b", true)
+    }
 }
 
 // ---- generic ----------------------------------------------------------------------------------
@@ -992,6 +1022,7 @@ mod tests {
             command: None,
             allow_api_keys: false,
             skip_permissions: None,
+            duty: String::new(),
             created_at: String::new(),
         }
     }
@@ -1202,7 +1233,10 @@ mod tests {
 
     #[test]
     fn generic_launch_uses_command_or_name() {
-        let layout = FloorLayout::new(std::env::temp_dir());
+        let base = std::env::temp_dir().join(format!("am-eng-generic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let layout = FloorLayout::new(&base);
         let a = rec("m", PermissionMode::Ask);
         let cmd = if cfg!(windows) { "cmd.exe /k" } else { "sh -i" };
         let ctx = LaunchCtx {
@@ -1230,6 +1264,7 @@ mod tests {
             .launch(&none),
             Err(ProviderError::NotFound(_))
         ));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -1250,7 +1285,10 @@ mod tests {
     fn expand_model_template_replaces_models_before_model_and_drops_dangling_flags() {
         // `$models` replaced before `$model` (no trailing `s`).
         assert_eq!(
-            expand_model_template("mini --model $models", Some("opencode-go/claude-sonnet-5-5")),
+            expand_model_template(
+                "mini --model $models",
+                Some("opencode-go/claude-sonnet-5-5")
+            ),
             (
                 vec![
                     "mini".to_owned(),
@@ -1268,10 +1306,7 @@ mod tests {
         // Model name with spaces stays one argv element.
         assert_eq!(
             expand_model_template("--model $models", Some("My Model 1")),
-            (
-                vec!["--model".to_owned(), "My Model 1".to_owned()],
-                true
-            )
+            (vec!["--model".to_owned(), "My Model 1".to_owned()], true)
         );
         // `None` drops dangling preceding flag and keeps non-placeholder tokens like `mini`.
         assert_eq!(
@@ -1381,10 +1416,14 @@ mod tests {
             cli_env,
             skip_env,
             allow_api_keys: false,
+            cancel_key: String::new(),
         };
         let spec = prov.launch(&ctx).unwrap();
         assert_eq!(
-            spec.args.iter().filter(|a| a.starts_with("--model")).count(),
+            spec.args
+                .iter()
+                .filter(|a| a.starts_with("--model"))
+                .count(),
             1,
             "args: {:?}",
             spec.args

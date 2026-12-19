@@ -712,6 +712,7 @@ mod tests {
             skip_override: None,
             skip_effective: false,
             skip_launched: None,
+            assist: false,
             state,
             state_age_min: None,
             last_tool: None,
@@ -725,6 +726,7 @@ mod tests {
             queue: QueueSummary::default(),
             health: Health::Ok,
             session_missing: false,
+            cancelling: false,
         }
     }
 

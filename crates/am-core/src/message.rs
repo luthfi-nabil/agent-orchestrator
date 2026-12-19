@@ -168,7 +168,8 @@ fn path_like_token(out: &str) -> bool {
         .next()
         .unwrap_or("");
     let b = tok.as_bytes();
-    tok.contains("\\\\") || (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\')
+    tok.contains("\\\\")
+        || (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\')
 }
 
 /// A delivered message: the draft plus fields the app adds.
@@ -301,6 +302,13 @@ pub fn mark_inbox_cancelled(layout: &FloorLayout, agent: &str, msg_id: &str) -> 
     move_file(&from, &a.inbox_cancelled().join(format!("{msg_id}.json")))
 }
 
+/// Restore a previously cancelled inbox file from `inbox\.cancelled` back to `inbox`.
+pub fn restore_cancelled_to_inbox(layout: &FloorLayout, agent: &str, msg_id: &str) -> Result<()> {
+    let a = layout.agent(agent);
+    let from = a.inbox_cancelled().join(format!("{msg_id}.json"));
+    move_file(&from, &a.inbox().join(format!("{msg_id}.json")))
+}
+
 /// Outbox files waiting to be sent (ignores dot folders and non-json files).
 pub fn pending_outbox(layout: &FloorLayout, agent: &str) -> Vec<PathBuf> {
     json_files(&layout.agent(agent).outbox())
@@ -431,7 +439,6 @@ mod tests {
         assert_eq!(d.body, "Result:\nAll pass, see C:\\msys64");
     }
 
-
     #[test]
     fn rejects_bad_input() {
         assert!(MessageDraft::parse("not json").is_err());
@@ -492,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn cancelled_messages_move_to_cancelled_folder() {
+    fn cancelled_messages_move_to_cancelled_folder_and_restore() {
         let proj = tempdir();
         let l = FloorLayout::new(&proj);
         let mut m = stamp(&draft(), "bob", "lead", 1);
@@ -504,6 +511,8 @@ mod tests {
             .inbox_cancelled()
             .join(format!("{}.json", m.id))
             .exists());
+        restore_cancelled_to_inbox(&l, "lead", &m.id).unwrap();
+        assert_eq!(list_inbox(&l, "lead").unwrap(), vec![m]);
     }
 
     #[test]
@@ -548,7 +557,10 @@ mod tests {
     fn tolerant_parse_repairs_windows_paths() {
         let j = r#"{"to":"lead","act":"inform","subject":"s","body":"C:\msys64\mingw64\bin and D:\Koding\AgentMonitor\app\target-m18-be"}"#;
         let d = MessageDraft::parse(j).unwrap();
-        assert_eq!(d.body, r"C:\msys64\mingw64\bin and D:\Koding\AgentMonitor\app\target-m18-be");
+        assert_eq!(
+            d.body,
+            r"C:\msys64\mingw64\bin and D:\Koding\AgentMonitor\app\target-m18-be"
+        );
     }
 
     #[test]
@@ -561,7 +573,10 @@ mod tests {
 
     #[test]
     fn tolerant_parse_still_rejects_malformed() {
-        assert!(MessageDraft::parse(r#"{"to":"lead","act":"inform","subject":"s","body":"C:\x"#).is_err());
+        assert!(
+            MessageDraft::parse(r#"{"to":"lead","act":"inform","subject":"s","body":"C:\x"#)
+                .is_err()
+        );
         assert!(MessageDraft::parse(r#"{"to":"lead""#).is_err());
     }
 }

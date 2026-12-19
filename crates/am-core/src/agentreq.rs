@@ -47,8 +47,9 @@ pub struct AgentRequest {
 
 impl AgentRequest {
     pub fn parse(text: &str) -> Result<Self> {
-        let r: AgentRequest = crate::message::from_str_tolerant(text.trim_start_matches('\u{feff}'))
-            .map_err(|e| Error::Invalid(format!("bad agent request JSON: {e}")))?;
+        let r: AgentRequest =
+            crate::message::from_str_tolerant(text.trim_start_matches('\u{feff}'))
+                .map_err(|e| Error::Invalid(format!("bad agent request JSON: {e}")))?;
         match r.action {
             AgentAction::Create => {
                 if r.name.as_deref().is_none_or(|n| n.trim().is_empty()) {

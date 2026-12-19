@@ -708,9 +708,15 @@ impl Floor {
     pub fn set_automation_approval(&mut self, setting: ApprovalSetting) {
         let app_json = self.automations.app_json.clone();
         let folder = self.automations.folder.clone();
-        let mut st = am_core::appstate::AppState::load(&app_json).unwrap_or_default();
-        st.set_approval(&folder, setting);
-        match st.save(&app_json) {
+        // S11: the UI thread also writes this file (the suggestions window's place); the guard
+        // covers the load, the change and the save, and nothing else (it is not re-entrant).
+        let saved = {
+            let _app_json = am_core::appstate::lock_app_json();
+            let mut st = am_core::appstate::AppState::load(&app_json).unwrap_or_default();
+            st.set_approval(&folder, setting);
+            st.save(&app_json)
+        };
+        match saved {
             Ok(()) => {
                 self.automations.approval = setting;
                 self.log(

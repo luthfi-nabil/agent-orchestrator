@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workflow flag (M24.1) — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m10.css">
+<link rel="stylesheet" href="styles-m23a.css">
+<link rel="stylesheet" href="styles-m24.css">
+</head>
+<body>
+<div class="shell">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="muted small">Workflow flag · M24.1</span>
+    <span class="grow"></span>
+    <span class="tag m24-tag">M24a · Workflow file</span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle title="Toggle dark / light theme">◐</button>
+  </header>
+
+  <nav class="sidebar">
+    <div class="nav-label">M24 mockups</div>
+    <a class="nav-item active" href="workflow-flag-m24.html"><span class="glyph">⚑</span><span class="grow">Workflow flag</span></a>
+    <a class="nav-item" href="workflow-creator-m24.html"><span class="glyph">＋</span><span class="grow">Workflow creator</span></a>
+    <a class="nav-item" href="workflow-editor-m24.html"><span class="glyph">✎</span><span class="grow">Workflow editor</span></a>
+    <a class="nav-item" href="window-move-m24.html"><span class="glyph">⧉</span><span class="grow">Folder in own window</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#live"><span class="grow">1 · Live state switcher</span></a>
+    <a class="nav-item" href="#crowded"><span class="grow">2 · Crowded tab bar (20 tabs)</span></a>
+    <a class="nav-item" href="#gallery"><span class="grow">3 · All states at a glance</span></a>
+    <a class="nav-item" href="#tooltips"><span class="grow">4 · Tooltips &amp; menus</span></a>
+    <a class="nav-item" href="#rules"><span class="grow">5 · Detection &amp; display rules</span></a>
+    <div class="nav-label">Related mockups</div>
+    <a class="nav-item" href="folder-tabs-m23a.html"><span class="glyph">↗</span><span class="grow">Folder tabs (M23a)</span></a>
+    <a class="nav-item" href="composer-m23a.html"><span class="glyph">↗</span><span class="grow">Composer &amp; Cancel (M23a)</span></a>
+    <div class="sidebar-foot">Card AMN-77 · M24.1 workflow detection flag (G1, G2, G7).</div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Workflow file flag · M24.1</h1>
+        <span class="muted small">Flags folders that have no root <code>CLAUDE.md</code>, <code>AGENTS.md</code> or <code>.claude\CLAUDE.md</code> (name match only, no AI), surfaces parent-folder files and partial provider coverage, and lets the user create or dismiss per folder.</span>
+      </div>
+      <span class="grow"></span>
+      <a class="btn primary" href="workflow-creator-m24.html">Workflow creator ↗</a>
+    </div>
+
+    <div class="page-body">
+
+      <!-- ============ 1. LIVE STATE SWITCHER ============ -->
+      <section class="col gap-3" id="live">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>1 · Live state switcher</h2>
+          <span class="muted small">Switch states below, click <b>Dismiss</b> on the banner, or open the floor's <b>⋯</b> menu to <b>Show again</b>. Hover any tab mark to inspect its tooltip.</span>
+        </div>
+        <div class="panel">
+          <div class="panel-body col gap-3">
+            <div class="state-sw" id="flag-switcher"></div>
+            <span class="muted small" id="flag-note"></span>
+          </div>
+        </div>
+
+        <div style="overflow-x:auto">
+          <div class="app-mock" id="live-app-frame"></div>
+        </div>
+      </section>
+
+      <!-- ============ 2. CROWDED TAB BAR (20 TABS) ============ -->
+      <section class="col gap-3" id="crowded">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>2 · Crowded tab bar (20 of 20 tabs) with M23.6 &amp; M17 marks</h2>
+          <span class="muted small">The workflow mark sits <b>after</b> M23.6 <span class="tb work">● working</span> / <span class="tb idle">idle</span> and <b>outside</b> the M17 combined alert pill (<span class="tb notify-danger">! 4</span> / <span class="tb notify-accent">3</span>). Pinned <code>✕</code> is never pushed off.</span>
+        </div>
+        <div class="panel">
+          <div class="panel-body col gap-3">
+            <div class="ftabs-m23" id="crowded-bar" style="border:1px solid var(--border);border-radius:var(--r-md)"></div>
+            <div class="row" style="flex-wrap:wrap;gap:var(--sp-4);align-items:flex-start">
+              <div id="crowded-overflow"></div>
+              <div class="col gap-2 grow" style="min-width:260px">
+                <span class="small"><b>Badge order inside each tab:</b> <code>name</code> · <span class="tb rec23">● REC</span> (if recording) · <span class="tb work">● working</span> / <span class="tb idle">idle</span> · <span class="tb wf-miss">!</span> (no workflow file) · <span class="tb notify-danger">! 4</span> / <span class="tb notify-accent">3</span> (M17 combined) · <code>✕</code>.</span>
+                <span class="muted small">Wait: to keep the workflow mark distinct from M17's red danger pill <span class="tb notify-danger">! 4</span>, the workflow mark uses a compact amber outline glyph <span class="tb wf-miss">⚑</span> (solid amber border when missing; dashed amber border when half-covered). Hovering it shows <i>"No CLAUDE.md or AGENTS.md in this folder"</i>.</span>
+                <span class="muted small">When 20 tabs are open, clicking <b>⋯ 15</b> opens the overflow dropdown showing the same marks per tab.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 3. ALL STATES AT A GLANCE ============ -->
+      <section class="col gap-3" id="gallery">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>3 · All 6 states at a glance</h2>
+          <span class="muted small">Every state from <code>review-m24-scope.md §4.1</code> rendered side by side.</span>
+        </div>
+        <div class="m24-gallery" id="flag-gallery"></div>
+      </section>
+
+      <!-- ============ 4. TOOLTIPS & MENUS ============ -->
+      <section class="col gap-3" id="tooltips">
+        <h2>4 · Tab tooltips &amp; floor ⋯ menu</h2>
+        <div class="panel">
+          <div class="panel-body row" style="flex-wrap:wrap;gap:var(--sp-5);align-items:flex-start">
+            <div class="col gap-2">
+              <span class="section-label">Tab mark tooltip (no file)</span>
+              <div class="iced-tip">
+                <b>billing-api</b> <span class="faint mono">D:\Koding\billing-api</span>
+                <span class="sub">Working · 2 of 3 agents in a turn (lead, api-dev)</span>
+                <span class="sub" style="color:var(--warn)">No CLAUDE.md or AGENTS.md in this folder</span>
+              </div>
+            </div>
+            <div class="col gap-2">
+              <span class="section-label">Tab mark tooltip (half covered)</span>
+              <div class="iced-tip">
+                <b>legacy-portal</b> <span class="faint mono">D:\Koding\legacy-portal</span>
+                <span class="sub">Idle · all 3 agents idle</span>
+                <span class="sub" style="color:var(--warn)">CLAUDE.md only · Read by: Claude ✓ · agy ✗ · Codex ✗</span>
+              </div>
+            </div>
+            <div class="col gap-2">
+              <span class="section-label">Floor ⋯ menu (when dismissed)</span>
+              <div class="menu" style="position:static;min-width:240px">
+                <div class="mlabel">Workflow file</div>
+                <div class="mi"><span class="grow">Create workflow (AGENTS.md)</span></div>
+                <div class="mi"><span class="grow">Show workflow flag again</span><span class="tag" style="color:var(--warn);border-color:var(--warn)">hidden</span></div>
+                <div class="msep"></div>
+                <div class="mi"><span class="grow">Open folder in Explorer</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 5. RULES ============ -->
+      <section class="col gap-3" id="rules">
+        <h2>5 · Detection &amp; display rules (G1, G2, G7)</h2>
+        <div class="panel"><table class="table rules"><tbody>
+          <tr><td>Files that silence the flag</td><td>Root <code>CLAUDE.md</code>, root <code>AGENTS.md</code>, or <code>.claude\CLAUDE.md</code> (exact names, case-insensitive; no AI lookup, no <code>regex</code> crate needed). <code>GEMINI.md</code> and <code>CLAUDE.local.md</code> do not silence it.</td></tr>
+          <tr><td>Parent folder check</td><td>Still flags the folder when root has none, and adds: <i>"A parent folder's file also applies: D:\Koding\CLAUDE.md"</i> (walks up to drive root, name match only).</td></tr>
+          <tr><td>Half-covered floor (G2, D7)</td><td>When <code>CLAUDE.md</code> exists without <code>AGENTS.md</code> and the floor has an <code>agy</code> or <code>Codex</code> agent, shows <i>"Read by: Claude ✓ · agy ✗ · Codex ✗"</i> (only for providers actually on this floor) with a one-click <b>Create AGENTS.md</b> action.</td></tr>
+          <tr><td>Dismiss storage</td><td>Dismissed folder paths are stored in app-wide <code>appstate</code> (app data), never written into the project folder. Header keeps a quiet <b>Workflow: none · Create</b> chip and <b>Show again</b> in the floor's <code>⋯</code> menu.</td></tr>
+          <tr><td>Exclusions &amp; timing</td><td>Never inspects <code>.agentmonitor\</code>. No flag on the Welcome screen. Re-checked on floor open, after save, and on each engine scan (~5 s, one <code>read_dir</code>), never on UI ticks.</td></tr>
+        </tbody></table></div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script src="mock.js"></script>
+<script src="workflow-flag-m24.js"></script>
+</body>
+</html>

@@ -77,6 +77,47 @@ pub fn note(e: &am_engine::ComposerEvent) -> Option<(String, ComposerNote)> {
                 reason: reason.clone(),
             },
         ),
+        E::TurnCancelled {
+            agent,
+            item,
+            can_resend,
+            text,
+            attachments,
+            input_warning,
+        } => (
+            agent.clone(),
+            ComposerNote::TurnCancelled {
+                item: item.clone(),
+                can_resend: *can_resend,
+                text: text.clone(),
+                attachments: attachments.iter().map(view_att).collect(),
+                input_warning: input_warning.clone(),
+            },
+        ),
+        E::PromptRestored {
+            agent,
+            text,
+            attachments,
+            ..
+        } => (
+            agent.clone(),
+            ComposerNote::PromptRestored {
+                text: text.clone(),
+                attachments: attachments.iter().map(view_att).collect(),
+            },
+        ),
+        E::CancelRefused { agent, reason } => (
+            agent.clone(),
+            ComposerNote::CancelRefused {
+                reason: reason.clone(),
+            },
+        ),
+        E::CancelFailed { agent, reason } => (
+            agent.clone(),
+            ComposerNote::CancelFailed {
+                reason: reason.clone(),
+            },
+        ),
         E::Edited { .. } => return None,
     })
 }

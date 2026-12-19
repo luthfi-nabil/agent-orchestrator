@@ -174,6 +174,24 @@ impl Provider {
         }
     }
 
+    /// Built-in key sent once to cancel a running turn (M23a, synced with `ProviderRegistry`).
+    pub fn default_cancel_key(self) -> &'static str {
+        match self {
+            Self::ClaudeCode | Self::Antigravity | Self::Gemini | Self::Codex => "esc",
+            Self::OpenCode | Self::OpenCodeGo => "esc+esc",
+            Self::Cursor => "ctrl+c",
+            Self::Custom => "",
+        }
+    }
+
+    /// True when the built-in cancel key was verified on a real CLI (`docs/spike-cancel-keys.md`).
+    pub fn cancel_verified_builtin(self) -> bool {
+        matches!(
+            self,
+            Self::ClaudeCode | Self::Antigravity | Self::OpenCode | Self::OpenCodeGo | Self::Codex
+        )
+    }
+
     /// The built-in model list (the engine's `am_core::models`; Antigravity: the models `agy
     /// models` prints, docs/spike-models.md).
     pub fn default_models(self) -> Vec<String> {
@@ -245,6 +263,8 @@ pub struct AgentInfo {
     pub skip_effective: bool,
     /// The value the running process was started with; `None` when it is not running.
     pub skip_launched: Option<bool>,
+    /// The agent is the meeting assistant of a Realtime recording (`duty: "assist"`, F19).
+    pub assist: bool,
     pub state: AgentState,
     /// Minutes since the agent went idle (or archived).
     pub state_age_min: Option<u32>,
@@ -263,6 +283,8 @@ pub struct AgentInfo {
     pub health: Health,
     /// The CLI could not find the saved session; the user can start fresh (M22.2).
     pub session_missing: bool,
+    /// True while a user CancelTurn request is waiting for the turn to stop (M23a).
+    pub cancelling: bool,
 }
 
 /// Why a row shows a red badge in place of its state (plan 3.7).
@@ -455,6 +477,8 @@ pub struct FloorSnapshot {
     pub chat_unread: (usize, usize),
     /// Floor setting `chatConfirmFloorPost`: ask before a post to the whole floor.
     pub chat_confirm: bool,
+    /// M24a: compact workflow flag and reach summary (tab marks + floor banner/header).
+    pub workflow: crate::workflow::WorkflowSummary,
 }
 
 #[derive(Debug, Clone)]

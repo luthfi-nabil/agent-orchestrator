@@ -20,6 +20,8 @@ pub enum ScreenState {
     Busy,
     /// Waiting for the user to approve a tool call or command.
     PermissionPrompt,
+    /// Waiting for the user in an interactive question or plan-approval dialog.
+    QuestionPrompt,
     /// Waiting for an answer to "do you trust this folder?".
     TrustPrompt,
     /// The CLI shows a sign-in screen or sign-in failure.
@@ -75,7 +77,11 @@ pub fn markers_for(provider: &str) -> ScreenMarkers {
                 "yes, and don't ask again",
             ],
             busy: &["esc to interrupt"],
-            ready: &["? for shortcuts"],
+            ready: &[
+                "? for shortcuts",
+                "bypass permissions on",
+                "accept edits on",
+            ],
             verified: false,
         },
         // Idle and trust screens seen on this PC (spike). Busy and permission: unverified.
@@ -129,7 +135,7 @@ pub fn markers_for(provider: &str) -> ScreenMarkers {
             login: &[],
             permission: &["permission required", "allow once", "allow always"],
             busy: &["esc interrupt", "esc to interrupt"],
-            ready: &["ctrl+p commands"],
+            ready: &["ctrl+p commands", "ctrl+p menu"],
             verified: true,
         },
         // Unverified: CLI not installed here.
@@ -201,6 +207,9 @@ pub fn classify(provider: &str, screen: &str) -> ScreenState {
     // The trust question is searched in the tail only: a chat that quotes it is not a dialog.
     if any_marker(&tail, m.trust) || startup_prompt(provider, screen).is_some() {
         return ScreenState::TrustPrompt;
+    }
+    if is_question_dialog(provider, screen) {
+        return ScreenState::QuestionPrompt;
     }
     if any_marker(&tail, m.permission) {
         return ScreenState::PermissionPrompt;
@@ -379,7 +388,10 @@ fn is_horizontal_rule(line: &str) -> bool {
 fn is_bare_prompt(line: &str) -> bool {
     let t = line.trim();
     matches!(t, ">" | "❯" | "›" | "┃" | "$")
-        || (t.starts_with('╹') && t.chars().skip(1).all(|c| matches!(c, '▀' | '▄' | '─' | ' ')))
+        || (t.starts_with('╹')
+            && t.chars()
+                .skip(1)
+                .all(|c| matches!(c, '▀' | '▄' | '─' | ' ')))
 }
 
 fn is_chrome_line(m: &ScreenMarkers, line: &str) -> bool {
@@ -494,6 +506,246 @@ pub fn has_steer_hold_marker(screen: &str) -> bool {
             "alt+m to send immediately",
         ],
     )
+}
+
+/// Whether the CLI's input box still contains leftover prompt text after a cancel (M23a-B03).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputBoxCheck {
+    Empty,
+    HasText,
+    Unknown,
+}
+
+/// True when the bottom rows show an interrupt confirmation marker (M23a-B03).
+pub fn shows_interrupted(_provider: &str, screen: &str) -> bool {
+    let rows = lower_rows(screen);
+    if rows.is_empty() {
+        return false;
+    }
+    let tail = rows[rows.len().saturating_sub(TAIL_ROWS)..].join("\n");
+    any_marker(
+        &tail,
+        &[
+            "interrupted",
+            "request cancelled",
+            "cancelled by user",
+            "canceled by user",
+        ],
+    )
+}
+
+/// True when a modal dialog (such as Antigravity's Rewind Conversation or Codex's transcript
+/// browser) is open in the terminal so Cancel refuses without sending Esc (M23a-B03).
+pub fn is_modal_dialog(provider: &str, screen: &str) -> bool {
+    let rows = lower_rows(screen);
+    if rows.is_empty() {
+        return false;
+    }
+    let tail = rows[rows.len().saturating_sub(TAIL_ROWS)..].join("\n");
+    let key = canonical(provider);
+    if key == "antigravity" && tail.contains("rewind conversation") {
+        return true;
+    }
+    if key == "codex" && (tail.contains("browsing transcript") || tail.contains("↵ rewind")) {
+        return true;
+    }
+    false
+}
+
+fn collapse_ws(rows: &[String]) -> String {
+    rows.iter()
+        .flat_map(|l| l.split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// True when the bottom rows show an interactive user-question or plan-approval dialog
+/// (`AskUserQuestion`, `ExitPlanMode`) where nothing may be typed or cancelled (AMN-82).
+pub fn is_question_dialog(provider: &str, screen: &str) -> bool {
+    if canonical(provider) != "claude" {
+        return false;
+    }
+    let rows = lower_rows(screen);
+    if rows.is_empty() {
+        return false;
+    }
+    let tail = collapse_ws(&rows[rows.len().saturating_sub(TAIL_ROWS)..]);
+    let footer = collapse_ws(&rows[rows.len().saturating_sub(6)..]);
+    if !footer.contains("esc to cancel") {
+        return false;
+    }
+    // Exclude startup trust / bypass-permissions dialogs (those belong to TrustPrompt).
+    if startup_prompt(provider, screen).is_some() || any_marker(&tail, markers_for(provider).trust)
+    {
+        return false;
+    }
+    any_marker(
+        &tail,
+        &[
+            "↑/↓ to navigate",
+            "enter to select",
+            "type something else",
+            "would you like to proceed?",
+            "yes, manually approve edits",
+            "tell claude what to change",
+            "ctrl+g to edit in",
+            "review your answers",
+            "submit answers",
+            "ready to submit",
+        ],
+    )
+}
+
+/// True when Claude shows positive post-dismissal return to its normal input prompt (e.g.
+/// `"declined to answer"` or interrupted marker plus a horizontal-rule-delimited input box).
+pub fn claude_prompt_returned(provider: &str, screen: &str) -> bool {
+    if canonical(provider) != "claude" {
+        return false;
+    }
+    let rows = lower_rows(screen);
+    if rows.is_empty() {
+        return false;
+    }
+    let tail = collapse_ws(&rows[rows.len().saturating_sub(TAIL_ROWS)..]);
+    if !(tail.contains("declined to answer") || shows_interrupted(provider, screen)) {
+        return false;
+    }
+    let raw_rows: Vec<&str> = screen
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    let box_tail = &raw_rows[raw_rows.len().saturating_sub(INPUT_BOX_ROWS + 4)..];
+    let rules: Vec<usize> = box_tail
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| is_horizontal_rule(l.trim()).then_some(i))
+        .collect();
+    if rules.len() < 2 {
+        return false;
+    }
+    let lo = rules[rules.len() - 2] + 1;
+    let hi = rules[rules.len() - 1];
+    lo < hi
+        && box_tail[lo..hi]
+            .iter()
+            .any(|l| strip_prompt_prefix(l, "claude").is_some())
+}
+
+fn is_idle_placeholder(lower: &str) -> bool {
+    let t = lower.trim_matches(|c: char| c.is_whitespace() || c == '\u{a0}');
+    if t.is_empty() {
+        return true;
+    }
+    [
+        "try \"",
+        "type your message",
+        "ask anything",
+        "ask codex to do anything",
+        "add a follow-up",
+        "plan, search, build anything",
+        "auto mode:",
+    ]
+    .iter()
+    .any(|p| t.starts_with(p))
+}
+
+fn strip_prompt_prefix<'a>(line: &'a str, provider_key: &str) -> Option<&'a str> {
+    let t = line.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{a0}');
+    let rest = match provider_key {
+        "opencode" | "opencode-go" => t.strip_prefix('┃'),
+        "codex" => t.strip_prefix('›'),
+        "antigravity" => t.strip_prefix('>'),
+        "claude" | "gemini" | "cursor" => t
+            .strip_prefix('❯')
+            .or_else(|| t.strip_prefix('>'))
+            .or_else(|| t.strip_prefix('›')),
+        _ => None,
+    }?;
+    Some(rest.trim_matches(|c: char| c.is_whitespace() || c == '\u{a0}'))
+}
+
+fn has_paste_or_snippet(lower_line: &str, snippet: Option<&str>) -> bool {
+    if lower_line.contains("[pasted text") || lower_line.contains("<pasted_content") {
+        return true;
+    }
+    if let Some(s) = snippet.map(str::trim).filter(|s| !s.is_empty()) {
+        if lower_line.contains(&s.to_lowercase()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Inspect the CLI input box in the bottom rows to detect leftover prompt text (M23a-B03).
+pub fn input_box_has_text(
+    provider: &str,
+    screen: &str,
+    cancelled_snippet: Option<&str>,
+) -> InputBoxCheck {
+    let key = canonical(provider);
+    if !matches!(
+        key.as_str(),
+        "claude" | "antigravity" | "opencode" | "opencode-go" | "codex" | "gemini" | "cursor"
+    ) {
+        return InputBoxCheck::Unknown;
+    }
+    let rows: Vec<&str> = screen
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    if rows.is_empty() {
+        return InputBoxCheck::Unknown;
+    }
+    // Look at the bottom box (between the last two horizontal rules, when present) so transcript
+    // echoes above the box are never mistaken for leftover input.
+    let tail_start = rows.len().saturating_sub(INPUT_BOX_ROWS + 4);
+    let tail = &rows[tail_start..];
+    let rules: Vec<usize> = tail
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| is_horizontal_rule(l.trim()).then_some(i))
+        .collect();
+    let box_rows: &[&str] = if rules.len() >= 2 {
+        let lo = rules[rules.len() - 2] + 1;
+        let hi = rules[rules.len() - 1];
+        if lo < hi {
+            &tail[lo..hi]
+        } else {
+            tail
+        }
+    } else {
+        tail
+    };
+
+    // Inspect from the bottom up for a recognised prompt line inside `box_rows`.
+    for (idx, line) in box_rows.iter().enumerate().rev() {
+        if let Some(after) = strip_prompt_prefix(line, &key) {
+            let lower_after = after.to_lowercase();
+            if has_paste_or_snippet(&lower_after, cancelled_snippet) {
+                return InputBoxCheck::HasText;
+            }
+            if !is_idle_placeholder(&lower_after) {
+                return InputBoxCheck::HasText;
+            }
+            // Also check continuation lines beneath the prompt line inside the delimited box.
+            if rules.len() >= 2 {
+                for cont in &box_rows[idx + 1..] {
+                    let ct = cont.trim_matches(|c: char| c.is_whitespace() || c == '\u{a0}');
+                    let cl = ct.to_lowercase();
+                    if has_paste_or_snippet(&cl, cancelled_snippet) {
+                        return InputBoxCheck::HasText;
+                    }
+                    if !ct.is_empty() && !is_idle_placeholder(&cl) {
+                        return InputBoxCheck::HasText;
+                    }
+                }
+            }
+            return InputBoxCheck::Empty;
+        }
+    }
+    InputBoxCheck::Unknown
 }
 
 #[cfg(test)]
@@ -688,7 +940,8 @@ mod tests {
         let thinking = "header\nThinking...\n────\n>\n────\n? for shortcuts";
         assert_eq!(classify("antigravity", thinking), ScreenState::Busy);
 
-        let sending = "header\nSending to agent...\nPress up to edit queued messages\n? for shortcuts";
+        let sending =
+            "header\nSending to agent...\nPress up to edit queued messages\n? for shortcuts";
         assert_eq!(classify("agy", sending), ScreenState::Busy);
         assert!(has_steer_hold_marker(sending));
         assert!(!has_steer_hold_marker(AGY_IDLE));
@@ -696,5 +949,234 @@ mod tests {
         // Background daemon "1 task(s)" on an idle screen must NOT classify as Busy.
         let idle_tasks = "header\n1 task(s)\n────\n>\n────\n? for shortcuts";
         assert_eq!(classify("agy", idle_tasks), ScreenState::Ready);
+    }
+
+    #[test]
+    fn shows_interrupted_and_modal_dialog_match_real_screens() {
+        let claude_int = "header\nInterrupted · What should Claude do instead?\n────\n❯\n────\n  bypass permissions on";
+        assert!(shows_interrupted("claude", claude_int));
+        assert_eq!(classify("claude", claude_int), ScreenState::Ready);
+
+        let oc_int = "› Run ping\nStep interrupted\nBuild · 2.5s\n┃\nBuild · ctrl+p menu";
+        assert!(shows_interrupted("opencode", oc_int));
+        assert_eq!(classify("opencode", oc_int), ScreenState::Ready);
+
+        let codex_int = "› Run ping\n■ Conversation interrupted - use /feedback\n› Ask Codex to do anything\n? for shortcuts";
+        assert!(shows_interrupted("codex", codex_int));
+
+        assert!(!shows_interrupted("claude", CLAUDE_READY));
+
+        let agy_rewind = "Rewind Conversation\nSelect a checkpoint\n> 1. Turn 1\nEsc to cancel";
+        assert!(is_modal_dialog("agy", agy_rewind));
+        assert!(!is_modal_dialog("claude", agy_rewind));
+        assert!(!is_modal_dialog("agy", AGY_IDLE));
+
+        let codex_rewind = "› Run ping\n■ Conversation interrupted\n› Ask Codex to do anything\nBrowsing transcript · ↑↓/jk scroll · ↵ rewind · esc back";
+        assert!(is_modal_dialog("codex", codex_rewind));
+    }
+
+    #[test]
+    fn input_box_has_text_checks_claude_agy_opencode_codex_and_custom() {
+        // Claude idle placeholder & bare prompt are Empty.
+        assert_eq!(
+            input_box_has_text("claude", CLAUDE_READY, None),
+            InputBoxCheck::Empty
+        );
+        let claude_nbsp =
+            "────\n❯\u{a0}Try \"write a test for <filepath>\"\n────\n  ⏵⏵ bypass permissions on";
+        assert_eq!(
+            input_box_has_text("claude", claude_nbsp, None),
+            InputBoxCheck::Empty
+        );
+        let claude_bare = "────\n❯\n────\n  ⏵⏵ bypass permissions on";
+        assert_eq!(
+            input_box_has_text("claude", claude_bare, Some("Run: ping")),
+            InputBoxCheck::Empty
+        );
+
+        // Claude leftover restored text or paste placeholder is HasText.
+        let claude_leftover =
+            "────\n❯ Run: ping -n 10 127.0.0.1 then say DONE\n────\n  ⏵⏵ bypass permissions on";
+        assert_eq!(
+            input_box_has_text("claude", claude_leftover, Some("Run: ping")),
+            InputBoxCheck::HasText
+        );
+        let claude_paste = "────\n❯ [Pasted text #1 +12 lines]\n────\n  ⏵⏵ bypass permissions on";
+        assert_eq!(
+            input_box_has_text("claude", claude_paste, None),
+            InputBoxCheck::HasText
+        );
+
+        // Antigravity bare and after-turn are Empty; typed text is HasText.
+        assert_eq!(
+            input_box_has_text("agy", AGY_IDLE, None),
+            InputBoxCheck::Empty
+        );
+        assert_eq!(
+            input_box_has_text("agy", AGY_AFTER_TURN, Some("ZX-4417")),
+            InputBoxCheck::Empty
+        );
+        let agy_typed = "────\n> leftover prompt\n────\n? for shortcuts";
+        assert_eq!(
+            input_box_has_text("agy", agy_typed, None),
+            InputBoxCheck::HasText
+        );
+
+        // OpenCode after Step interrupted: transcript line above must not trigger HasText.
+        let oc_int = "› Run: ping -n 15 127.0.0.1\n\nStep interrupted\n\n┃\n\nBuild · ctrl+p menu";
+        assert_eq!(
+            input_box_has_text("opencode", oc_int, Some("Run: ping")),
+            InputBoxCheck::Empty
+        );
+        let oc_placeholder = "┃ Ask anything, / for commands, @ for context…\nBuild · ctrl+p menu";
+        assert_eq!(
+            input_box_has_text("opencode", oc_placeholder, None),
+            InputBoxCheck::Empty
+        );
+        let oc_typed = "┃ hello leftover text\nBuild · ctrl+p menu";
+        assert_eq!(
+            input_box_has_text("opencode", oc_typed, None),
+            InputBoxCheck::HasText
+        );
+
+        // Codex idle placeholder vs typed.
+        let codex_idle =
+            "› Run ping\n■ Conversation interrupted\n› Ask Codex to do anything\n? for shortcuts";
+        assert_eq!(
+            input_box_has_text("codex", codex_idle, Some("Run ping")),
+            InputBoxCheck::Empty
+        );
+
+        // Custom returns Unknown.
+        assert_eq!(
+            input_box_has_text("custom", "C:\\proj>", None),
+            InputBoxCheck::Unknown
+        );
+    }
+
+    // Real Claude Code 2.1.353 screens captured in a %TEMP% PTY (personal data removed).
+    const CLAUDE_QUESTION_SINGLE: &str = "\
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Color
+
+  What is your favorite color?
+  > 1. Red
+       Choose red as your favorite color.
+    2. Blue
+       Choose blue as your favorite color.
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel";
+
+    const CLAUDE_QUESTION_MULTI: &str = "\
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Color   Size   Submit
+
+  Which color do you want?
+  > 1. Red
+       Choose red.
+    2. Blue
+       Choose blue.
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel";
+
+    const CLAUDE_EXIT_PLAN: &str = "\
+  ────────────────────────────────────────────────────────────────────────────────────────────────
+   Would you like to proceed?
+
+   > 1. Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session
+     2. Yes, manually approve edits
+     3. Tell Claude what to change
+        shift+tab to approve with this feedback
+
+   ctrl+g to edit in Notepad · plan.md · esc to cancel";
+
+    const CLAUDE_AFTER_ESC_DECLINED: &str = "\
+● Declined to answer Claude's questions:
+  ⎿  · What is your favorite color? (Red / Blue)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  proj  ⏵⏵ bypass permissions on (shift+tab to cycle)";
+
+    #[test]
+    fn claude_question_and_exit_plan_dialogs_are_detected_and_block_injection() {
+        for screen in [
+            CLAUDE_QUESTION_SINGLE,
+            CLAUDE_QUESTION_MULTI,
+            CLAUDE_EXIT_PLAN,
+        ] {
+            assert!(is_question_dialog("claude", screen), "{screen}");
+            let st = classify("claude", screen);
+            assert_eq!(st, ScreenState::QuestionPrompt);
+            assert!(!st.can_inject());
+        }
+
+        // After Esc without a hook, Claude returns to Ready and the dialog marker is gone.
+        assert!(!is_question_dialog("claude", CLAUDE_AFTER_ESC_DECLINED));
+        assert_eq!(
+            classify("claude", CLAUDE_AFTER_ESC_DECLINED),
+            ScreenState::Ready
+        );
+
+        // Normal Ready, startup dialogs, permission prompts, and quoted chat text are NOT dialogs.
+        assert!(!is_question_dialog("claude", CLAUDE_READY));
+        assert!(!is_question_dialog("claude", CLAUDE_TRUST));
+        assert!(!is_question_dialog("claude", CLAUDE_ADD_DIR));
+        assert!(!is_question_dialog("claude", CLAUDE_BYPASS));
+        assert!(!is_question_dialog("agy", CLAUDE_QUESTION_SINGLE));
+
+        let perm = "  Bash command\n  Do you want to proceed?\n  ❯ 1. Yes\n    2. Yes, and don't ask again\n  Esc to cancel";
+        assert!(!is_question_dialog("claude", perm));
+        assert_eq!(classify("claude", perm), ScreenState::PermissionPrompt);
+
+        let quoted = "Explanation:\n  ↑/↓ to navigate · enter to select · esc to cancel\n  3. Type something else\nline 1\nline 2\nline 3\n────\n❯\n────\n  ⏵⏵ bypass permissions on\n  ? for shortcuts";
+        assert!(!is_question_dialog("claude", quoted));
+        assert_eq!(classify("claude", quoted), ScreenState::Ready);
+
+        // M23aR-1: Submit/Review tab, "Ready to submit", and wrapped footer in narrow terminals.
+        let submit_tab = "\
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Color   Size   ✓ Submit
+
+  Review your answers
+
+  > 1. Submit answers
+       Color: Red, Size: Large
+    2. Cancel
+
+  Enter to confirm · Esc to cancel";
+        assert!(is_question_dialog("claude", submit_tab));
+        assert_eq!(classify("claude", submit_tab), ScreenState::QuestionPrompt);
+
+        let ready_to_submit = "  Ready to submit\n  > 1. Confirm\n  Esc to cancel";
+        assert!(is_question_dialog("claude", ready_to_submit));
+
+        let wrapped = "\
+────────────────────────────────────────
+  Ask · Color
+  > 1. Red
+    2. Blue
+  ↑/↓ to navigate · enter to
+  select · esc to
+  cancel";
+        assert!(is_question_dialog("claude", wrapped));
+        assert_eq!(classify("claude", wrapped), ScreenState::QuestionPrompt);
+
+        // M23aR-1: AcceptEdits classifies as Ready, and Ask mode after-Esc shows claude_prompt_returned.
+        let accept_edits =
+            CLAUDE_AFTER_ESC_DECLINED.replace("bypass permissions on", "accept edits on");
+        assert_eq!(classify("claude", &accept_edits), ScreenState::Ready);
+        let ask_mode =
+            "● Declined to answer Claude's questions:\n  ⎿  · Color\n────\n>\n────\n  proj";
+        assert_eq!(classify("claude", ask_mode), ScreenState::Unknown);
+        assert!(claude_prompt_returned("claude", ask_mode));
+        assert!(!claude_prompt_returned("claude", CLAUDE_QUESTION_SINGLE));
+        // Even if "Declined to answer" is still in scrollback above a new dialog, single-rule
+        // menu `> 1. Red` must NOT satisfy claude_prompt_returned.
+        let mixed = format!("● Declined to answer Claude's questions:\n{CLAUDE_QUESTION_SINGLE}");
+        assert!(!claude_prompt_returned("claude", &mixed));
     }
 }

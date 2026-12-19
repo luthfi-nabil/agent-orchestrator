@@ -110,7 +110,11 @@ impl Floor {
             self.reset_budget_counter(id);
         }
         let now = Utc::now();
+        // F19.6a: the `loop` rule does not apply to the meeting assistant.
         for (tool, input) in &out.tool_calls {
+            if rec.is_assist() {
+                break;
+            }
             if let Some(trip) = self.breaker.on_tool_call(id, tool, input, now) {
                 self.apply_trip(trip);
             }

@@ -2,7 +2,8 @@
 //! (mockup: design/floor.html). The split is an Iced `pane_grid`.
 
 use iced::widget::{
-    button, canvas, column, container, pane_grid, row, scrollable, text_input, Space,
+    button, canvas, column, container, mouse_area, pane_grid, row, scrollable, stack, text_input,
+    Space,
 };
 use iced::{Alignment, Element, Length, Padding};
 
@@ -11,6 +12,7 @@ use crate::model::*;
 use crate::term::TermCanvas;
 use crate::theme::*;
 use crate::ui::*;
+use crate::workflow::{WorkflowMsg, WorkflowSummary, WorkflowTarget};
 
 // column widths shared by header and rows
 const W_AGENT: Length = Length::FillPortion(28);
@@ -57,11 +59,102 @@ pub fn view(app: &App) -> Element<'_, Message> {
         }
     });
     let t = app.t;
-    container(panes)
+    let base = container(panes)
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(move |_| fill(t.bg_app))
+        .style(move |_| fill(t.bg_app));
+    if app.workflow_ui_active().is_some_and(|w| w.floor_menu_open) {
+        stack![base, floor_menu_layer(app)].into()
+    } else {
+        base.into()
+    }
+}
+
+fn floor_menu_item<'a>(
+    t: &Tokens,
+    text_: &'a str,
+    badge_txt: Option<&'a str>,
+    msg: Option<Message>,
+) -> Element<'a, Message> {
+    let tt = *t;
+    let fg = if msg.is_some() {
+        tt.text
+    } else {
+        tt.text_faint
+    };
+    let mut r = row![label(text_, TS_SM, fg), grow()]
+        .spacing(SP_2)
+        .align_y(Alignment::Center);
+    if let Some(b) = badge_txt {
+        r = r.push(tag(b, tt.warn));
+    }
+    button(vcenter(r))
+        .width(Length::Fill)
+        .height(Length::Fixed(32.0))
+        .padding(Padding::from([0.0, SP_3]))
+        .style(move |_, s| {
+            let mut st = button_style(&tt, Btn::Row, s);
+            st.border.width = 0.0;
+            st.border.radius = 0.into();
+            st
+        })
+        .on_press_maybe(msg)
         .into()
+}
+
+fn floor_menu_layer(app: &App) -> Element<'_, Message> {
+    let t = app.t;
+    let wf = app.floor.as_ref().map(|f| &f.workflow);
+    let dismissed_missing = wf.is_some_and(|w| !w.has_any_file && w.dismissed);
+    let has_any = wf.is_some_and(|w| w.has_any_file);
+
+    let mut items = column![
+        container(label("WORKFLOW FILE", TS_XS, t.text_faint)).padding(Padding::from([SP_2, SP_3])),
+        floor_menu_item(
+            &t,
+            "Create workflow (AGENTS.md)",
+            None,
+            Some(Message::Workflow(WorkflowMsg::OpenCreator)),
+        ),
+    ];
+    if has_any {
+        items = items.push(floor_menu_item(
+            &t,
+            "Edit workflow file",
+            None,
+            Some(Message::Workflow(WorkflowMsg::OpenScreen)),
+        ));
+    }
+    items = items.push(if dismissed_missing {
+        floor_menu_item(
+            &t,
+            "Show workflow flag again",
+            Some("hidden"),
+            Some(Message::Workflow(WorkflowMsg::DismissFlag(false))),
+        )
+    } else {
+        floor_menu_item(&t, "Show workflow flag again", None, None)
+    });
+
+    let panel = container(items)
+        .width(Length::Fixed(240.0))
+        .style(move |_| boxed(t.bg_surface, t.border_strong, R_MD));
+    let catcher = mouse_area(
+        container(Space::new())
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
+    .on_press(Message::Workflow(WorkflowMsg::CloseFloorMenu));
+    let overlay = container(panel)
+        .width(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Right)
+        .padding(Padding {
+            top: 48.0,
+            right: SP_4,
+            bottom: 0.0,
+            left: 0.0,
+        });
+    stack![catcher, overlay].into()
 }
 
 fn matches_filter(app: &App, a: &AgentInfo) -> bool {
@@ -88,33 +181,74 @@ fn list_pane(app: &App) -> Element<'_, Message> {
     let idle = n(&|a| a.state == AgentState::Idle);
     let arch = n(&|a| a.is_archived());
 
-    let head = container(
-        row![
-            page_title(&t, "Agents"),
-            segmented(
+    let quiet_wf: Option<Element<'_, Message>> =
+        if !floor.workflow.has_any_file && floor.workflow.dismissed {
+            Some(btn_sm(
                 &t,
-                vec![
-                    (format!("All {all}"), Filter::All),
-                    (format!("Active {act}"), Filter::Active),
-                    (format!("Idle {idle}"), Filter::Idle),
-                    (format!("Archived {arch}"), Filter::Archived),
-                ],
-                app.filter,
-                Message::SetFilter,
-            ),
-            grow(),
+                "Workflow: none · Create",
+                Btn::Default,
+                Some(Message::Workflow(WorkflowMsg::OpenCreator)),
+            ))
+        } else if floor.workflow.has_any_file && !floor.workflow.half_covered {
+            let name = floor
+                .workflow
+                .primary_name
+                .as_deref()
+                .unwrap_or("AGENTS.md");
+            Some(btn_sm(
+                &t,
+                format!("✓ Workflow: {name}"),
+                Btn::Default,
+                Some(Message::Workflow(WorkflowMsg::OpenScreen)),
+            ))
+        } else {
+            None
+        };
+
+    let mut head_row = row![
+        page_title(&t, "Agents"),
+        segmented(
+            &t,
+            vec![
+                (format!("All {all}"), Filter::All),
+                (format!("Active {act}"), Filter::Active),
+                (format!("Idle {idle}"), Filter::Idle),
+                (format!("Archived {arch}"), Filter::Archived),
+            ],
+            app.filter,
+            Message::SetFilter,
+        ),
+    ]
+    .spacing(SP_3)
+    .align_y(Alignment::Center);
+    if let Some(chip) = quiet_wf {
+        head_row = head_row.push(chip);
+    }
+    head_row = head_row
+        .push(grow())
+        .push(
             text_input("Filter by name or role", &app.filter_text)
                 .on_input(Message::FilterText)
                 .size(TS_SM)
                 .padding(Padding::from([4.0, SP_3]))
                 .width(Length::Fixed(200.0))
                 .style(move |_, s| input_style(&t, s, false)),
-            btn(&t, "+ New agent", Btn::Primary, Some(Message::NewAgent)),
-        ]
-        .spacing(SP_3)
-        .align_y(Alignment::Center),
-    )
-    .padding(Padding::from([SP_3, SP_4]));
+        )
+        .push(btn_sm(
+            &t,
+            "⋯",
+            Btn::Ghost,
+            Some(Message::Workflow(WorkflowMsg::ToggleFloorMenu)),
+        ))
+        .push(btn(
+            &t,
+            "+ New agent",
+            Btn::Primary,
+            Some(Message::NewAgent),
+        ));
+
+    let head = container(head_row).padding(Padding::from([SP_3, SP_4]));
+    let wf_banner = workflow_banner(&t, &floor.workflow);
 
     let header = container(
         row![
@@ -241,16 +375,19 @@ fn list_pane(app: &App) -> Element<'_, Message> {
     }
 
     let bg = app.t.bg_surface;
-    container(column![
-        head,
-        header,
-        hline(&app.t),
-        scrollable(rows).height(Length::Fill).width(Length::Fill)
-    ])
-    .style(move |_| fill(bg))
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
+    let mut pane_col = column![head];
+    if let Some(banner) = wf_banner {
+        pane_col = pane_col.push(banner);
+    }
+    pane_col = pane_col
+        .push(header)
+        .push(hline(&app.t))
+        .push(scrollable(rows).height(Length::Fill).width(Length::Fill));
+    container(pane_col)
+        .style(move |_| fill(bg))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }
 
 fn th<'a>(s: &'static str) -> iced::widget::Text<'a> {
@@ -298,6 +435,12 @@ fn group_row<'a>(
             .into(),
         None => c.into(),
     }
+}
+
+/// The duty mark of the meeting assistant (F19, plan 2.14): "meeting assistant" on its row.
+pub fn assist_badge<'a>(t: &Tokens, a: &AgentInfo) -> Option<Element<'a, Message>> {
+    a.assist
+        .then(|| badge(crate::assist::DUTY_WORDS, t.accent, t.accent_weak))
 }
 
 /// Red badge for a start problem (brief unconfirmed, not logged in), else the state badge.
@@ -397,9 +540,12 @@ fn agent_row<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
         _ => ellipsize(&a.role, 40),
     };
     // The name never pushes past its cell: cut at 24 characters here, and the cell clips the rest.
-    let name_line = row![label(ellipsize(&a.name, 24), TS_MD, fg)]
+    let mut name_line = row![label(ellipsize(&a.name, 24), TS_MD, fg)]
         .spacing(SP_2)
         .align_y(Alignment::Center);
+    if let Some(b) = assist_badge(&t, a) {
+        name_line = name_line.push(b);
+    }
     let who = row![
         avatar(&t, a, 26.0),
         container(column![name_line, label(sub, TS_XS, t.text_faint)].spacing(0))
@@ -630,7 +776,10 @@ fn terminal_pane(app: &App) -> Element<'_, Message> {
             .center(Length::Fill)
             .into();
     };
-    if super::popout::is_popped(app, &a.id) {
+    if app
+        .active_floor_id()
+        .is_some_and(|fid| super::popout::is_popped(app, fid, &a.id))
+    {
         return super::popout::popped_panel(app, a);
     }
     let (cols, rows) = app.term_grid;
@@ -639,6 +788,7 @@ fn terminal_pane(app: &App) -> Element<'_, Message> {
         bold(ellipsize(&a.name, 28), TS_SM, t.text),
         state_badge(&t, a),
         super::skip::skip_badge(app, a).unwrap_or_else(|| Space::new().into()),
+        assist_badge(&t, a).unwrap_or_else(|| Space::new().into()),
         container(mono(a.cwd.clone(), TS_XS, t.text_faint))
             .width(Length::Fill)
             .clip(true),
@@ -736,7 +886,10 @@ pub fn terminal_canvas<'a>(app: &'a App, a: &AgentInfo) -> Element<'a, Message> 
     } else {
         "Waiting for the terminal…"
     };
-    let snapshot = app.terms.get(&a.id).filter(|_| !a.is_archived());
+    let snapshot = app
+        .active_floor_id()
+        .and_then(|fid| app.term_snapshot(fid, &a.id))
+        .filter(|_| !a.is_archived());
     let matches = if app.term_find.open && app.selected.as_deref() == Some(a.id.as_str()) {
         snapshot
             .map(|s| crate::term::find_matches(s, &app.term_find.query))
@@ -810,7 +963,10 @@ pub fn terminal_canvas<'a>(app: &'a App, a: &AgentInfo) -> Element<'a, Message> 
 /// type), opened with ▣ on an agent row. Esc or ✕ closes it.
 pub fn drawer<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
     let t = app.t;
-    if super::popout::is_popped(app, &a.id) {
+    if app
+        .active_floor_id()
+        .is_some_and(|fid| super::popout::is_popped(app, fid, &a.id))
+    {
         return super::popout::popped_panel(app, a);
     }
     let (cols, rows) = app.term_grid;
@@ -819,6 +975,7 @@ pub fn drawer<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
         bold(ellipsize(&a.name, 28), TS_SM, t.text),
         state_badge(&t, a),
         super::skip::skip_badge(app, a).unwrap_or_else(|| Space::new().into()),
+        assist_badge(&t, a).unwrap_or_else(|| Space::new().into()),
         container(label("watching live · PTY", TS_XS, t.text_faint))
             .width(Length::Fill)
             .clip(true),
@@ -881,12 +1038,18 @@ pub fn term_foot<'a>(app: &'a App, a: &AgentInfo) -> Element<'a, Message> {
                 TS_XS,
                 t.text_faint
             ),
-            label("Scroll for history", TS_XS, t.text_faint),
+            label(
+                "Scroll for history (Shift+wheel when the CLI uses the mouse)",
+                TS_XS,
+                t.text_faint
+            ),
         ]
-        .spacing(SP_3),
+        .spacing(SP_3)
+        // M21 S5: the hints wrap onto more lines in a narrow pane instead of being clipped.
+        .wrap()
+        .vertical_spacing(2.0),
     )
-    .padding(Padding::from([0.0, SP_3]))
-    .height(Length::Fixed(28.0))
+    .padding(Padding::from([6.0, SP_3]))
     .align_y(Alignment::Center)
     .width(Length::Fill)
     .style(move |_| fill(t.bg_surface))
@@ -913,4 +1076,107 @@ pub fn remove_dialog<'a>(app: &'a App, _id: &'a str, name: &'a str) -> Element<'
     .spacing(SP_2)
     .align_y(Alignment::Center);
     crate::screens::tabs::dialog_frame(&t, "Remove agent", body.into(), foot.into())
+}
+
+fn workflow_banner<'a>(t: &Tokens, wf: &WorkflowSummary) -> Option<Element<'a, Message>> {
+    let t = *t;
+    if !(wf.flagged || (wf.half_covered && wf.has_any_file)) {
+        return None;
+    }
+
+    let mut copy = column![].spacing(2);
+    let mut acts = row![].spacing(SP_2).align_y(Alignment::Center);
+
+    if wf.flagged {
+        copy = copy.push(
+            bold(
+                "No CLAUDE.md or AGENTS.md in this folder. Agents start without project rules.",
+                TS_SM,
+                t.text,
+            )
+            .wrapping(iced::widget::text::Wrapping::Word),
+        );
+        if let Some(parent) = &wf.parent_file {
+            copy = copy.push(
+                label(
+                    format!("A parent folder's file also applies: {}", parent.display()),
+                    TS_XS,
+                    t.text_muted,
+                )
+                .wrapping(iced::widget::text::Wrapping::Word),
+            );
+        }
+        acts = acts
+            .push(btn_sm(
+                &t,
+                "Create workflow",
+                Btn::Primary,
+                Some(Message::Workflow(WorkflowMsg::OpenCreator)),
+            ))
+            .push(btn_sm(
+                &t,
+                "Dismiss",
+                Btn::Ghost,
+                Some(Message::Workflow(WorkflowMsg::DismissFlag(true))),
+            ));
+    } else {
+        let name = wf.primary_name.as_deref().unwrap_or("Workflow file");
+        copy = copy.push(
+            bold(
+                format!("{name} does not reach every agent in this folder."),
+                TS_SM,
+                t.text,
+            )
+            .wrapping(iced::widget::text::Wrapping::Word),
+        );
+        copy = copy.push(super::workflow::reach_strip(&t, &wf.reach));
+        if wf.primary_target != Some(WorkflowTarget::AgentsMd) {
+            acts = acts
+                .push(btn_sm(
+                    &t,
+                    "Create AGENTS.md",
+                    Btn::Primary,
+                    Some(Message::Workflow(WorkflowMsg::OpenTarget(
+                        WorkflowTarget::AgentsMd,
+                    ))),
+                ))
+                .push(btn_sm(
+                    &t,
+                    "Edit",
+                    Btn::Default,
+                    Some(Message::Workflow(WorkflowMsg::OpenScreen)),
+                ));
+        } else {
+            acts = acts.push(btn_sm(
+                &t,
+                "Fix / Edit",
+                Btn::Primary,
+                Some(Message::Workflow(WorkflowMsg::OpenScreen)),
+            ));
+        }
+    }
+
+    let content = row![
+        label("⚑", TS_MD, t.warn).font(UI_BOLD),
+        container(copy).width(Length::Fill),
+        acts.wrap().vertical_spacing(SP_1),
+    ]
+    .spacing(SP_3)
+    .align_y(Alignment::Center)
+    .wrap()
+    .vertical_spacing(SP_2);
+
+    Some(
+        column![
+            container(content)
+                .padding(Padding::from([SP_2, SP_4]))
+                .width(Length::Fill)
+                .style(move |_| fill(t.state_paused_weak)),
+            container(Space::new())
+                .width(Length::Fill)
+                .height(Length::Fixed(1.0))
+                .style(move |_| fill(t.warn)),
+        ]
+        .into(),
+    )
 }

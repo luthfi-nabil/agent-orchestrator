@@ -55,10 +55,14 @@ fn source_of_sender(sender: &str) -> QueueSource {
 
 impl Runtime {
     /// Called when the CLI is (re)started or stopped: an unproven item goes back to the line;
-    /// a brief or clear belongs to the old process and is dropped (a new brief is queued).
+    /// a brief, clear, or meeting update belongs to the old process and is dropped (a new brief is
+    /// queued).
     pub(crate) fn reset_queue_for_start(&mut self) {
         self.in_flight = None;
+        self.carried_turns.clear();
         self.turn_saw_busy = false;
+        self.quiet_turn_open = false;
+        self.open_questions.clear();
         self.last_idle_screen.clear();
         self.last_idle_tail.clear();
         self.queue.items.retain(|i| {
@@ -109,6 +113,8 @@ impl Runtime {
             self.queue.pause(Some(reason.to_owned()));
         }
         // The prompt never started a turn: the agent is idle again, so a retry can be typed.
+        self.turn_saw_busy = false;
+        self.quiet_turn_open = false;
         self.state = am_core::AgentState::Idle;
         if f.kind == QueueKind::Brief {
             self.brief_unconfirmed = true;
@@ -125,7 +131,10 @@ impl Runtime {
     /// the caller files them as handled. Only a proven prompt has a turn to finish.
     pub(crate) fn finish_turn(&mut self) -> Vec<String> {
         if self.in_flight.as_ref().is_some_and(|f| f.proven) {
-            let mut ids = std::mem::take(&mut self.carried_done);
+            let mut ids: Vec<String> = std::mem::take(&mut self.carried_turns)
+                .into_iter()
+                .flat_map(|c| c.message_ids)
+                .collect();
             ids.extend(
                 self.in_flight
                     .take()
@@ -139,6 +148,7 @@ impl Runtime {
     }
 
     /// The turn never reported an end (interrupted): its messages are printed again.
+    #[allow(dead_code)]
     pub(crate) fn finish_turn_interrupted(&mut self) -> Vec<String> {
         self.finish_turn()
     }
@@ -159,6 +169,7 @@ pub(crate) fn kind_name(k: QueueKind) -> &'static str {
         QueueKind::Messages => "messages",
         QueueKind::Clear => "clear",
         QueueKind::Brief => "brief",
+        QueueKind::Meeting => "meeting",
     }
 }
 
@@ -200,6 +211,9 @@ impl Floor {
     pub(crate) fn flush_queues(&mut self) {
         let dirty = std::mem::take(&mut self.qdirty);
         for id in dirty {
+            if self.teardowns.is_tearing_down(&id) {
+                continue;
+            }
             let Some(rt) = self.rts.get(&id) else {
                 continue;
             };
@@ -219,7 +233,7 @@ impl Floor {
 
     /// The agent must exist; archived agents keep a queue too.
     fn queue_target(&mut self, agent: &str) -> bool {
-        if self.registry.get(agent).is_none() {
+        if self.registry.get(agent).is_none() || self.teardowns.is_tearing_down(agent) {
             self.fault(
                 "queue.unknown_agent",
                 None,
@@ -246,6 +260,7 @@ impl Floor {
             return;
         }
         self.add_forced_item(agent, QueueItem::now_prompt(QueueSource::User, text));
+        self.pause_remove(agent, am_core::queue::PauseKind::Cancelled);
     }
 
     /// Put a forced (`delivery: now`) item at the front of an agent's queue.
@@ -272,18 +287,14 @@ impl Floor {
         let rt = self.rts.get_mut(agent).unwrap();
         match rt.queue.cancel(item) {
             Ok(done) => {
-                // A cancelled agent message is kept in `inbox\.cancelled\`; the sender is not told.
-                for mid in &done.message_ids {
-                    {
-                        let res = message::mark_inbox_cancelled(&self.layout, agent, mid);
-                        self.note_err("router.file", None, "file a cancelled inbox message", res)
-                    };
-                    self.index_status(agent, mid, DeliveryStatus::Cancelled);
-                    // The chat post shows each recipient's state: tell the UI (F17.3f).
-                    if let Some(pid) = self.chat.store.find_by_message(mid).map(|p| p.id.clone()) {
-                        self.emit_post(&pid);
-                    }
+                if done.kind == QueueKind::Meeting
+                    && !rt.queue.items.iter().any(|i| i.state == ItemState::Failed)
+                {
+                    rt.queue
+                        .remove_pause(am_core::queue::PauseKind::DeliveryFailed);
                 }
+                // A cancelled agent message is kept in `inbox\.cancelled\`; the sender is not told.
+                self.file_cancelled(agent, &done.message_ids);
                 self.qdirty.insert(agent.to_owned());
                 self.delete_copies(agent, item);
                 // An agent message keeps its copies under its own message id (M6-2).
@@ -396,7 +407,10 @@ impl Floor {
         let ids: Vec<String> = self
             .rts
             .keys()
-            .filter(|id| self.registry.get(id).is_some_and(|r| !r.archived))
+            .filter(|id| {
+                self.registry.get(id).is_some_and(|r| !r.archived)
+                    && !self.teardowns.is_tearing_down(id)
+            })
             .cloned()
             .collect();
         for id in ids {
@@ -551,6 +565,9 @@ impl Floor {
 
     /// Conditions of plan 3.6 for typing the next item.
     fn can_deliver(&self, id: &str) -> bool {
+        if self.cancels.is_pending(id) {
+            return false;
+        }
         let Some(rt) = self.rts.get(id) else {
             return false;
         };
@@ -586,32 +603,48 @@ impl Floor {
                 return false;
             }
         }
-        // F15.3: never type at a permission, trust or sign-in prompt.
+        if self.cancels.has_dirty_input(id) {
+            return false;
+        }
+        if !rt.open_questions.is_empty() {
+            return false;
+        }
+        // F15.3 & AMN-82: never type at a permission, trust, sign-in, or question dialog.
         match self.registry.get(id) {
-            Some(rec) => !self
-                .provider_for(&rec.provider)
-                .at_permission_prompt(&s.text()),
+            Some(rec) => {
+                let provider = self.provider_for(&rec.provider);
+                let screen = s.text();
+                !provider.at_permission_prompt(&screen) && !provider.at_question_dialog(&screen)
+            }
             None => false,
         }
     }
 
+    pub(crate) fn is_question_waiting(&self, id: &str, screen: Option<&str>) -> bool {
+        let (Some(rt), Some(rec)) = (self.rts.get(id), self.registry.get(id)) else {
+            return false;
+        };
+        let provider = self.provider_for(&rec.provider);
+        rt.question_waiting(&*provider, screen)
+    }
+
     /// Type the next item, if the agent is ready for it.
     pub(crate) fn try_deliver(&mut self, id: &str) {
+        if self.teardowns.is_tearing_down(id) {
+            return;
+        }
+        self.refresh_dirty_input(id);
         self.expire_forced(id);
         self.interrupt_for_forced(id);
         if !self.can_deliver(id) {
             return;
         }
         let held = self.constrained_filter(id);
-        let Some(item) = self
-            .rts
-            .get(id)
-            .and_then(|r| {
-                r.queue
-                    .next_deliverable_with(self.cfg.queue_continue_on_failure, |i| held.allows(i))
-                    .cloned()
-            })
-        else {
+        let Some(item) = self.rts.get(id).and_then(|r| {
+            r.queue
+                .next_deliverable_with(self.cfg.queue_continue_on_failure, |i| held.allows(i))
+                .cloned()
+        }) else {
             return;
         };
         let Some(session) = self.rts.get(id).and_then(|r| r.session.clone()) else {
@@ -623,7 +656,7 @@ impl Floor {
             .map(|r| self.provider_for(&r.provider));
 
         let (text, printed): (String, Vec<String>) = match item.kind {
-            QueueKind::Prompt | QueueKind::Brief => {
+            QueueKind::Prompt | QueueKind::Brief | QueueKind::Meeting => {
                 let mut t = item.text.clone().unwrap_or_default();
                 let block = am_core::attachment::prompt_block(&item.attachments);
                 if !block.is_empty() {
@@ -685,9 +718,9 @@ impl Floor {
             &snippet,
         );
         let had_steer_hold_before = crate::provider_screen::has_steer_hold_marker(&pre_screen);
-        let pre_screen_busy = provider
-            .as_ref()
-            .is_some_and(|p| p.screen_state(&pre_screen) == crate::provider_screen::ScreenState::Busy);
+        let pre_screen_busy = provider.as_ref().is_some_and(|p| {
+            p.screen_state(&pre_screen) == crate::provider_screen::ScreenState::Busy
+        });
         // Step 1 only: the paste. Enter follows from `update_runtime` on a later tick (M4), so
         // the engine thread never sleeps and user keys are held until then.
         if let Err(e) = session.inject_begin(&text) {
@@ -731,11 +764,22 @@ impl Floor {
             // A forced prompt typed into a running turn: its messages are filed when that turn
             // ends, together with the new prompt's.
             if let Some(old) = rt.in_flight.take() {
-                rt.carried_done.extend(old.message_ids);
+                if !old.message_ids.is_empty() {
+                    rt.carried_turns.push(crate::runtime::CarriedTurn {
+                        item_id: old.item_id,
+                        source: old.source,
+                        message_ids: old.message_ids,
+                    });
+                }
             }
             rt.interrupt_sent = None;
             // harmless: the item is already gone or in the state wanted
             let _ = rt.queue.mark_delivering(&item.id);
+            if item.kind == QueueKind::Messages {
+                if let Some(qi) = rt.queue.items.iter_mut().find(|i| i.id == item.id) {
+                    qi.message_ids = printed.clone();
+                }
+            }
             rt.last_inject_at = Some(Instant::now());
             rt.in_flight = Some(InFlight {
                 item_id: item.id.clone(),
@@ -852,6 +896,9 @@ impl Floor {
 
     /// For a CLI that cannot take input mid-turn: Esc once, then wait for idle.
     fn interrupt_for_forced(&mut self, id: &str) {
+        if self.cancels.is_pending(id) {
+            return;
+        }
         let Some(rt) = self.rts.get(id) else {
             return;
         };
@@ -863,6 +910,7 @@ impl Floor {
         if !forced
             || rt.state != am_core::AgentState::Active
             || rt.interrupt_sent.is_some()
+            || !rt.open_questions.is_empty()
             || rt.in_flight.as_ref().is_some_and(|f| !f.proven)
         {
             return;
@@ -877,8 +925,10 @@ impl Floor {
         let Some(s) = rt.session.clone() else {
             return;
         };
+        let screen = s.text();
         if s.is_exited()
-            || provider.at_permission_prompt(&s.text())
+            || provider.at_permission_prompt(&screen)
+            || provider.at_question_dialog(&screen)
             || s.since_user_input()
                 .is_some_and(|d| d < self.cfg.typing_guard)
         {

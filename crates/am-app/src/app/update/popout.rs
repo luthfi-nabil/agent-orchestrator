@@ -13,17 +13,34 @@ impl App {
     pub(crate) fn update_popout(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::WindowResizedIn(id, size) => {
+                if self.overlay.win == Some(id) {
+                    return self.update_overlay(crate::overlay::OverlayMsg::Resized(id, size));
+                }
                 if self.main_win.is_none_or(|m| m == id) {
                     return self.update_main(Message::WindowResized(size));
                 }
             }
             Message::WindowFocusIn(id, on) => {
-                if self.main_win.is_none_or(|m| m == id) {
+                if on {
+                    self.focused_win = Some(id);
+                } else if self.focused_win == Some(id) {
+                    self.focused_win = None;
+                }
+                if !on {
+                    self.voice_stop_if_win(Some(id));
+                }
+                if self.overlay.win == Some(id) {
+                    return Task::none();
+                }
+                if self.is_main_win(id) {
                     return self.update_main(Message::WindowFocus(on));
                 }
             }
             Message::UsageOpen => return self.usage_open(),
             Message::UsageClose => return self.usage_close(),
+            Message::MainOpened => return self.app_handle_task(crate::appcapture::AppWin::Main),
+            Message::PopOpened => return self.app_handle_task(crate::appcapture::AppWin::Pop),
+            Message::AppHandle(which, h) => return self.app_handle(which, h),
             Message::UsageOpened => {}
             Message::ComposerResizeStart => {
                 let start = self.composer_h.unwrap_or_else(|| self.composer_auto_h());
@@ -36,11 +53,20 @@ impl App {
                 self.save_composer_h();
             }
             Message::CloseRequested(id) => {
+                // The suggestions window goes first: closing it only returns to the panel (F19.4f).
+                if self.overlay.win == Some(id) {
+                    return self.overlay_close();
+                }
                 if self.usage_win == Some(id) {
                     return self.usage_close();
                 }
                 if self.popout.as_ref().is_some_and(|p| p.win == id) {
                     return self.dock_back();
+                }
+                // Any other window (the suggestions window, M11-F05) closes alone; only the main
+                // window asks to quit (a running recording asks first, M10-F03).
+                if self.main_win.is_some_and(|m| m != id) {
+                    return iced::window::close(id);
                 }
                 return self.update_main(Message::Media(crate::media::MediaMsg::QuitRequested));
             }
@@ -56,11 +82,17 @@ impl App {
                     }
                 }
             }
-            Message::TermPopOut(agent) => return self.pop_out(agent),
+            Message::TermPopOut(agent) => {
+                if let Some(floor) = self.active_floor_id() {
+                    return self.pop_out(floor, agent);
+                }
+            }
             Message::TermDockBack => return self.dock_back(),
             Message::PopKey(bytes) => {
-                if let Some(p) = self.popout.as_ref().map(|p| p.agent.clone()) {
-                    self.term_input(p, bytes);
+                if let Some((floor, agent)) =
+                    self.popout.as_ref().map(|p| (p.floor, p.agent.clone()))
+                {
+                    self.backend.term_input(floor, &agent, bytes);
                 }
             }
             Message::PopFocus(f) => {
@@ -71,14 +103,17 @@ impl App {
             Message::PopResized { cols, rows } => {
                 if let Some(p) = &mut self.popout {
                     p.grid = (cols, rows);
-                    let agent = p.agent.clone();
-                    self.term_resize(agent, cols, rows);
+                    let (floor, agent) = (p.floor, p.agent.clone());
+                    self.backend.term_resize(floor, &agent, cols, rows);
                 }
             }
             Message::PopPaste => return iced::clipboard::read().map(Message::PopPasteText),
             Message::PopPasteText(Some(s)) => {
-                if let Some(p) = self.popout.as_ref().map(|p| p.agent.clone()) {
-                    self.term_input(p, term::paste_bytes(&s));
+                if let Some((floor, agent)) =
+                    self.popout.as_ref().map(|p| (p.floor, p.agent.clone()))
+                {
+                    self.backend
+                        .term_input(floor, &agent, term::paste_bytes(&s));
                 }
             }
             _ => {}
@@ -151,15 +186,22 @@ impl App {
         }
     }
 
-    /// Open the terminal window for `agent` (or switch the open one to it).
-    fn pop_out(&mut self, agent: String) -> Task<Message> {
-        let Some(floor) = self.active_floor_id() else {
-            return Task::none();
-        };
-        if self.drawer.as_deref() == Some(agent.as_str()) {
-            self.drawer = None;
+    /// Open the terminal window for `agent` on `floor` (or switch the open one to it).
+    pub(crate) fn pop_out(&mut self, floor: FloorId, agent: String) -> Task<Message> {
+        if Some(floor) == self.active_floor_id() {
+            if self.drawer.as_deref() == Some(agent.as_str()) {
+                self.drawer = None;
+            }
+            self.term_focused = false;
         }
-        self.term_focused = false;
+        if let Some(prev_floor) = self
+            .popout
+            .as_ref()
+            .filter(|p| p.floor != floor)
+            .map(|p| p.floor)
+        {
+            self.backend.watch_terminal_extra(prev_floor, None);
+        }
         self.backend
             .watch_terminal_extra(floor, Some(agent.clone()));
         if let Some(p) = &mut self.popout {
@@ -168,11 +210,15 @@ impl App {
             p.floor = floor;
             return Task::none();
         }
+        // S12: while the app is hidden from screen sharing, the window opens hidden and is shown
+        // only after its handle has come and the switch is applied (`app_handle`).
+        let hidden = self.app_capture_wanted();
         let (win, open) = window::open(window::Settings {
             size: iced::Size::new(960.0, 640.0),
             min_size: Some(iced::Size::new(520.0, 360.0)),
             icon: crate::window_icon(),
             exit_on_close_request: false,
+            visible: !hidden,
             ..Default::default()
         });
         self.popout = Some(PopOut {
@@ -181,6 +227,7 @@ impl App {
             agent,
             grid: self.term_grid,
             focused: true,
+            shown: !hidden,
         });
         open.map(|_| Message::PopOpened)
     }
@@ -190,6 +237,7 @@ impl App {
         let Some(p) = self.popout.take() else {
             return Task::none();
         };
+        self.app_capture_pop_closed();
         self.backend.watch_terminal_extra(p.floor, None);
         if Some(p.floor) == self.active_floor_id() && self.selected.as_deref() == Some(&p.agent) {
             let (cols, rows) = self.term_grid;
@@ -198,12 +246,14 @@ impl App {
         window::close(p.win)
     }
 
-    /// After every update: the window follows its floor. Another tab in front, or an agent that
-    /// is gone, docks the terminal back.
+    /// After every update: the window follows its floor. Another tab in front (when not in a
+    /// moved window), or an agent that is gone, docks the terminal back.
     pub(crate) fn popout_sync(&mut self) -> Option<Task<Message>> {
         let p = self.popout.as_ref()?;
-        let gone = self.active_floor_id() != Some(p.floor)
-            || (self.floor.is_some() && self.agent(&p.agent).is_none());
-        gone.then(|| self.dock_back())
+        let visible = self.is_floor_visible_without_popout(p.floor);
+        let agent_gone = self
+            .floor_snapshot_by_id(p.floor)
+            .is_some_and(|f| !f.agents.iter().any(|a| a.id == p.agent));
+        (!visible || agent_gone).then(|| self.dock_back())
     }
 }

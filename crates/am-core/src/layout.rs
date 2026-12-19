@@ -334,8 +334,12 @@ mod tests {
         assert!(l.spawn_requests_done().ends_with("spawn-requests/.done"));
         assert!(l.chat_posts().ends_with(".agentmonitor/chat/posts.jsonl"));
         assert!(l.chat_state().ends_with("chat/state.json"));
-        assert!(l.chat_prompt_history().ends_with("chat/prompt-history.json"));
-        assert!(a.prompt_history().ends_with("agents/lead/prompt-history.json"));
+        assert!(l
+            .chat_prompt_history()
+            .ends_with("chat/prompt-history.json"));
+        assert!(a
+            .prompt_history()
+            .ends_with("agents/lead/prompt-history.json"));
         assert!(l.chat_attachments("p1").ends_with("chat/attachments/p1"));
         assert!(l
             .automations_copy()

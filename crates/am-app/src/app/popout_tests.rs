@@ -56,8 +56,34 @@ fn pop_out_opens_one_window_and_dock_back_closes_it() {
     assert!(app.popout.is_none());
 }
 
+/// S12: with the app hidden from screen sharing during a Realtime meeting, the terminal window
+/// opens hidden; the handle then applies the switch and shows it. With the switch off it shows
+/// at once.
+#[test]
+fn s12_the_terminal_window_opens_hidden_while_the_app_is_hidden_from_capture() {
+    let mut app = app_with_floor();
+    let a = first_agent(&app);
+    app.media.assist = crate::assist::AssistPanel::begin(true);
+    app.media.data.recording = Some(crate::media::RecInfo::new("x", "Weekly", 30));
+    app.media.data.settings.assist.hide_app_from_capture = true;
+    assert!(app.app_capture_wanted());
+    let _ = app.update(Message::TermPopOut(a.clone()));
+    assert!(
+        !app.popout.as_ref().expect("opened").shown,
+        "hidden until the handle has come"
+    );
+    let _ = app.update(Message::AppHandle(crate::appcapture::AppWin::Pop, 0));
+    assert!(app.popout.as_ref().unwrap().shown, "shown after the handle");
+    let _ = app.update(Message::TermDockBack);
+    // switch off: shown at once
+    app.media.data.settings.assist.hide_app_from_capture = false;
+    let _ = app.update(Message::TermPopOut(a));
+    assert!(app.popout.as_ref().unwrap().shown);
+}
+
 fn screens_popped(app: &App, agent: &str) -> bool {
-    crate::screens::popout::is_popped(app, agent)
+    app.active_floor_id()
+        .is_some_and(|fid| crate::screens::popout::is_popped(app, fid, agent))
 }
 
 #[test]

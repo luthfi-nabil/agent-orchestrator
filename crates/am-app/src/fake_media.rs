@@ -20,6 +20,7 @@ pub struct DemoMedia {
     opened: Option<(FloorId, String)>,
     last_floor: FloorId,
     voice: Option<DemoVoice>,
+    pub assist: crate::fake_assist::DemoAssist,
 }
 
 /// One voice input in the demo: recording, then (optionally) loading the model, then transcribing.
@@ -247,6 +248,7 @@ impl DemoMedia {
             opened: None,
             last_floor: 1,
             voice: None,
+            assist: Default::default(),
         };
         me.scenario(
             &std::env::var("AM_DEMO_MEDIA").unwrap_or_default(),
@@ -339,6 +341,9 @@ impl DemoMedia {
         if let Some(evs) = self.handle_voice(cmd) {
             return evs;
         }
+        if let Some(evs) = self.assist.handle(cmd) {
+            return evs;
+        }
         if let Some(evs) = self.handle_meeting(floor, cmd) {
             return evs;
         }
@@ -397,7 +402,14 @@ impl DemoMedia {
                 mode,
                 source,
                 notes,
-            } => self.start(floor, title, *mode, source.clone(), *notes),
+                assist,
+                assistant,
+            } => {
+                self.assist.start(*assist, assistant);
+                let mut out = self.start(floor, title, *mode, source.clone(), *notes);
+                out.extend(self.assist.begin());
+                out
+            }
             MediaCmd::MeetingStop => self.stop(floor),
             MediaCmd::MeetingMute(on) => match &mut self.data.recording {
                 Some(r) => {
@@ -472,6 +484,7 @@ impl DemoMedia {
     pub fn floor_closed(&mut self, floor: FloorId) -> Vec<MediaEvent> {
         if self.data.recording.as_ref().and_then(|r| r.floor) == Some(floor) {
             self.data.recording = None;
+            self.assist.stop();
             return vec![MediaEvent::Recording(None)];
         }
         Vec::new()
@@ -481,6 +494,7 @@ impl DemoMedia {
         let Some(r) = self.data.recording.take() else {
             return Vec::new();
         };
+        self.assist.stop();
         if let Some(m) = self.meetings.first_mut() {
             m.seconds = r.seconds;
             m.state = MeetingState::Done;
@@ -528,6 +542,9 @@ impl DemoMedia {
         out.extend(self.voice_poll());
         if self.tick % SECOND_TICKS == 0 {
             out.extend(self.step_second());
+            if self.data.recording.is_some() {
+                out.extend(self.assist.second());
+            }
             if let Some(r) = &mut self.data.recording {
                 r.seconds += 1;
                 let rec = r.clone();

@@ -134,9 +134,47 @@ pub struct MeetingDetail {
     pub lines: Vec<TrLine>,
     pub total_lines: u32,
     pub dropped: u32,
+    /// The meeting was a Realtime one (it has a `live` block); its page has the Suggestions tab
+    /// even when the assistant had nothing to say.
+    pub realtime: bool,
+    /// The last topic line of the assistant.
+    pub topic: Option<String>,
+    /// Every suggestion of the meeting in arrival order, dismissed ones too (F19.5b).
+    pub suggestions: Vec<PastSug>,
+}
+
+/// One suggestion on the page of a past meeting (plan-m11.md 2.7, 2.11).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PastSug {
+    pub seq: u32,
+    /// Seconds from the start of the recording when it arrived.
+    pub t: u32,
+    /// Where "Show in the transcript" jumps: the start of the speech it reacted to.
+    pub jump: u32,
+    pub kind: crate::assist::SuggestionKind,
+    pub text: String,
+    pub cards: Vec<String>,
+    pub quote: String,
+    pub pinned: bool,
+    pub dismissed: bool,
 }
 
 impl MeetingDetail {
+    /// The suggestions the user pinned, for "Kept from the live suggestions".
+    pub fn pinned(&self) -> Vec<&PastSug> {
+        self.suggestions.iter().filter(|s| s.pinned).collect()
+    }
+
+    /// The Suggestions tab exists for a Realtime meeting (or any meeting that has suggestions)
+    /// once the recording is over.
+    pub fn has_suggestions_tab(&self) -> bool {
+        (self.realtime || !self.suggestions.is_empty())
+            && !matches!(
+                self.row.state,
+                MeetingState::Recording | MeetingState::Finishing
+            )
+    }
+
     pub fn has_notes(&self) -> bool {
         self.row.state == MeetingState::Done && self.row.notes == NotesMark::Done
     }
@@ -160,6 +198,9 @@ impl MeetingDetail {
         }
         if self.has_notes() {
             v.push(MTab::Notes);
+        }
+        if self.has_suggestions_tab() {
+            v.push(MTab::Suggestions);
         }
         v
     }
@@ -189,6 +230,8 @@ pub enum MTab {
     Summary,
     Transcript,
     Notes,
+    /// Realtime meetings only (milestone 11).
+    Suggestions,
 }
 
 impl MTab {
@@ -197,6 +240,7 @@ impl MTab {
             Self::Summary => "Summary",
             Self::Transcript => "Transcript",
             Self::Notes => "Notes",
+            Self::Suggestions => "Suggestions",
         }
     }
 }

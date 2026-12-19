@@ -59,7 +59,12 @@ impl Floor {
             return;
         }
         let agent = (target != CHAT_TARGET).then_some(target);
-        if self.note_err("floor.file_write", agent, "save prompt history", h.save(&path)) {
+        if self.note_err(
+            "floor.file_write",
+            agent,
+            "save prompt history",
+            h.save(&path),
+        ) {
             self.emit(EngineEvent::PromptHistory {
                 target: target.to_owned(),
                 entries: h.entries,

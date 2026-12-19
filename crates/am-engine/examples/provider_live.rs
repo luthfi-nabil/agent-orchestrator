@@ -53,6 +53,7 @@ fn main() {
         command: None,
         allow_api_keys: false,
         skip_permissions: None,
+        duty: String::new(),
         created_at: String::new(),
     };
     let code = new_code();

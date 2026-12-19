@@ -14,7 +14,7 @@ use am_term::{PtySession, SpawnConfig, TermEvent};
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{channel, TryRecvError};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -272,6 +272,7 @@ impl Floor {
             cwd: self.layout.floor().to_path_buf(),
             provider: canon.clone(),
             model: String::new(),
+            duty: String::new(),
             role: "Brief delivery test".into(),
             goal: "Answer with the code from your brief, then wait.".into(),
             permission_mode: PermissionMode::Ask,
@@ -365,9 +366,11 @@ impl Floor {
         let mut plan: Option<BriefPlan> = None;
         let mut at_launch = false;
         if !resume {
+            self.scan_workflow(false);
+            let wf = self.workflow_path_for_agent(&rec);
             let body = boot
                 .clone()
-                .unwrap_or_else(|| protocol::start_prompt(&self.layout, &rec));
+                .unwrap_or_else(|| protocol::start_prompt(&self.layout, &rec, wf.as_deref()));
             match brief::prepare(&self.layout, id, &body, &brief::new_code()) {
                 Ok(p) => plan = Some(p),
                 Err(e) => self.fault(
@@ -458,11 +461,8 @@ impl Floor {
         } else {
             spec.env_remove.clone()
         };
-        sc.env.retain(|(k, _)| {
-            !sc.env_remove
-                .iter()
-                .any(|r| r.eq_ignore_ascii_case(k))
-        });
+        sc.env
+            .retain(|(k, _)| !sc.env_remove.iter().any(|r| r.eq_ignore_ascii_case(k)));
         sc.rows = self.cfg.term_rows;
         sc.cols = self.cfg.term_cols;
         sc.notify = Some(Arc::new(move |e| {
@@ -546,28 +546,81 @@ impl Floor {
     }
 
     pub(crate) fn stop_session(&mut self, id: &str) {
+        let _ = self.stop_session_inner(id, false);
+    }
+
+    /// Stop the session for non-blocking temp teardown: kills the process tree on a short-lived
+    /// thread so the engine thread never blocks inside [`PtySession::kill`].
+    pub(crate) fn stop_session_for_teardown(
+        &mut self,
+        id: &str,
+    ) -> (Option<Arc<PtySession>>, Option<Receiver<()>>) {
+        self.stop_session_inner(id, true)
+    }
+
+    fn stop_session_inner(
+        &mut self,
+        id: &str,
+        kill_async: bool,
+    ) -> (Option<Arc<PtySession>>, Option<Receiver<()>>) {
         self.login_pending.retain(|p| p.id != id);
+        self.cancels.pending.remove(id);
+        self.cancels.dirty_input.remove(id);
+        let mut close_turn = false;
+        let mut log_exit = false;
+        let mut killed: (Option<Arc<PtySession>>, Option<Receiver<()>>) = (None, None);
         if let Some(rt) = self.rts.get_mut(id) {
-            let mut log_exit = false;
             if let Some(s) = rt.session.take() {
-                s.kill();
+                if kill_async {
+                    let rx = if s.is_exited() {
+                        None
+                    } else {
+                        let (tx, rx) = channel();
+                        let s_kill = s.clone();
+                        std::thread::spawn(move || {
+                            s_kill.kill();
+                            // harmless: receiver may have timed out or been dropped on close
+                            let _ = tx.send(());
+                        });
+                        Some(rx)
+                    };
+                    killed = (Some(s), rx);
+                } else {
+                    s.kill();
+                }
                 if !rt.exit_logged {
                     rt.exit_logged = true;
                     log_exit = true;
                 }
             }
+            close_turn = log_exit || rt.quiet_turn_open || rt.state == AgentState::Active;
             rt.reset_queue_for_start();
             rt.state = AgentState::Idle;
-            self.qdirty.insert(id.to_owned());
-            if log_exit {
-                self.log(
-                    EventKind::Exit,
-                    Some(id),
-                    json!({ "code": null, "stopped_by": "app" }),
-                );
+            if kill_async {
+                self.qdirty.remove(id);
+            } else {
+                self.qdirty.insert(id.to_owned());
             }
         }
+        if close_turn {
+            let outcome = crate::runtime::TurnOutcome {
+                edges: vec![crate::runtime::TurnEdge::End {
+                    at: now_iso(),
+                    end: "exit",
+                }],
+                ..Default::default()
+            };
+            self.activity_observe(id, &outcome);
+        }
+        if log_exit {
+            self.log(
+                EventKind::Exit,
+                Some(id),
+                json!({ "code": null, "stopped_by": "app" }),
+            );
+        }
         self.terminals.lock().unwrap().remove(id);
+        killed
     }
 }
 
@@ -595,6 +648,8 @@ pub(crate) fn open_login_terminal(command: &str) -> Result<(), String> {
 fn login_terminal_command(command: &str) -> std::process::Command {
     use std::os::windows::process::CommandExt;
     let mut c = std::process::Command::new("cmd");
+    c.stdin(std::process::Stdio::null());
+    crate::hide_console(&mut c);
     // `start` opens a new console window; `/k` keeps it open after the login ends.
     c.raw_arg(format!("/c start \"Log in\" cmd /k {command}"));
     c
@@ -618,5 +673,29 @@ pub(crate) fn login_result(provider: &str, st: &LoginState) -> LoginResult {
         provider: provider.to_owned(),
         status,
         detail,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::login_terminal_command;
+
+    #[test]
+    fn login_terminal_command_wraps_expected_shell() {
+        let cmd = login_terminal_command("claude login");
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        if cfg!(windows) {
+            assert_eq!(cmd.get_program().to_string_lossy(), "cmd");
+            assert_eq!(args, vec!["/c start \"Log in\" cmd /k claude login"]);
+        } else {
+            assert_eq!(cmd.get_program().to_string_lossy(), "x-terminal-emulator");
+            assert_eq!(
+                args,
+                vec!["-e", "sh", "-c", "claude login; exec \"$SHELL\""]
+            );
+        }
     }
 }

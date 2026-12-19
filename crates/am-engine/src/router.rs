@@ -34,9 +34,12 @@ impl Floor {
     pub(crate) fn route_outboxes(&mut self) {
         let senders: Vec<String> = self.registry.agents.iter().map(|a| a.id.clone()).collect();
         for sender in senders {
+            if self.teardowns.is_tearing_down(&sender) {
+                continue;
+            }
             for path in message::pending_outbox(&self.layout, &sender) {
-                if self.registry.get(&sender).is_none() {
-                    break; // a temp torn down by its own `done`
+                if self.registry.get(&sender).is_none() || self.teardowns.is_tearing_down(&sender) {
+                    break; // a temp tearing down / torn down by its own `done`
                 }
                 self.route_file(&sender, &path);
             }
@@ -47,9 +50,18 @@ impl Floor {
         if self.composer.route_pending(path) {
             return; // its attachments are being copied
         }
+        // S2: the assistant's file is measured before it is read.
+        if self.assist_outbox_too_large(sender, path) {
+            return;
+        }
         let Ok(text) = std::fs::read_to_string(path) else {
             return;
         };
+        // The meeting assistant's answers (and anything it should not send) are taken in or
+        // refused by `assist_intake.rs`; they have no subject, so they must not reach `parse`.
+        if self.assist_intake_route(sender, path, &text) {
+            return;
+        }
         let draft = match MessageDraft::parse(&text) {
             Ok(d) => d,
             Err(e) => {
@@ -73,19 +85,19 @@ impl Floor {
                     return;
                 }
             };
-            let mut draft = draft;
             if is_temp_done {
-                let note = self.finish_temp_process(sender);
-                draft.body = format!(
-                    "{}
-
----
-[Agent Monitor] {}",
-                    draft.body.trim_end(),
-                    note
+                self.teardown_start(
+                    sender,
+                    "done",
+                    crate::teardown::TeardownOnDone::DoneToChat {
+                        path: path.to_path_buf(),
+                        draft,
+                        hops,
+                    },
                 );
+                return;
             }
-            self.chat_from_agent(sender, path, draft, hops, is_temp_done);
+            self.chat_from_agent(sender, path, draft, hops, false);
             return;
         }
 
@@ -115,18 +127,26 @@ impl Floor {
             }
         };
 
-        let mut draft = draft;
-        if is_temp_done {
-            let note = self.finish_temp_process(sender);
-            draft.body = format!("{}\n\n---\n[Agent Monitor] {}", draft.body.trim_end(), note);
-        }
-
         // The id comes from the outbox file, so a restart that finds the same file again derives
         // the same ids and does not deliver twice (H3a).
         let msg_ids: Vec<String> = recipients
             .iter()
             .map(|rcpt| derived_message_id(sender, path, rcpt))
             .collect();
+        if is_temp_done {
+            self.teardown_start(
+                sender,
+                "done",
+                crate::teardown::TeardownOnDone::DoneToAgents {
+                    path: path.to_path_buf(),
+                    draft,
+                    recipients,
+                    msg_ids,
+                    hops,
+                },
+            );
+            return;
+        }
         let route = PendingRoute {
             sender: sender.to_owned(),
             path: path.to_path_buf(),
@@ -134,13 +154,63 @@ impl Floor {
             recipients,
             msg_ids,
             hops,
-            is_temp_done,
+            is_temp_done: false,
         };
         if route.draft.attachments.is_empty() {
             self.finish_route(route, None);
         } else {
             let refs = route.draft.attachments.clone();
             // The outbox file stays until the copies are done; a refusal moves it to `.failed`.
+            self.start_route_copies(route, &refs);
+        }
+    }
+
+    /// Deliver a temp's deferred `done` message after its process and worktree have been torn down.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn deliver_teardown_agents(
+        &mut self,
+        sender: &str,
+        path: PathBuf,
+        mut draft: MessageDraft,
+        recipients: Vec<String>,
+        msg_ids: Vec<String>,
+        hops: u32,
+        note: &str,
+    ) {
+        draft.body = format!("{}\n\n---\n[Agent Monitor] {}", draft.body.trim_end(), note);
+        let mut live_recipients = Vec::new();
+        let mut live_ids = Vec::new();
+        for (rcpt, mid) in recipients.into_iter().zip(msg_ids) {
+            if self.registry.get(&rcpt).is_some_and(|a| !a.archived)
+                && !self.teardowns.is_tearing_down(&rcpt)
+            {
+                live_recipients.push(rcpt);
+                live_ids.push(mid);
+            }
+        }
+        if live_recipients.is_empty() && self.registry.get(LEAD_ID).is_some() {
+            let mid = derived_message_id(sender, &path, LEAD_ID);
+            live_recipients.push(LEAD_ID.to_owned());
+            live_ids.push(mid);
+        }
+        if live_recipients.is_empty() {
+            self.fail_quiet(sender, &path, "no recipient available");
+            self.teardown_delivery_finished(sender);
+            return;
+        }
+        let route = PendingRoute {
+            sender: sender.to_owned(),
+            path,
+            draft,
+            recipients: live_recipients,
+            msg_ids: live_ids,
+            hops,
+            is_temp_done: true,
+        };
+        if route.draft.attachments.is_empty() {
+            self.finish_route(route, None);
+        } else {
+            let refs = route.draft.attachments.clone();
             self.start_route_copies(route, &refs);
         }
     }
@@ -169,7 +239,7 @@ impl Floor {
             self.fail(&route.sender, &route.path, reason);
         }
         if route.is_temp_done {
-            self.remove_temp(&route.sender, "done");
+            self.teardown_delivery_finished(&route.sender);
         }
     }
 
@@ -230,7 +300,7 @@ impl Floor {
             // L1: the temp is ended either way, so a failed delivery cannot keep a dead temp
             // counted against the cap.
             if is_temp_done {
-                self.remove_temp(sender, "done");
+                self.teardown_delivery_finished(sender);
             }
             return;
         };
@@ -261,7 +331,7 @@ impl Floor {
             draft.in_reply_to.as_deref(),
         );
         if is_temp_done {
-            self.remove_temp(sender, "done");
+            self.teardown_delivery_finished(sender);
         }
     }
 
@@ -358,7 +428,7 @@ Reason: {reason}
                 .registry
                 .agents
                 .iter()
-                .filter(|a| !a.archived && a.id != sender)
+                .filter(|a| !a.archived && a.id != sender && !self.teardowns.is_tearing_down(&a.id))
                 .map(|a| a.id.clone())
                 .collect();
             return if all.is_empty() {
@@ -389,6 +459,9 @@ Reason: {reason}
         match self.registry.get(&id) {
             None => Err(format!("unknown recipient `{t}`")),
             Some(a) if a.archived => Err(format!("recipient `{id}` is archived")),
+            Some(a) if self.teardowns.is_tearing_down(&a.id) => {
+                Err(format!("recipient `{id}` is tearing down"))
+            }
             Some(_) if id == sender => Err("cannot send a message to yourself".into()),
             Some(_) => Ok(vec![id]),
         }
@@ -504,9 +577,13 @@ mod advice_tests {
     #[test]
     fn advice_is_tailored_by_failure_kind() {
         assert!(bounce_advice("bad message JSON: x").contains("escape backslashes"));
-        let full = bounce_advice("the queue of `a` is full (100 items); the message was not delivered");
+        let full =
+            bounce_advice("the queue of `a` is full (100 items); the message was not delivered");
         assert!(full.contains("Do NOT resend") && !full.contains("escape backslashes"));
-        assert!(bounce_advice("hop limit 8 reached: this reply chain is too long").contains("without `in_reply_to`"));
+        assert!(
+            bounce_advice("hop limit 8 reached: this reply chain is too long")
+                .contains("without `in_reply_to`")
+        );
         assert!(bounce_advice("unknown recipient `x`").contains("Fix the reported problem"));
     }
 }

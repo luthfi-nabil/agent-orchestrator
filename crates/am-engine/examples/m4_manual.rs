@@ -54,6 +54,7 @@ fn main() {
         command: None,
         allow_api_keys: false,
         skip_permissions: Some(true),
+        duty: String::new(),
         fixed_id: None,
     }));
     let st = |v: &Option<FloorView>| {

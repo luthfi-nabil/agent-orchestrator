@@ -728,3 +728,132 @@ fn held_request_can_be_started_or_discarded_by_the_user() {
         "the switch itself is unchanged"
     );
 }
+
+#[test]
+fn nonblocking_temp_teardown_does_not_stall_other_agents_and_completes_worktree() {
+    let repo = tmp("repo-nonblock");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    std::fs::write(repo.join("a.txt"), "base").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+    );
+
+    let p = project();
+    let mut r = Rig::open(&p);
+    r.wait("lead", |r| {
+        r.view()
+            .agents
+            .iter()
+            .any(|a| a.record.id == "lead" && a.running)
+    });
+
+    // 1. StopTemp on a running PTY temp with a worktree must not stall the engine thread from
+    //    processing a subsequent BoardCreate command.
+    write_request(
+        &p.join(".agentmonitor").join("spawn-requests"),
+        "wt-stop",
+        &repo,
+        "stop obj",
+        true,
+    );
+    r.wait("wt-stop running", |r| {
+        r.view()
+            .agents
+            .iter()
+            .any(|a| a.record.id == "wt-stop" && a.running)
+    });
+    r.events.clear();
+    r.h.send(EngineCommand::StopTemp("wt-stop".into()));
+    let cmd_sent = Instant::now();
+    r.h.send(EngineCommand::BoardCreate {
+        title: "responsive during stop".into(),
+        status: am_core::board::Status::Todo,
+        assignee: Some("lead".into()),
+        priority: Some(1),
+        deps: vec![],
+    });
+    r.wait("board card created quickly while wt-stop tears down", |r| {
+        r.drain();
+        r.events.iter().any(|e| {
+            matches!(
+                e,
+                EngineEvent::Board(b) if b.cards.iter().any(|c| c.title == "responsive during stop")
+            )
+        })
+    });
+    let round_trip = cmd_sent.elapsed();
+    assert!(
+        round_trip < Duration::from_millis(200),
+        "StopTemp blocked engine thread: BoardCreate round-trip took {round_trip:?}"
+    );
+    r.wait("wt-stop torn down", |r| {
+        r.view().agents.iter().all(|a| a.record.id != "wt-stop")
+    });
+    assert!(!r.agent_dir("wt-stop").exists());
+    assert!(!p.join(".agentmonitor/worktrees/wt-stop").exists());
+    r.wait("lead received stopped note", |r| {
+        r.h.messages("lead").iter().any(|m| {
+            m.message
+                .subject
+                .contains("wt-stop was stopped by the user")
+        })
+    });
+
+    // 2. Temp act='done' with a worktree change completes cleanly and appends branch note.
+    write_request(
+        &p.join(".agentmonitor").join("spawn-requests"),
+        "wt-done",
+        &repo,
+        "done obj",
+        true,
+    );
+    r.wait("wt-done running", |r| {
+        r.view()
+            .agents
+            .iter()
+            .any(|a| a.record.id == "wt-done" && a.running)
+    });
+    let wt_cwd = r
+        .view()
+        .agents
+        .iter()
+        .find(|a| a.record.id == "wt-done")
+        .unwrap()
+        .record
+        .cwd
+        .clone();
+    std::fs::write(wt_cwd.join("out.txt"), "finished").unwrap();
+    r.send_file(
+        "wt-done",
+        "done.json",
+        serde_json::json!({"to":"lead","act":"done","subject":"wt-done-report","body":"completed"}),
+    );
+    r.wait("wt-done torn down", |r| {
+        r.view().agents.iter().all(|a| a.record.id != "wt-done")
+    });
+    assert!(!r.agent_dir("wt-done").exists());
+    assert!(!p.join(".agentmonitor/worktrees/wt-done").exists());
+    let inbox: Vec<_> = message::list_inbox(r.h.layout(), "lead")
+        .unwrap()
+        .into_iter()
+        .chain(message::list_inbox_done(r.h.layout(), "lead").unwrap())
+        .collect();
+    let rep = inbox
+        .iter()
+        .find(|m| m.subject == "wt-done-report")
+        .expect("done report delivered");
+    assert!(rep.body.contains("completed"));
+    assert!(rep.body.contains("temp/wt-done"), "{}", rep.body);
+}

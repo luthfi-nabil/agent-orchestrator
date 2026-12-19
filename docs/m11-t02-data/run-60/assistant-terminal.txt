@@ -1,0 +1,31 @@
+[at 3693 s]
+❯ Meeting update 59:51 to 1:00:02
+  You: Who is working on the onboarding tour right now?
+  Others: Let us review the password reset email again.
+
+● Write(.agentmonitor\agents\meeting-assistant\outbox\2026-12-17_onboarding-reset-18.json)
+  ⎿  Wrote 1 line to
+     .agentmonitor\agents\meeting-assistant\outbox\2026-12-17_onboarding-reset-18.json
+      1 {"to":"meeting","act":"inform","work":"2026-12-17_11-18_m11-t02","topic":"Who works o
+        n the onboarding tour; reviewing the password reset email.","suggestions":[{"kind":"a
+        nswer","text":"Onboarding tour (AMN-11) is in progress, assigned to lead. It is the l
+        ast card still in doing, since billing webhooks (AMN-14) are done.","cards":["AMN-11"
+        ,"AMN-14"],"agents":["lead"],"quote":"Who is working on the onboarding tour right now
+        ?"},{"kind":"info","text":"Password reset email (AMN-4) is already shipped, with the
+        final wording approved by you. A new review is only needed if you want to change the
+        wording.","cards":["AMN-4"],"quote":"review the password reset email again"}]}
+
+● I wrote two suggestions to the outbox.
+
+  - Onboarding tour: AMN-11 is in progress and assigned to lead. It's the last card still in doing,
+    since billing webhooks (AMN-14) are done.
+  - Password reset email: AMN-4 is already shipped, with wording you approved. A new review is only
+    needed if you want to change the wording.
+
+✻ Churned for 4s · done 12:18 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  agent-monitor
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

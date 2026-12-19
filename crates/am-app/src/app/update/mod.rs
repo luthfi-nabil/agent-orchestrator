@@ -1,6 +1,7 @@
 //! `App::update` split by area (architecture review item 3, M6-F00). Each file holds the arms for one area.
 
 mod activity;
+mod assist;
 mod automations;
 mod board;
 mod chat;
@@ -22,3 +23,4 @@ mod terminal;
 mod tick;
 mod voice;
 mod window;
+mod workflow;

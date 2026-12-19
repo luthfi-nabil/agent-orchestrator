@@ -11,6 +11,8 @@
 mod activity;
 mod activity_map;
 mod app;
+mod appcapture;
+mod assist;
 mod attach;
 mod auto_map;
 mod automations;
@@ -23,16 +25,19 @@ mod composer_map;
 mod engine_backend;
 mod fake;
 mod fake_activity;
+mod fake_assist;
 mod fake_auto;
 mod fake_chat;
 mod fake_media;
 mod fake_meeting;
 mod fake_mem;
+mod fake_workflow;
 mod faults;
 mod guard_map;
 mod media;
 mod meeting;
 mod model;
+mod overlay;
 mod screens;
 mod shortcuts;
 mod term;
@@ -40,7 +45,10 @@ mod theme;
 mod ui;
 mod uiprefs;
 mod voice;
+mod win;
 mod winstate;
+mod workflow;
+mod workflow_map;
 
 use app::App;
 
@@ -139,6 +147,7 @@ fn main() -> iced::Result {
     )
     .title(App::title)
     .theme(App::theme)
+    .style(App::style)
     .subscription(App::subscription)
     .default_font(theme::UI)
     .antialiasing(true)

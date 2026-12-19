@@ -248,6 +248,26 @@ pub const CODES: &[(&str, Severity, &str)] = &[
         "a webhook secret could not be rotated",
     ),
     ("secrets.store", E, "the secret store could not be reached"),
+    (
+        "workflow.open",
+        E,
+        "the workflow file could not be opened",
+    ),
+    (
+        "workflow.save",
+        E,
+        "the workflow file could not be saved",
+    ),
+    (
+        "workflow.bridge",
+        W,
+        "the workflow bridge file could not be updated",
+    ),
+    (
+        "workflow.dismiss",
+        E,
+        "the workflow flag state could not be saved",
+    ),
 ];
 
 /// The severity of a code; `Error` for a code that is not in the table.

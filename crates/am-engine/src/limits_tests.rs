@@ -258,7 +258,12 @@ fn the_countdown_format() {
     let now = t0();
     let at = |d: CDuration| iso(now + d);
     assert_eq!(
-        reset_countdown(Some("2026-11-20T20:00:00Z"), DateTime::parse_from_rfc3339("2026-11-20T16:48:00Z").unwrap().with_timezone(&Utc)),
+        reset_countdown(
+            Some("2026-11-20T20:00:00Z"),
+            DateTime::parse_from_rfc3339("2026-11-20T16:48:00Z")
+                .unwrap()
+                .with_timezone(&Utc)
+        ),
         "resets at 2026-11-20T20:00Z (in 3h 12m)"
     );
     assert_eq!(
@@ -289,8 +294,14 @@ fn a_window_is_stale_once_its_reset_time_is_past() {
         used_pct: 100,
         resets_at: r,
     };
-    assert!(window_is_stale(&w(Some(iso(t0() - CDuration::seconds(1)))), t0()));
-    assert!(!window_is_stale(&w(Some(iso(t0() + CDuration::seconds(1)))), t0()));
+    assert!(window_is_stale(
+        &w(Some(iso(t0() - CDuration::seconds(1)))),
+        t0()
+    ));
+    assert!(!window_is_stale(
+        &w(Some(iso(t0() + CDuration::seconds(1)))),
+        t0()
+    ));
     assert!(!window_is_stale(&w(None), t0()));
 }
 
@@ -317,7 +328,11 @@ fn a_fresh_over_threshold_reading_pauses_again_once() {
         .find(|p| p.reason == PauseKind::Limit)
         .and_then(|p| p.until.clone());
     assert_eq!(until, Some(iso(new_reset)));
-    assert_eq!(r.count("paused by usage limit"), 1, "a second pause inside 60 min of the last note is quiet");
+    assert_eq!(
+        r.count("paused by usage limit"),
+        1,
+        "a second pause inside 60 min of the last note is quiet"
+    );
 
     // Many more ticks on the same reading change nothing.
     for i in 0..200u64 {
@@ -377,7 +392,13 @@ fn a_refused_start_tells_the_lead_once_and_is_remembered() {
     r.reading(100, Some(iso(t0() + CDuration::hours(5))));
     let ann = r.ann.clone();
     for i in 0..100u64 {
-        r.f.block_start_by_limit(&ann, "Ann", "limit reached (claude)", Some("boot".into()), r.at(i));
+        r.f.block_start_by_limit(
+            &ann,
+            "Ann",
+            "limit reached (claude)",
+            Some("boot".into()),
+            r.at(i),
+        );
     }
     assert_eq!(r.count("not started"), 1);
     assert_eq!(r.f.limits.refused.get(&ann), Some(&Some("boot".to_owned())));
@@ -419,10 +440,15 @@ fn resume_anyway_opens_the_start_gate_until_it_ends() {
     r.reading(100, Some(iso(t0() + CDuration::hours(5))));
     let rec = ann_record(&r);
     assert!(r.f.start_blocked_by_limit(&rec, t0()).is_some());
-    r.f.limits.file.get_or_default("claude").resume_override_until =
-        Some(iso(t0() + CDuration::hours(1)));
+    r.f.limits
+        .file
+        .get_or_default("claude")
+        .resume_override_until = Some(iso(t0() + CDuration::hours(1)));
     assert!(r.f.start_blocked_by_limit(&rec, t0()).is_none());
-    assert!(r.f.start_blocked_by_limit(&rec, t0() + CDuration::hours(2)).is_some());
+    assert!(r
+        .f
+        .start_blocked_by_limit(&rec, t0() + CDuration::hours(2))
+        .is_some());
 }
 
 #[test]
@@ -472,7 +498,11 @@ fn a_throttled_resume_is_told_once_when_no_agent_is_held_any_more() {
     r.reading(10, Some(iso(t0() + CDuration::hours(5))));
     r.f.enforce_limits_at(t0(), r.at(30));
     assert!(!r.paused());
-    assert_eq!(r.count("resumed"), 0, "throttled: the pause note was sent a moment ago");
+    assert_eq!(
+        r.count("resumed"),
+        0,
+        "throttled: the pause note was sent a moment ago"
+    );
     r.f.limit_check_tick(r.at(300));
     assert_eq!(r.count("no agents held"), 1);
     for s in (301..1800).step_by(30) {
@@ -511,11 +541,21 @@ fn an_unchanged_status_line_reading_is_not_written_or_enforced_again() {
         resets_at: Some(iso(Utc::now() + CDuration::hours(5))),
     }];
     r.f.on_statusline_limits(w.clone());
-    let n = std::fs::read_to_string(r.f.layout.log()).unwrap_or_default().lines().count();
+    let n = std::fs::read_to_string(r.f.layout.log())
+        .unwrap_or_default()
+        .lines()
+        .count();
     for _ in 0..200 {
         r.f.on_statusline_limits(w.clone());
     }
-    assert_eq!(std::fs::read_to_string(r.f.layout.log()).unwrap_or_default().lines().count(), n, "no event log churn on an unchanged reading");
+    assert_eq!(
+        std::fs::read_to_string(r.f.layout.log())
+            .unwrap_or_default()
+            .lines()
+            .count(),
+        n,
+        "no event log churn on an unchanged reading"
+    );
 }
 
 // ---- Tester black-box tests (L1, 2026-11-19): count what really reaches the lead's queue ----
@@ -579,10 +619,21 @@ fn bb_flood_of_50_limit_events_in_one_second_delivers_one_note_to_the_lead() {
     assert!(r.paused());
     // Status notes ("Agent Ann ...") are throttled to one; the separate 5-minute "Limit check"
     // inform may also fire once on the first tick after a cold start (see report, observation O1).
-    assert_eq!(r.count("Agent Ann"), 1, "one status note for 50 events in 1 s");
+    assert_eq!(
+        r.count("Agent Ann"),
+        1,
+        "one status note for 50 events in 1 s"
+    );
     let total = lead_msgs(&r) - before;
-    assert!(total <= 2, "pause note + at most one check inform, got {total}");
-    assert_eq!(total, r.notes(), "no message reached the lead outside the two known paths");
+    assert!(
+        total <= 2,
+        "pause note + at most one check inform, got {total}"
+    );
+    assert_eq!(
+        total,
+        r.notes(),
+        "no message reached the lead outside the two known paths"
+    );
 }
 
 #[test]
@@ -598,7 +649,10 @@ fn bb_flood_with_pause_resume_flapping_still_one_note_per_agent() {
         r.f.enforce_limits_at(Utc::now(), r.at(0) + Duration::from_millis(i * 20));
     }
     let sent = lead_msgs(&r) - before;
-    assert_eq!(sent, 2, "exactly one note per agent (Ann, Bob), not per event; got {sent}");
+    assert_eq!(
+        sent, 2,
+        "exactly one note per agent (Ann, Bob), not per event; got {sent}"
+    );
     let _ = bob;
 }
 
@@ -628,7 +682,10 @@ fn bb_ignore_limit_agent_keeps_running_and_start_not_refused_through_start_sessi
     r.reading(100, Some(iso(Utc::now() + CDuration::hours(2))));
     r.f.start_session(&r.ann.clone(), None);
     let e = r.f.rts[&r.ann].start_error.clone().unwrap_or_default();
-    assert!(!e.contains("limit reached"), "Ignore limit must not refuse the start: {e}");
+    assert!(
+        !e.contains("limit reached"),
+        "Ignore limit must not refuse the start: {e}"
+    );
     r.f.enforce_limits_at(Utc::now(), r.at(0));
     assert!(!r.paused());
 }
@@ -653,7 +710,11 @@ fn bb_refused_temps_free_their_cap_slot_every_time() {
     let before = r.f.running_temp_count();
     for _ in 0..20 {
         let _ = r.f.start_temp(&req, LEAD_ID);
-        assert_eq!(r.f.running_temp_count(), before, "a refused temp leaked a cap slot");
+        assert_eq!(
+            r.f.running_temp_count(),
+            before,
+            "a refused temp leaked a cap slot"
+        );
     }
 }
 
@@ -667,11 +728,16 @@ fn bb2_ignore_limit_by_record_model_holds_when_the_cli_reports_another_id() {
         r.f.rts.get_mut(&r.ann).unwrap().model_seen = Some(seen.to_owned());
         r.f.cfg.ignore_limit.set("claude", "m", true);
         r.f.enforce_limits_at(t0(), r.at(0));
-        assert!(!r.paused(), "seen {seen:?}: paused although the record's model ignores");
+        assert!(
+            !r.paused(),
+            "seen {seen:?}: paused although the record's model ignores"
+        );
     }
     // and the other way: only the seen id has it on
     r.f.cfg.ignore_limit.set("claude", "m", false);
-    r.f.cfg.ignore_limit.set("claude", "claude-opus-5-5[1m]", true);
+    r.f.cfg
+        .ignore_limit
+        .set("claude", "claude-opus-5-5[1m]", true);
     r.f.rts.get_mut(&r.ann).unwrap().model_seen = Some("claude-opus-5-5[1m]".into());
     r.f.enforce_limits_at(t0(), r.at(1));
     assert!(!r.paused());
@@ -686,7 +752,10 @@ fn bb2_start_gate_agrees_with_the_resume_margin_while_a_sibling_is_held() {
     assert!(r.paused());
     let rec = ann_record(&r);
     r.reading(87, Some(reset.clone()));
-    assert!(r.f.start_blocked_by_limit(&rec, t0()).is_some(), "start at 87 beside a held agent");
+    assert!(
+        r.f.start_blocked_by_limit(&rec, t0()).is_some(),
+        "start at 87 beside a held agent"
+    );
     r.reading(84, Some(reset.clone()));
     assert!(r.f.start_blocked_by_limit(&rec, t0()).is_none());
     // nobody held: the plain threshold applies
@@ -723,4 +792,207 @@ fn bb2_every_refused_temp_tells_the_lead() {
         assert!(r.f.start_temp(&req, LEAD_ID).is_err());
     }
     assert_eq!(r.count("Temp not started"), 3);
+}
+
+// ---- AMN-67 Part 2: exclude finished temps and archived/missing agents from limit checks ----
+
+fn add_temp(r: &mut Rig, name: &str) -> String {
+    let l = FloorLayout::new(r.f.layout.project());
+    let cwd = r.f.layout.project().to_path_buf();
+    r.f.registry
+        .add(
+            &l,
+            NewAgent {
+                name: name.into(),
+                cwd,
+                provider: "claude".into(),
+                model: "m".into(),
+                role: "worker".into(),
+                goal: "work".into(),
+                is_temp: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+}
+
+fn set_tasks(r: &mut Rig, cards: &[(&str, &str, &str)]) {
+    let tasks: Vec<_> = cards
+        .iter()
+        .map(|(id, assignee, status)| {
+            serde_json::json!({
+                "id": id,
+                "title": format!("Task {id}"),
+                "status": status,
+                "assignee": assignee,
+            })
+        })
+        .collect();
+    let body = serde_json::json!({ "tasks": tasks }).to_string();
+    std::fs::write(r.f.layout.tasks(), body).unwrap();
+    r.f.scan_tasks();
+}
+
+fn latest_lead_body(r: &Rig) -> String {
+    let inbox = r.f.layout.agent(LEAD_ID).inbox();
+    let mut files: Vec<_> = std::fs::read_dir(inbox)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    files.sort();
+    let last = files.pop().expect("lead inbox message");
+    let raw = std::fs::read_to_string(last).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    v["body"].as_str().unwrap_or("").to_owned()
+}
+
+#[test]
+fn paused_temp_with_done_card_produces_no_limit_check_wakes() {
+    let mut r = rig();
+    let tmp = add_temp(&mut r, "m11-fix3");
+    set_tasks(&mut r, &[("AMN-62", &tmp, "done")]);
+    r.f.ensure_runtime(&tmp);
+    r.f.pause_add(&tmp, PauseKind::Limit, None, None);
+
+    r.f.limit_check_tick(r.at(0));
+    r.f.limit_check_tick(r.at(300));
+    assert_eq!(r.count("Limit check"), 0);
+
+    // Fallback when `last_view` is not yet populated (loads `tasks.json` directly).
+    r.f.board.last_view = None;
+    r.f.limit_check_tick(r.at(600));
+    assert_eq!(r.count("Limit check"), 0);
+}
+
+#[test]
+fn moving_held_temp_card_to_done_stops_subsequent_limit_checks() {
+    let mut r = rig();
+    let tmp = add_temp(&mut r, "m11-fix3");
+    set_tasks(&mut r, &[("AMN-62", &tmp, "doing")]);
+    r.f.ensure_runtime(&tmp);
+    r.f.pause_add(&tmp, PauseKind::Limit, None, None);
+
+    r.f.limit_check_tick(r.at(0));
+    assert_eq!(r.count("Limit check"), 1);
+
+    set_tasks(&mut r, &[("AMN-62", &tmp, "done")]);
+    r.f.limit_check_tick(r.at(300));
+    r.f.limit_check_tick(r.at(600));
+    assert_eq!(r.count("Limit check"), 1);
+}
+
+#[test]
+fn paused_temp_with_open_card_or_no_cards_still_produces_limit_check_wake() {
+    for status in ["todo", "doing", "blocked"] {
+        let mut r = rig();
+        let tmp = add_temp(&mut r, "tmp-open");
+        set_tasks(&mut r, &[("AMN-1", &tmp, status)]);
+        r.f.ensure_runtime(&tmp);
+        r.f.pause_add(&tmp, PauseKind::Limit, None, None);
+        r.f.limit_check_tick(r.at(0));
+        r.f.limit_check_tick(r.at(300));
+        assert_eq!(
+            r.count("Limit check"),
+            2,
+            "temp with {status} card must still be reported"
+        );
+    }
+
+    // One done card + one open card: still working.
+    let mut r = rig();
+    let tmp = add_temp(&mut r, "tmp-mixed");
+    set_tasks(&mut r, &[("AMN-1", &tmp, "done"), ("AMN-2", &tmp, "doing")]);
+    r.f.ensure_runtime(&tmp);
+    r.f.pause_add(&tmp, PauseKind::Limit, None, None);
+    r.f.limit_check_tick(r.at(0));
+    assert_eq!(r.count("Limit check"), 1);
+
+    // Temp with zero assigned cards: still reported.
+    let mut r = rig();
+    let tmp = add_temp(&mut r, "tmp-nocard");
+    r.f.ensure_runtime(&tmp);
+    r.f.pause_add(&tmp, PauseKind::Limit, None, None);
+    r.f.limit_check_tick(r.at(0));
+    assert_eq!(r.count("Limit check"), 1);
+}
+
+#[test]
+fn paused_done_temp_alongside_held_agent_lists_only_working_agent() {
+    let mut r = rig();
+    let done_tmp = add_temp(&mut r, "m11-fix3");
+    let active_tmp = add_temp(&mut r, "m11-active");
+    set_tasks(
+        &mut r,
+        &[
+            ("AMN-62", &done_tmp, "done"),
+            ("AMN-63", &active_tmp, "doing"),
+        ],
+    );
+    let ann = r.ann.clone();
+    r.f.ensure_runtime(&ann);
+    r.f.ensure_runtime(&done_tmp);
+    r.f.ensure_runtime(&active_tmp);
+    r.f.pause_add(&ann, PauseKind::Limit, None, None);
+    r.f.pause_add(&done_tmp, PauseKind::Limit, None, None);
+    r.f.pause_add(&active_tmp, PauseKind::Limit, None, None);
+
+    r.f.limit_check_tick(r.at(0));
+    assert_eq!(r.count("Limit check: 2 agent(s)"), 1);
+    let body = latest_lead_body(&r);
+    assert!(body.contains(&ann), "permanent agent missing from: {body}");
+    assert!(
+        body.contains(&active_tmp),
+        "active temp missing from: {body}"
+    );
+    assert!(
+        !body.contains(&done_tmp),
+        "done temp must not be listed in: {body}"
+    );
+}
+
+#[test]
+fn archived_or_missing_agent_with_leftover_limit_pause_is_excluded() {
+    let mut r = rig();
+    let ann = r.ann.clone();
+    r.f.ensure_runtime(&ann);
+    r.f.pause_add(&ann, PauseKind::Limit, None, None);
+    r.f.registry.get_mut(&ann).unwrap().archived = true;
+
+    r.f.ensure_runtime("ghost");
+    r.f.pause_add("ghost", PauseKind::Limit, None, None);
+
+    r.f.limit_check_tick(r.at(0));
+    r.f.limit_check_tick(r.at(300));
+    assert_eq!(r.count("Limit check"), 0);
+}
+
+#[test]
+fn done_temp_suppresses_new_limit_pause_and_resume_unannounced_notes() {
+    let mut r = rig();
+    let ann = r.ann.clone();
+    r.f.registry.get_mut(&ann).unwrap().archived = true;
+    let tmp = add_temp(&mut r, "m11-fix3");
+    set_tasks(&mut r, &[("AMN-62", &tmp, "doing")]);
+
+    // Pause while `doing`: initial pause note is sent, then resume is throttled.
+    r.reading(100, Some(iso(t0() + CDuration::hours(5))));
+    r.f.enforce_limits_at(t0(), r.at(0));
+    assert_eq!(r.count("paused by usage limit"), 1);
+
+    r.reading(10, Some(iso(t0() + CDuration::hours(5))));
+    r.f.enforce_limits_at(t0(), r.at(30));
+    assert_eq!(r.count("resumed"), 0);
+
+    // Temp's card moves to `done` before the 5-minute check: no "no agents held" inform.
+    set_tasks(&mut r, &[("AMN-62", &tmp, "done")]);
+    r.f.limit_check_tick(r.at(300));
+    assert_eq!(r.count("no agents held"), 0);
+
+    // A fresh limit hit after 60 minutes does not send a new pause note for the done temp.
+    r.reading(100, Some(iso(t0() + CDuration::hours(5))));
+    r.f.enforce_limits_at(t0(), r.at(3700));
+    assert_eq!(r.count("paused by usage limit"), 1);
 }

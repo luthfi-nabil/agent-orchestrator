@@ -238,6 +238,7 @@ impl World {
                 assist,
                 source: None,
                 notes: false,
+                assistant: None,
             },
         );
     }
@@ -704,9 +705,10 @@ fn a_new_floor_has_an_empty_list_and_a_bad_start_is_refused() {
         w.latest_list(&fa).is_some_and(|l| l.is_empty())
     });
     assert!(!a.join("meetings").exists());
+    // Realtime exists since milestone 11; with no speech model on this PC the start is refused
     w.start_as(&fa, "Live", MeetingMode::Audio, Assist::Realtime);
     w.until("realtime refused", |w| {
-        w.refusals(&fa).iter().any(|r| r.contains("milestone 11"))
+        w.refusals(&fa).iter().any(|r| r.contains("speech model"))
     });
     w.start_as(&fa, "Video", MeetingMode::Video, Assist::After);
     w.until("no source", |w| {

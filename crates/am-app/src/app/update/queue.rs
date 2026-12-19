@@ -251,8 +251,14 @@ mod tests {
             agent: "api-dev".into(),
             item: long_id.clone(),
         });
-        assert_eq!(app.queue_ui.last_copied.as_deref(), Some(long_prompt.as_str()));
-        assert_eq!(app.queue_ui.copied.as_ref().map(|c| c.0.as_str()), Some(long_id.as_str()));
+        assert_eq!(
+            app.queue_ui.last_copied.as_deref(),
+            Some(long_prompt.as_str())
+        );
+        assert_eq!(
+            app.queue_ui.copied.as_ref().map(|c| c.0.as_str()),
+            Some(long_id.as_str())
+        );
 
         // Failed item (reviewer r2) copies full text.
         let failed_item = app.floor.as_ref().unwrap().queues["reviewer"]

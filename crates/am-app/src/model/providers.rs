@@ -79,6 +79,8 @@ pub struct ProviderConfig {
     pub mid_turn: MidTurn,
     /// Bytes sent after Enter when joining, as a key name ("alt+m"); empty for none.
     pub send_key: String,
+    /// Key sent once to cancel a running turn (`esc`, `ctrl+c`, `alt+k`, `none`, or empty, M23a).
+    pub cancel_key: String,
     /// Skills folder inside the agent folder; empty = what the app found for this CLI (M9-B08).
     pub skills_dir: String,
     /// Environment variables always applied to this provider (`KEY -> VALUE`).
@@ -100,10 +102,29 @@ impl ProviderConfig {
             login_command: p.default_login_command().into(),
             mid_turn: p.default_mid_turn(),
             send_key: p.default_send_key().into(),
+            cancel_key: if p.cancel_verified_builtin() {
+                p.default_cancel_key().into()
+            } else {
+                String::new()
+            },
             skills_dir: String::new(),
             cli_env: std::collections::BTreeMap::new(),
             skip_env: p.default_skip_env(),
         }
+    }
+
+    /// True when `cancel_key` is a non-empty valid key spec (`esc`, `ctrl+<a..z>`, `alt+<k>`, etc.).
+    pub fn cancel_key_valid(s: &str) -> bool {
+        let t = s.trim();
+        let l = t.to_ascii_lowercase();
+        if l.is_empty() || l == "none" || l == "off" {
+            return false;
+        }
+        if let Some(c) = l.strip_prefix("ctrl+") {
+            let b = c.as_bytes();
+            return b.len() == 1 && b[0].is_ascii_lowercase();
+        }
+        true
     }
 
     /// Where this provider reads skills, the support level and the note of the check.
@@ -179,6 +200,28 @@ pub enum ComposerNote {
         text: String,
         reason: String,
     },
+    /// A running turn was cancelled via `CancelTurn` (M23a).
+    TurnCancelled {
+        item: Option<String>,
+        can_resend: bool,
+        text: Option<String>,
+        attachments: Vec<AttachDraft>,
+        input_warning: Option<String>,
+    },
+    /// Answer to `ResendCancelled` for a cancelled user prompt: put text & attachments back in
+    /// the composer box to edit before sending (M23a section 11 answer 1).
+    PromptRestored {
+        text: String,
+        attachments: Vec<AttachDraft>,
+    },
+    /// `CancelTurn` was refused before sending any key (M23a).
+    CancelRefused {
+        reason: String,
+    },
+    /// `CancelTurn` sent the key once, but the turn did not stop within timeout (M23a).
+    CancelFailed {
+        reason: String,
+    },
 }
 
 /// An attachment as the composer holds it (a path on the user's disk) or as a queue item shows it.
@@ -212,9 +255,25 @@ pub struct ProviderInfo {
     /// Set while a brief test runs: the one-time code.
     pub brief_running: Option<String>,
     pub checked_at: String,
+    /// True when the effective cancel key matches the provider's verified built-in key (M23a).
+    pub cancel_verified: bool,
+    /// True when Cancel is enabled for this provider (verified built-in or user-set key, M23a).
+    pub cancel_enabled: bool,
 }
 
 impl ProviderInfo {
+    /// Recompute `cancel_verified` and `cancel_enabled` from `self.cfg` (M23a).
+    pub fn sync_cancel(&mut self) {
+        let p = self.cfg.provider;
+        let k = self.cfg.cancel_key.trim();
+        let enabled = ProviderConfig::cancel_key_valid(k);
+        let verified = enabled
+            && p.cancel_verified_builtin()
+            && k.eq_ignore_ascii_case(p.default_cancel_key());
+        self.cancel_enabled = enabled;
+        self.cancel_verified = verified;
+    }
+
     pub fn installed(&self) -> bool {
         self.login != LoginState::NotInstalled
     }
@@ -226,6 +285,7 @@ impl ProviderInfo {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum ProviderCmd {
     CheckAll,
     TestLogin(Provider),

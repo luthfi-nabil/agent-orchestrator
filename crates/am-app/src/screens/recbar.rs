@@ -67,6 +67,9 @@ pub fn bar(app: &App) -> Option<El<'_>> {
         let c = if bad { t.danger } else { t.warn };
         row_ = row_.push(tag(format!("{} {text}", if bad { "!" } else { "▲" }), c));
     }
+    if app.app_capture_refused() {
+        row_ = row_.push(tag("⚠ cannot hide this window from sharing", t.warn));
+    }
     if away {
         row_ = row_.push(btn_sm(
             &t,
@@ -74,6 +77,41 @@ pub fn bar(app: &App) -> Option<El<'_>> {
             Btn::Default,
             Some(m(MediaMsg::GoToRecording)),
         ));
+    }
+    // Realtime with an assistant: the chip with what came since the user looked, and Detach.
+    if app.media.assist.realtime && app.media.assist.assistant_on() {
+        let n = app.assist_unseen();
+        row_ = row_
+            .push(btn_sm(
+                &t,
+                crate::assist::chip_text(n),
+                if n > 0 { Btn::Primary } else { Btn::Default },
+                Some(m(MediaMsg::AssistOpenPanel)),
+            ))
+            .push(if app.overlay.win.is_some() {
+                btn_sm(
+                    &t,
+                    "Attach back",
+                    Btn::Default,
+                    Some(Message::Overlay(crate::overlay::OverlayMsg::AttachBack)),
+                )
+            } else {
+                btn_sm(
+                    &t,
+                    "Detach ↗",
+                    Btn::Default,
+                    Some(m(MediaMsg::AssistDetach)),
+                )
+            });
+        // The suggestions window is locked (clicks pass through it): it is unlocked from here.
+        if app.overlay.is_locked() {
+            row_ = row_.push(btn_sm(
+                &t,
+                "🔒 Unlock window",
+                Btn::Default,
+                Some(Message::Overlay(crate::overlay::OverlayMsg::Unlock)),
+            ));
+        }
     }
     row_ = row_
         .push(btn_sm(

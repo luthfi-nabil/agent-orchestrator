@@ -1,0 +1,31 @@
+{
+ "name": "en",
+ "target_seconds": 600,
+ "sentences": [
+  {"who":"others","kind":"filler","card":"","gap":6,"text":"Hello everyone, thanks for joining the weekly planning call."},
+  {"who":"you","kind":"filler","card":"","gap":10,"text":"Hi, can everybody hear me properly?"},
+  {"who":"others","kind":"card","card":"AMN-1","gap":24,"text":"Before we continue, I think we still need to check the login page."},
+  {"who":"you","kind":"filler","card":"","gap":22,"text":"Let me share the agenda for today."},
+  {"who":"others","kind":"card","card":"AMN-2","gap":26,"text":"Somebody should make sure the dark mode toggle works on mobile as well."},
+  {"who":"you","kind":"card","card":"AMN-3","gap":20,"text":"We should probably test the CSV export with a large file."},
+  {"who":"others","kind":"filler","card":"","gap":18,"text":"The weather is really nice today, by the way."},
+  {"who":"you","kind":"who","card":"AMN-11","gap":28,"text":"Who is working on the onboarding tour right now?"},
+  {"who":"others","kind":"card","card":"AMN-4","gap":22,"text":"Let us review the password reset email again, maybe the wording is wrong."},
+  {"who":"you","kind":"card","card":"AMN-5","gap":26,"text":"I am worried that the search filters are not finished yet."},
+  {"who":"others","kind":"filler","card":"","gap":20,"text":"Okay, let us take a short break and get some coffee."},
+  {"who":"you","kind":"card","card":"AMN-6","gap":30,"text":"Can someone verify the notification settings before the release?"},
+  {"who":"others","kind":"card","card":"AMN-7","gap":24,"text":"We still need to start on the invoice PDF generator."},
+  {"who":"you","kind":"chat","card":"","gap":22,"text":"Did anyone finish the staging deploy script?"},
+  {"who":"others","kind":"card","card":"AMN-8","gap":28,"text":"I think the avatar upload still needs some work."},
+  {"who":"you","kind":"filler","card":"","gap":18,"text":"I will send the meeting notes after this call."},
+  {"who":"others","kind":"card","card":"AMN-9","gap":24,"text":"Let us check whether rate limiting is implemented already."},
+  {"who":"you","kind":"change","card":"AMN-14","gap":26,"text":"What is the status of the billing webhooks?"},
+  {"who":"others","kind":"card","card":"AMN-10","gap":22,"text":"Someone has to look at the database backup job, I am not sure it exists."},
+  {"who":"you","kind":"warn","card":"AMN-12","gap":28,"text":"So we can ship the audit log viewer on Friday, right?"},
+  {"who":"others","kind":"filler","card":"","gap":20,"text":"That is all for the agenda, thank you everyone."}
+ ],
+ "events": [
+  {"t":150,"do":"chat_done","text":"The staging deploy script is finished and verified on the staging server."},
+  {"t":300,"do":"board_done","card":"AMN-14"}
+ ]
+}

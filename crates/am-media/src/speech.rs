@@ -217,8 +217,13 @@ enum Cmd {
     Cancel(JobId),
     CancelPriority(Priority),
     Configure(SpeechConfig),
+    /// Load the model now, without a job (the start of a Realtime recording).
+    Preload,
     Shutdown,
 }
+
+/// Samples of sound in the queued jobs of each priority (jobs in work are not counted).
+type Waiting = Arc<[std::sync::atomic::AtomicU64; 3]>;
 
 pub struct Speech {
     tx: Sender<Cmd>,
@@ -226,6 +231,7 @@ pub struct Speech {
     next_id: Mutex<JobId>,
     loaded: Arc<AtomicBool>,
     info: Arc<Mutex<Option<LoadInfo>>>,
+    waiting: Waiting,
     join: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -240,7 +246,8 @@ impl Speech {
         let (ev_tx, ev_rx) = mpsc::channel();
         let loaded = Arc::new(AtomicBool::new(false));
         let info = Arc::new(Mutex::new(None));
-        let (l2, i2) = (loaded.clone(), info.clone());
+        let waiting: Waiting = Arc::default();
+        let (l2, i2, w2) = (loaded.clone(), info.clone(), waiting.clone());
         let join = thread::Builder::new()
             .name("am-media-speech".into())
             .spawn(move || {
@@ -251,6 +258,7 @@ impl Speech {
                     ev: ev_tx,
                     loaded: l2,
                     info: i2,
+                    waiting: w2,
                     queue: Vec::new(),
                     seq: 0,
                     tags: HashMap::new(),
@@ -267,6 +275,7 @@ impl Speech {
             next_id: Mutex::new(1),
             loaded,
             info,
+            waiting,
             join: Mutex::new(Some(join)),
         }
     }
@@ -275,8 +284,20 @@ impl Speech {
         let mut n = self.next_id.lock().unwrap();
         let id = *n;
         *n += 1;
+        self.waiting[job.priority as usize].fetch_add(job.audio.len() as u64, Ordering::Relaxed);
         let _ = self.tx.send(Cmd::Submit(id, job));
         id
+    }
+
+    /// Seconds of sound in the jobs of this priority that wait for the model (a job in work is not
+    /// counted). The live pass reads it for its "behind" note (plan-m11 2.13, change C2).
+    pub fn waiting_secs(&self, p: Priority) -> f64 {
+        self.waiting[p as usize].load(Ordering::Relaxed) as f64 / crate::RATE_SPEECH as f64
+    }
+
+    /// Loads the model now, so the first piece does not wait for it (10 s after a fresh build).
+    pub fn preload(&self) {
+        let _ = self.tx.send(Cmd::Preload);
     }
 
     /// Cancels one queued job (a job in work finishes).
@@ -335,6 +356,7 @@ struct Worker<B: Backend> {
     ev: Sender<SpeechEvent>,
     loaded: Arc<AtomicBool>,
     info: Arc<Mutex<Option<LoadInfo>>>,
+    waiting: Waiting,
     queue: Vec<(Priority, u64, JobId, Job)>,
     seq: u64,
     tags: HashMap<JobId, u64>,
@@ -387,6 +409,7 @@ impl<B: Backend> Worker<B> {
                 continue;
             };
             let (_, _, id, job) = self.queue.remove(pos);
+            self.left_queue(&job);
             self.run_job(id, job);
         }
         if self.is_loaded {
@@ -406,6 +429,7 @@ impl<B: Backend> Worker<B> {
             Cmd::Cancel(id) => {
                 if let Some(i) = self.queue.iter().position(|(_, _, j, _)| *j == id) {
                     let (_, _, id, job) = self.queue.remove(i);
+                    self.left_queue(&job);
                     let _ = self.ev.send(SpeechEvent::Cancelled { id, tag: job.tag });
                 }
             }
@@ -415,6 +439,7 @@ impl<B: Backend> Worker<B> {
                     .partition(|(q, _, _, _)| *q == p);
                 self.queue = keep;
                 for (_, _, id, job) in gone {
+                    self.left_queue(&job);
                     let _ = self.ev.send(SpeechEvent::Cancelled { id, tag: job.tag });
                 }
             }
@@ -428,9 +453,25 @@ impl<B: Backend> Worker<B> {
                     self.unload();
                 }
             }
+            Cmd::Preload => {
+                // a failed load is reported with `LoadFailed`; the next job tries again
+                let _ = self.ensure_loaded();
+                self.last_use = Instant::now();
+            }
             Cmd::Shutdown => return true,
         }
         false
+    }
+
+    fn left_queue(&self, job: &Job) {
+        // never below zero: a job that was queued before the counter existed cannot occur, but a
+        // wrap would make the live pass think it is hours behind
+        let n = job.audio.len() as u64;
+        let _ = self.waiting[job.priority as usize].fetch_update(
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+            |v| Some(v.saturating_sub(n)),
+        );
     }
 
     fn unload(&mut self) {
@@ -955,6 +996,67 @@ mod tests {
         s.submit(job(Priority::Final, 1, 0.0, LanguagePolicy::AutoIdEn));
         wait_done(&s, 1);
         assert_eq!(langs.lock().unwrap().clone(), vec![Some("en".to_string())]);
+        s.shutdown();
+    }
+    /// Plan-m11 C2: the sound waiting for the model can be read per priority, a job in work is not
+    /// counted, and the waiting jobs of one priority can be dropped without touching the others.
+    #[test]
+    fn waiting_seconds_are_counted_per_priority_and_cancel_drops_them() {
+        let calls = Arc::new(Calls::default());
+        let mut f = Fake::new(calls);
+        f.delay = Duration::from_millis(300);
+        let s = Speech::spawn(move || f, cfg());
+        // one job keeps the worker busy; the others wait
+        s.submit(job(Priority::Final, 1, 0.0, LanguagePolicy::English));
+        assert!(wait_for(|| s
+            .poll()
+            .iter()
+            .any(|e| matches!(e, SpeechEvent::Started { .. }))));
+        let big = |p, tag| Job {
+            audio: vec![tag as f32; 16_000 * 4],
+            ..job(p, tag, 0.0, LanguagePolicy::English)
+        };
+        s.submit(big(Priority::Live, 2));
+        s.submit(big(Priority::Live, 3));
+        s.submit(big(Priority::Final, 4));
+        assert!((s.waiting_secs(Priority::Live) - 8.0).abs() < 1e-6);
+        assert!((s.waiting_secs(Priority::Final) - 4.0).abs() < 1e-6);
+        assert_eq!(s.waiting_secs(Priority::Voice), 0.0);
+        s.cancel_priority(Priority::Live);
+        assert!(wait_for(|| s.waiting_secs(Priority::Live) == 0.0));
+        let ev = wait_done(&s, 2);
+        let cancelled = ev
+            .iter()
+            .filter(|e| matches!(e, SpeechEvent::Cancelled { .. }))
+            .count();
+        assert!(cancelled <= 2);
+        assert!(wait_for(|| s.waiting_secs(Priority::Final) == 0.0));
+        s.shutdown();
+    }
+
+    fn wait_for(mut f: impl FnMut() -> bool) -> bool {
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(5) {
+            if f() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    #[test]
+    fn preload_loads_the_model_without_a_job() {
+        let calls = Arc::new(Calls::default());
+        let f = Fake::new(calls.clone());
+        let s = Speech::spawn(move || f, cfg());
+        assert!(!s.is_loaded());
+        s.preload();
+        assert!(wait_for(|| s.is_loaded()));
+        assert_eq!(calls.loads.load(Ordering::SeqCst), 1);
+        s.submit(job(Priority::Live, 1, 0.0, LanguagePolicy::English));
+        wait_done(&s, 1);
+        assert_eq!(calls.loads.load(Ordering::SeqCst), 1, "loaded once");
         s.shutdown();
     }
 }

@@ -34,6 +34,9 @@ enum Cmd {
     },
     /// Start this floor's sessions now (it was opened in the background).
     Activate(FloorId),
+    /// Start this floor's sessions now (e.g. moved to its own window, M24b) without changing
+    /// the saved active tab in `app.json`.
+    StartFloor(FloorId),
     Floor(FloorId, Box<EngineCommand>),
     SetSkipPermissions(am_core::skipperm::SkipPermissions),
     SetIgnoreLimit(am_core::ignorelimit::IgnoreLimit),
@@ -77,15 +80,30 @@ struct TabStore {
     state: AppState,
     /// `None`: tab state is kept in memory only (tests, single-floor use).
     path: Option<PathBuf>,
+    /// The `extra` keys as last read or written by the engine. Only keys that differ from this are
+    /// written back, so a key the UI saved to the file (e.g. `overlay`, M11-F05) is never
+    /// overwritten by the stale copy loaded at start.
+    written_extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl TabStore {
+    fn new(state: AppState, path: Option<PathBuf>) -> Self {
+        let written_extra = state.extra.clone();
+        Self {
+            state,
+            path,
+            written_extra,
+        }
+    }
+
     /// Write the keys the engine owns (tabs, active, closed and recent folders, max tabs, the
     /// listener port and the `extra` keys it sets) onto what is on disk. `secretNames`,
     /// `automationApproval` and `lateGraceSecs` are written by the floor straight to the file
     /// (M8-1), so they are read back from disk and never overwritten from the stale copy here.
     fn save(&mut self) {
         let Some(p) = &self.path else { return };
+        // S8: the UI thread also reads and writes this file (the suggestions window's place).
+        let _app_json = am_core::appstate::lock_app_json();
         let mut disk = AppState::load(p).unwrap_or_default();
         disk.tabs = self.state.tabs.clone();
         disk.active = self.state.active.clone();
@@ -95,12 +113,17 @@ impl TabStore {
         disk.webhook_port = self.state.webhook_port;
         disk.queue_continue_on_failure = self.state.queue_continue_on_failure;
         for (k, v) in &self.state.extra {
-            disk.extra.insert(k.clone(), v.clone());
+            if self.written_extra.get(k) != Some(v) {
+                disk.extra.insert(k.clone(), v.clone());
+            }
         }
+        self.written_extra = self.state.extra.clone();
         crate::applog::warn_err("floor.file_write", "save app.json", disk.save(p));
         self.state.automation_approval = disk.automation_approval;
         self.state.secret_names = disk.secret_names;
         self.state.late_grace_secs = disk.late_grace_secs;
+        self.state.workflow_flag_dismissed = disk.workflow_flag_dismissed;
+        self.state.moved_windows = disk.moved_windows;
     }
 }
 
@@ -215,6 +238,8 @@ impl Engine {
         }
         let mut state = AppState::load(&app_json).map_err(|e| e.to_string())?;
         state.normalize();
+        // What the file holds now: the baseline of `TabStore::save` (seeded defaults below are new).
+        let disk_extra = state.extra.clone();
         let mut cfg = cfg;
         cfg.queue_continue_on_failure = state.queue_continue_on_failure;
         if let Some(b) = state.extra.get("trustFolders").and_then(|v| v.as_bool()) {
@@ -257,6 +282,8 @@ impl Engine {
             let _ = tx.send(e);
         });
         let engine = Self::start_with(cfg, state, Some(app_json), sink);
+        // Seeded defaults differ from the file, so they are written; nothing else is.
+        engine.tabs.lock().unwrap().written_extra = disk_extra;
         if seeded {
             engine.tabs.lock().unwrap().save();
         }
@@ -428,7 +455,7 @@ second line");
                                 // harmless: the receiver is gone, so nobody is waiting for it
                                 let _ = reply.send(());
                             }
-                            Cmd::Activate(floor) => {
+                            Cmd::Activate(floor) | Cmd::StartFloor(floor) => {
                                 background.retain(|b| b != &floor);
                                 if let Some((_, f)) = floors.iter_mut().find(|(i, _)| i == &floor) {
                                     f.start_all();
@@ -500,7 +527,7 @@ second line");
             floors: Mutex::new(vec![]),
             opening: Mutex::new(vec![]),
             next_id: AtomicU64::new(1),
-            tabs: Mutex::new(TabStore { state, path }),
+            tabs: Mutex::new(TabStore::new(state, path)),
             trust_folders: std::sync::atomic::AtomicBool::new(trust_start),
             queue_continue_on_failure: std::sync::atomic::AtomicBool::new(queue_continue_start),
             listener,
@@ -700,6 +727,13 @@ second line");
         }
         // harmless: the receiver is gone, so nobody is waiting for it
         let _ = self.tx.send(Cmd::Activate(floor.to_owned()));
+    }
+
+    /// Start a background-restored floor's sessions immediately without changing the saved
+    /// front tab in `app.json` (M24b: moving an unstarted background tab to its own window).
+    pub fn start_floor(&self, floor: &str) {
+        // harmless: the receiver is gone, so nobody is waiting for it
+        let _ = self.tx.send(Cmd::StartFloor(floor.to_owned()));
     }
 
     /// Drag a tab: move the tab at index `from` to index `to`.
@@ -1305,6 +1339,71 @@ mod settings_tests {
 
         let (e2, _rx2) = Engine::start_with_state(EngineConfig::default(), app_json).unwrap();
         assert!(e2.queue_continue_on_failure(), "loaded from app.json");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tab_save_keeps_keys_it_does_not_own() {
+        let dir = std::env::temp_dir().join(format!("am-ovl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let app_json = dir.join("app.json");
+        std::fs::write(&app_json, r#"{"overlay":{"x":1}}"#).unwrap();
+        let (e, _rx) = Engine::start_with_state(EngineConfig::default(), app_json.clone()).unwrap();
+        // The UI saves a new place while the engine runs.
+        std::fs::write(&app_json, r#"{"overlay":{"x":2}}"#).unwrap();
+        e.set_trust_folders(false);
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&app_json).unwrap()).unwrap();
+        assert_eq!(
+            v["overlay"]["x"], 2,
+            "stale overlay must not overwrite the UI's"
+        );
+        assert_eq!(v["trustFolders"], false, "owned key still written");
+        drop(e);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tab_save_preserves_moved_windows_from_disk() {
+        let dir = std::env::temp_dir().join(format!("am-mw-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let app_json = dir.join("app.json");
+        let (e, _rx) = Engine::start_with_state(EngineConfig::default(), app_json.clone()).unwrap();
+
+        // Simulate the UI saving movedWindows to disk while the engine runs.
+        {
+            let _g = am_core::appstate::lock_app_json();
+            let mut st = AppState::load(&app_json).unwrap();
+            st.set_moved_window(
+                r"D:\Proj\Moved",
+                am_core::appstate::MovedWinPlace {
+                    w: 1040.0,
+                    h: 760.0,
+                    x: Some(50.0),
+                    y: Some(60.0),
+                    maximized: false,
+                },
+            );
+            st.save(&app_json).unwrap();
+        }
+
+        // Engine writes an engine-owned setting via TabStore::save.
+        e.set_trust_folders(false);
+        let after = AppState::load(&app_json).unwrap();
+        assert_eq!(
+            after.moved_window_for(r"D:\Proj\Moved"),
+            Some(am_core::appstate::MovedWinPlace {
+                w: 1040.0,
+                h: 760.0,
+                x: Some(50.0),
+                y: Some(60.0),
+                maximized: false,
+            })
+        );
+        assert_eq!(after.extra["trustFolders"], false);
+        drop(e);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

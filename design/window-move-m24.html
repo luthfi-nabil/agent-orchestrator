@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folder in its own window (M24.3) — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m10.css">
+<link rel="stylesheet" href="styles-m23a.css">
+<link rel="stylesheet" href="styles-m24.css">
+</head>
+<body>
+<div class="shell">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="muted small">Folder in its own window · M24.3</span>
+    <span class="grow"></span>
+    <span class="tag m24-tag-b">M24b · Multi-window</span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle title="Toggle dark / light theme">◐</button>
+  </header>
+
+  <nav class="sidebar">
+    <div class="nav-label">M24 mockups</div>
+    <a class="nav-item" href="workflow-flag-m24.html"><span class="glyph">⚑</span><span class="grow">Workflow flag</span></a>
+    <a class="nav-item" href="workflow-creator-m24.html"><span class="glyph">＋</span><span class="grow">Workflow creator</span></a>
+    <a class="nav-item" href="workflow-editor-m24.html"><span class="glyph">✎</span><span class="grow">Workflow editor</span></a>
+    <a class="nav-item active" href="window-move-m24.html"><span class="glyph">⧉</span><span class="grow">Folder in own window</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#live"><span class="grow">1 · Live state switcher (9 states)</span></a>
+    <a class="nav-item" href="#single-tab"><span class="grow">2 · Only-tab disabled menu</span></a>
+    <a class="nav-item" href="#close-rules"><span class="grow">3 · Close, rejoin &amp; restart rules</span></a>
+    <div class="nav-label">Related mockups</div>
+    <a class="nav-item" href="folder-tabs-m23a.html"><span class="glyph">↗</span><span class="grow">Folder tabs (M23a)</span></a>
+    <a class="nav-item" href="composer-m23a.html"><span class="glyph">↗</span><span class="grow">Composer &amp; Cancel (M23a)</span></a>
+    <div class="sidebar-foot">Card AMN-77 · M24.3 reduced floor window (G3, G8).</div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Move a folder to its own window · M24.3</h1>
+        <span class="muted small">Moves any open folder out of the main tab bar into a reduced <b>floor window</b> (agents, terminal, composer, Move back, Open in main window). Closing the floor window rejoins the main tab bar in its original slot while agents keep running; closing the main window quits everything after one confirmation.</span>
+      </div>
+      <span class="grow"></span>
+      <a class="btn" href="workflow-flag-m24.html">Workflow flag ↗</a>
+    </div>
+
+    <div class="page-body">
+
+      <!-- ============ 1. LIVE STATE SWITCHER (9 STATES) ============ -->
+      <section class="col gap-3" id="live">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>1 · State switcher (all 9 states from §4.4)</h2>
+          <span class="muted small">Click any state below, click agents inside the floor window, open <b>Open in main window ▸</b>, or right-click / click <b>⋯</b> on a tab.</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-body col gap-3">
+            <div class="state-sw" id="win-switcher"></div>
+            <span class="muted small" id="win-note"></span>
+          </div>
+        </div>
+
+        <div id="win-stage" style="overflow-x:auto"></div>
+      </section>
+
+      <!-- ============ 2. SINGLE TAB DISABLED STATE ============ -->
+      <section class="col gap-3" id="single-tab">
+        <h2>2 · Per-tab menu when only 1 tab is open</h2>
+        <div class="panel">
+          <div class="panel-body row" style="flex-wrap:wrap;gap:var(--sp-5);align-items:flex-start">
+            <div class="menu" style="position:static;min-width:250px">
+              <div class="mlabel">invoice-service</div>
+              <div class="mi disabled-tip" title="Only tab open — open another folder to move one out">
+                <span class="grow">Move to new window</span>
+                <span class="faint xs">disabled</span>
+              </div>
+              <div class="mi"><span class="grow">Close tab</span><span class="kbd">Ctrl+W</span></div>
+              <div class="msep"></div>
+              <div class="mi"><span class="grow">Copy folder path</span></div>
+              <div class="mi"><span class="grow">Show in Explorer</span></div>
+            </div>
+            <div class="col gap-2 grow" style="min-width:260px">
+              <div class="iced-tip">
+                <b>Move to new window (disabled)</b>
+                <span class="sub">Only tab open — the main window must keep at least one folder tab.</span>
+              </div>
+              <span class="muted small">Triggered by <b>right-clicking</b> any tab or clicking its small <code>⋯</code> button. Never empties the main window.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 3. CLOSE, REJOIN & RESTART RULES ============ -->
+      <section class="col gap-3" id="close-rules">
+        <h2>3 · Window lifecycle &amp; isolation rules (G3, G8)</h2>
+        <div class="panel"><table class="table rules"><tbody>
+          <tr><td>Engine tab list = truth</td><td>Moving a folder sets a UI-only map <code>tab_key → window_id</code>. The tab is hidden from the main tab bar while keeping its slot in the order and keeping <code>N of 20 tabs</code> unchanged.</td></tr>
+          <tr><td>Reduced floor window</td><td>Shows one folder and no tab bar: title <code>&lt;folder&gt; — Agent Monitor</code> (does not start with <code>Agent Monitor</code> so single-instance focus hits the main window first), floor header with <b>Move back to main window</b> and <b>Open in main window ▸</b> (Board, Ask me, Chat, Memory, Settings…), agent list, selected agent terminal and composer.</td></tr>
+          <tr><td>Input &amp; terminal isolation</td><td>Terminal snapshots are keyed by <code>(floor_id, agent_id)</code> so two floors' <code>lead</code> agents never collide. Key presses, dropped files, and voice input carry the target <code>window_id</code>.</td></tr>
+          <tr><td>Starting an unstarted tab</td><td>Moving a background-restored tab that has not started yet sends <code>StartFloor</code> without changing the saved front tab.</td></tr>
+          <tr><td>Closing a floor window</td><td>Returns the folder to the main tab bar in its original slot (highlighted for 2 s) and brings it to front. Agents and any active recording keep running uninterrupted.</td></tr>
+          <tr><td>Closing the main window</td><td>While moved windows are open, shows one confirmation: <i>"Quit Agent Monitor? 2 folders are open in other windows. Their agents stop, and the folders come back as tabs next time."</i> (If a recording is running, the recording dialog asks first.)</td></tr>
+          <tr><td>Ctrl+W in a floor window</td><td>Closes that folder with the existing close-tab confirmation rendered inside that floor window.</td></tr>
+          <tr><td>Restart &amp; placement</td><td>After restart, all folders come back as tabs in one main window in the saved order. Each moved window's size and position are remembered per folder for the next time it is moved.</td></tr>
+        </tbody></table></div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script src="mock.js"></script>
+<script src="window-move-m24.js"></script>
+</body>
+</html>

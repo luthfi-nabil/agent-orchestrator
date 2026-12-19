@@ -88,6 +88,7 @@ Everything on disk is under `<project>\.agentmonitor\`. `am-core\src\layout.rs` 
 | Add a screen | `am-app\src\screens\<name>.rs` + `Screen` variant + mockup in `design\` |
 | Add a reusable widget or a colour | `am-app\src\ui.rs` or `theme.rs` |
 | Record, transcribe or dictate (milestone 10) | `am-media` for the mechanics; `am-engine\src\media.rs` (app wide service: one recording slot, settings, models, speech worker), `voice.rs` (child of `media.rs`: voice input), `meeting.rs` (one per floor: recording and the final pass), `meeting_pass.rs`, `meeting_files.rs`, `meeting_notes.rs` (notes temp, proposals, cards); off build: `meeting_off.rs` |
+| Realtime meeting assist (milestone 11) | `am-engine\src\live.rs` (the live pass: helper thread, pieces of both tracks, writes live lines), `assist.rs` (`struct Assist` on `Floor`: the assistant agent's life, brief, digest, stalls, refresh, backup, teardown), `assist_updates.rs` (what changed, the send rule, the queue item of kind `meeting`, question to the assistant), `assist_intake.rs` (the outbox file to `meeting`: checks, doubles, `suggestions.jsonl`, marks, `live` block); off build: `assist_off.rs`. Formats and rules in `am-core\src\assist.rs`. UI: `am-app\src\assist.rs` (state), `screens\assist.rs` (panel), `overlay.rs` + `screens\overlay.rs` (second window), `win.rs` (Windows calls) |
 | Convert engine data for display | a `map_*` function in `am-app\src\engine_backend.rs` |
 
 ## 5. Patterns to follow
@@ -196,3 +197,20 @@ Listed with fixes in `architecture-review.md` section 4:
 - `fake.rs` re-implements engine behaviour.
 - Engine errors are plain strings; `tracing` is unused.
 - Test helpers (`tmp`, `cfg`, `project`) are copied across `am-engine\tests\`.
+
+## 10. Meeting assist (milestone 11)
+
+| Module (`am-engine`) | Owns |
+|----------------------|------|
+| `live` | `LivePass`: one helper thread per Realtime recording, talks to the engine through channels only. Cuts both tracks into 2 to 12 s pieces, one speech job per track, the echo hold, repeats, the behind rule (note above 20 s, skip above 120 s), mute. Output `LiveOut` (`Segment`, `Behind`, `Skipped`, `Failed`, `Stalled`, `Ended`). |
+| `assist` | `Assist` on `Floor`: start and teardown of the assistant (a temp with `duty: "assist"`), brief, `digest.md`, login and brief checks, stall detection, "Start again", context refresh, backup provider, `AssistPause`. Called from `Floor::assist_tick`. |
+| `assist_updates` | Takes `Meetings::take_live_news()`, builds the update with `core::send_decision` (Fast or Calm), types it as a `meeting` queue item, writes `turn` lines, handles `AssistAsk`. |
+| `assist_intake` | Takes the assistant's outbox file addressed to `meeting` (called by `router.rs` before the message parse), refuses everything else it writes, writes `suggestions.jsonl`, `AssistMark`/`AssistClear`, keeps the `live` block of `meeting.json`. |
+
+**Single writer of `transcript.jsonl`.** The live pass appends live lines while recording. At the stop, `begin_finish` stops the pass and `tick_finishing` waits for it to end (10 s limit) before the final pass replaces the file. Two writers never run at once. The same rule for `suggestions.jsonl`: only `assist_intake` and `assist_updates` (turn lines) write it, both on the engine thread.
+
+**Duty exemptions.** An agent with `duty: "assist"` (`AgentRecord::is_assist()`) is not counted in the temps cap or `running_temps`, runs outside the temps switch, is exempt from token budgets and not counted to the floor budget (`budget.rs`), and from the breaker rules `loop`, `repeat` and `spend` (`breaker.rs`, `guard.rs`); only `storm` applies and it calls `assist_storm`. The name `meeting` is reserved as an address and agent name. The assistant may write only to `meeting` (no spawn or agent requests, no mail to agents or the user).
+
+**The overlay window boundary.** The suggestions window is a second window of the `iced::daemon` in `am-app` only. It draws from `app.media.assist` (the same state as the panel) and sends the same `MediaCmd::AssistMark`. The engine knows nothing about it: its place lives in `app.json` key `overlay`, written by the UI (`overlay.rs::save_place`, other keys kept). The engine's `TabStore::save` writes back only the `extra` keys it changed itself, so it never overwrites `overlay`. The one Windows call is in `win.rs` (`cfg(windows)`, no-op elsewhere).
+
+**Without `media`.** `assist_off.rs` has the same `impl Floor` entry points as `assist.rs` and `assist_intake.rs`; commands answer `AssistEvent::Refused("built without recording")`, ticks do nothing.

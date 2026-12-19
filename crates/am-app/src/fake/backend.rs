@@ -23,6 +23,10 @@ pub struct FakeBackend {
     ignore_limit: IgnoreLimitSettings,
     /// Recording and speech demo data, machine wide (milestone 10).
     media: Option<crate::fake_media::DemoMedia>,
+    #[cfg(test)]
+    pub(crate) started_floors: Vec<FloorId>,
+    #[cfg(test)]
+    pub(crate) activated_floors: Vec<FloorId>,
 }
 
 impl FakeBackend {
@@ -42,6 +46,10 @@ impl FakeBackend {
             skip: SkipSettings::default(),
             ignore_limit: IgnoreLimitSettings::default(),
             media: None,
+            #[cfg(test)]
+            started_floors: Vec::new(),
+            #[cfg(test)]
+            activated_floors: Vec::new(),
         }
     }
 
@@ -85,6 +93,16 @@ impl FakeBackend {
         self.sims.iter_mut().find(|s| s.fid == id)
     }
 
+    #[cfg(test)]
+    pub(crate) fn workflow_mut(
+        &mut self,
+        id: FloorId,
+    ) -> Option<&mut crate::fake_workflow::DemoWorkflow> {
+        let sim = self.sim(id)?;
+        sim.init_workflow();
+        sim.workflow.as_mut()
+    }
+
     fn emit_providers(&mut self) {
         for p in &mut self.providers {
             p.agents = self
@@ -112,11 +130,8 @@ impl FakeBackend {
         } else {
             Vec::new()
         };
-        p.models = am_core::models::effective_models_with_live(
-            p.cfg.provider.id(),
-            &p.cfg.models,
-            &live,
-        );
+        p.models =
+            am_core::models::effective_models_with_live(p.cfg.provider.id(), &p.cfg.models, &live);
     }
 
     fn finish_job(&mut self, cmd: ProviderCmd) {
@@ -260,7 +275,17 @@ impl Backend for FakeBackend {
         self.emit_providers();
     }
 
-    fn activate_floor(&mut self, _floor: FloorId) {}
+    fn activate_floor(&mut self, floor: FloorId) {
+        let _ = floor;
+        #[cfg(test)]
+        self.activated_floors.push(floor);
+    }
+
+    fn start_floor(&mut self, floor: FloorId) {
+        let _ = floor;
+        #[cfg(test)]
+        self.started_floors.push(floor);
+    }
 
     fn move_floor(&mut self, from: usize, to: usize) {
         if from < self.sims.len() && to < self.sims.len() {
@@ -285,6 +310,29 @@ impl Backend for FakeBackend {
     }
 
     fn send(&mut self, floor: FloorId, cmd: EngineCommand) {
+        if let EngineCommand::CancelTurn(ref agent) = cmd {
+            let prov_ok = self
+                .sim(floor)
+                .and_then(|s| s.floor.as_ref())
+                .and_then(|f| f.agents.iter().find(|a| a.info.id == *agent))
+                .map(|a| a.info.provider)
+                .is_none_or(|p| {
+                    self.providers
+                        .iter()
+                        .find(|i| i.cfg.provider == p)
+                        .is_some_and(|i| i.cancel_enabled)
+                });
+            if !prov_ok {
+                self.events.push(EngineEvent::Composer {
+                    floor,
+                    agent: agent.clone(),
+                    note: ComposerNote::CancelRefused {
+                        reason: "cancel key is not configured for this provider".into(),
+                    },
+                });
+                return;
+            }
+        }
         if let Some(s) = self.sim(floor) {
             s.send(cmd);
         }
@@ -387,12 +435,14 @@ impl Backend for FakeBackend {
             ProviderCmd::Save(cfg) => {
                 if let Some(p) = self.provider(cfg.provider) {
                     p.cfg = cfg;
+                    p.sync_cancel();
                     Self::refresh_models(p);
                 }
             }
             ProviderCmd::Reset(prov) => {
                 if let Some(p) = self.provider(prov) {
                     p.cfg = ProviderConfig::defaults(prov);
+                    p.sync_cancel();
                     Self::refresh_models(p);
                 }
             }
@@ -474,5 +524,10 @@ impl Backend for FakeBackend {
 
     fn mode_label(&self) -> Option<&'static str> {
         Some("demo data")
+    }
+
+    #[cfg(test)]
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
     }
 }

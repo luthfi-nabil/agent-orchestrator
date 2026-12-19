@@ -92,6 +92,21 @@ pub enum EventKind {
     ModelDownload,
     /// One voice input: seconds, characters, language, milliseconds. Never the text.
     VoiceInput,
+    /// The meeting assistant started (agent, provider, model). Group "meeting" (milestone 11).
+    AssistStart,
+    AssistStop,
+    /// A suggestion was shown: seq, kind, cards. Never its text.
+    AssistSuggestion,
+    /// The assistant stalled: the reason.
+    AssistStalled,
+    /// The assistant was cleared and briefed again.
+    AssistRefresh,
+    /// The live text is this many seconds behind.
+    LiveBehind,
+    /// User cancelled a running turn (M23a).
+    Cancel,
+    /// Project workflow file (AGENTS.md / CLAUDE.md) scan, dismiss, or save (M24a).
+    Workflow,
 }
 
 impl EventKind {
@@ -107,6 +122,12 @@ impl EventKind {
                 | EventKind::MeetingFailed
                 | EventKind::ModelDownload
                 | EventKind::VoiceInput
+                | EventKind::AssistStart
+                | EventKind::AssistStop
+                | EventKind::AssistSuggestion
+                | EventKind::AssistStalled
+                | EventKind::AssistRefresh
+                | EventKind::LiveBehind
         )
     }
 }

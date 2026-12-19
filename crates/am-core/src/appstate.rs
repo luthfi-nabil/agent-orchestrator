@@ -52,9 +52,28 @@ pub struct AppState {
     /// subsequent queued items. Default false (preserves Feature 12 pause-on-failure).
     #[serde(default, rename = "queueContinueOnFailure")]
     pub queue_continue_on_failure: bool,
+    /// M24.1: folders where the user dismissed the missing-workflow-file banner/flag.
+    #[serde(default, rename = "workflowFlagDismissed")]
+    pub workflow_flag_dismissed: Vec<String>,
+    /// M24b: remembered moved-window size & position per project folder.
+    #[serde(default, rename = "movedWindows")]
+    pub moved_windows: std::collections::BTreeMap<String, MovedWinPlace>,
     /// Keys owned by other parts of the app; kept as they are.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// Saved geometry of a folder's moved floor window (M24b, Decision D3).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MovedWinPlace {
+    pub w: f32,
+    pub h: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f32>,
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 /// The "Ask me first" / "No approval" setting of one folder.
@@ -87,6 +106,8 @@ impl Default for AppState {
             secret_names: vec![],
             late_grace_secs: default_late_grace(),
             queue_continue_on_failure: false,
+            workflow_flag_dismissed: vec![],
+            moved_windows: Default::default(),
             extra: Map::new(),
         }
     }
@@ -143,6 +164,18 @@ pub fn default_path() -> PathBuf {
     data_dir().join("app.json")
 }
 
+/// One lock for every read-modify-write of `app.json` in this process (S8): the UI thread saves the
+/// window place of the suggestions window, the engine thread saves the tabs; each loads the whole
+/// file, changes its keys and writes it back, so without this a save in between is lost. Hold the
+/// guard from the load to the save, and never while waiting for anything else.
+static APP_JSON_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub fn lock_app_json() -> std::sync::MutexGuard<'static, ()> {
+    APP_JSON_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 impl AppState {
     /// A missing file is an empty state; an unreadable one is an error (never silently reset).
     pub fn load(path: &Path) -> Result<Self> {
@@ -175,6 +208,41 @@ impl AppState {
         if setting != ApprovalSetting::Ask {
             self.automation_approval.insert(folder.to_owned(), setting);
         }
+    }
+
+    /// Whether the missing-workflow-file flag has been dismissed for `folder` (M24.1).
+    pub fn is_workflow_flag_dismissed(&self, folder: &str) -> bool {
+        self.workflow_flag_dismissed
+            .iter()
+            .any(|f| same_folder(f, folder))
+    }
+
+    /// Dismiss or re-enable the missing-workflow-file flag for `folder` (M24.1).
+    pub fn set_workflow_flag_dismissed(&mut self, folder: &str, dismissed: bool) {
+        self.workflow_flag_dismissed
+            .retain(|f| !same_folder(f, folder));
+        if dismissed {
+            self.workflow_flag_dismissed.push(folder.to_owned());
+        }
+    }
+
+    /// Saved moved-window geometry for `folder`, matching across path spellings (M24b, D3).
+    pub fn moved_window_for(&self, folder: &str) -> Option<MovedWinPlace> {
+        self.moved_windows
+            .iter()
+            .find(|(k, _)| same_folder(k, folder))
+            .map(|(_, v)| *v)
+    }
+
+    /// Remember the moved-window geometry for `folder` (M24b, D3).
+    pub fn set_moved_window(&mut self, folder: &str, place: MovedWinPlace) {
+        self.moved_windows.retain(|k, _| !same_folder(k, folder));
+        self.moved_windows.insert(folder.to_owned(), place);
+    }
+
+    /// Remove any saved moved-window geometry for `folder` (M24b).
+    pub fn remove_moved_window(&mut self, folder: &str) {
+        self.moved_windows.retain(|k, _| !same_folder(k, folder));
     }
 
     pub fn is_open(&self, folder: &str) -> bool {
@@ -279,6 +347,39 @@ impl AppState {
 mod tests {
     use super::*;
     use crate::testutil::tempdir;
+
+    /// S8: two threads that each load the file, add a key and save it do not lose each other's key
+    /// when both hold the app.json lock; and the lock is exclusive.
+    #[test]
+    fn the_app_json_lock_serialises_read_modify_write() {
+        let d = tempdir();
+        let p = d.join("app.json");
+        {
+            let _g = lock_app_json();
+            assert!(
+                APP_JSON_LOCK.try_lock().is_err(),
+                "a second holder must wait"
+            );
+        }
+        let workers: Vec<_> = (0..8)
+            .map(|t| {
+                let p = p.clone();
+                std::thread::spawn(move || {
+                    for n in 0..25 {
+                        let _g = lock_app_json();
+                        let mut s = AppState::load(&p).unwrap();
+                        s.extra.insert(format!("k{t}-{n}"), serde_json::json!(n));
+                        std::thread::yield_now();
+                        s.save(&p).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for w in workers {
+            w.join().unwrap();
+        }
+        assert_eq!(AppState::load(&p).unwrap().extra.len(), 8 * 25);
+    }
 
     #[test]
     fn open_close_reopen_and_active() {
@@ -453,5 +554,94 @@ mod tests {
         std::fs::write(&p_custom, r#"{"tabs":["D:\\a"],"max_tabs":5}"#).unwrap();
         let loaded_custom = AppState::load(&p_custom).unwrap();
         assert_eq!(loaded_custom.max_tabs, 5);
+    }
+
+    #[test]
+    fn workflow_flag_dismissed_defaults_empty_and_roundtrips() {
+        let old: AppState = serde_json::from_str(r#"{"tabs":["D:\\a"]}"#).unwrap();
+        assert!(old.workflow_flag_dismissed.is_empty());
+        assert!(!old.is_workflow_flag_dismissed(r"D:\a"));
+
+        let mut s = old;
+        s.set_workflow_flag_dismissed(r"D:\Proj\One", true);
+        assert!(s.is_workflow_flag_dismissed(r"D:\Proj\One"));
+        if cfg!(windows) {
+            assert!(s.is_workflow_flag_dismissed("d:/proj/one/"));
+        }
+
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(
+            json["workflowFlagDismissed"],
+            serde_json::json!([r"D:\Proj\One"])
+        );
+        let back: AppState = serde_json::from_value(json).unwrap();
+        assert_eq!(back, s);
+
+        s.set_workflow_flag_dismissed(r"D:\Proj\One\", false);
+        assert!(s.workflow_flag_dismissed.is_empty());
+        assert!(!s.is_workflow_flag_dismissed(r"D:\Proj\One"));
+    }
+
+    #[test]
+    fn moved_windows_defaults_empty_and_roundtrips_with_same_folder() {
+        // Pre-M24b app.json without `movedWindows` loads cleanly and preserves unknown keys.
+        let old: AppState =
+            serde_json::from_str(r#"{"tabs":["D:\\a"],"overlay":{"x":12}}"#).unwrap();
+        assert!(old.moved_windows.is_empty());
+        assert_eq!(old.moved_window_for(r"D:\a"), None);
+        assert_eq!(old.extra["overlay"]["x"], 12);
+
+        let d = tempdir();
+        let p = d.join("app.json");
+        let mut s = old;
+        let place1 = MovedWinPlace {
+            w: 1040.0,
+            h: 760.0,
+            x: Some(120.0),
+            y: Some(80.0),
+            maximized: false,
+        };
+        s.set_moved_window(r"D:\Proj\One", place1);
+        assert_eq!(s.moved_window_for(r"D:\Proj\One"), Some(place1));
+        assert_eq!(s.moved_window_for(r"\\?\D:\Proj\One\"), Some(place1));
+        assert_eq!(s.moved_window_for("D:/Proj/One/"), Some(place1));
+        if cfg!(windows) {
+            assert_eq!(s.moved_window_for("d:/proj/one/"), Some(place1));
+            assert_eq!(s.moved_window_for(r"\\?\d:\proj\ONE"), Some(place1));
+        }
+
+        // Updating with another spelling replaces the existing key instead of duplicating it.
+        let place2 = MovedWinPlace {
+            w: 900.0,
+            h: 640.0,
+            x: None,
+            y: None,
+            maximized: true,
+        };
+        let update_key = if cfg!(windows) {
+            r"\\?\d:\proj\one\"
+        } else {
+            "D:/Proj/One/"
+        };
+        s.set_moved_window(update_key, place2);
+        assert_eq!(s.moved_windows.len(), 1);
+        assert_eq!(s.moved_window_for(r"D:\Proj\One"), Some(place2));
+
+        s.save(&p).unwrap();
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(raw["overlay"]["x"], 12);
+        assert_eq!(raw["movedWindows"][update_key]["w"], 900.0);
+        assert_eq!(raw["movedWindows"][update_key]["h"], 640.0);
+        assert_eq!(raw["movedWindows"][update_key]["maximized"], true);
+        assert!(raw["movedWindows"][update_key].get("x").is_none());
+        assert!(raw["movedWindows"][update_key].get("y").is_none());
+
+        let loaded = AppState::load(&p).unwrap();
+        assert_eq!(loaded, s);
+
+        let mut removed = loaded;
+        removed.remove_moved_window("D:/Proj/One");
+        assert!(removed.moved_windows.is_empty());
+        assert_eq!(removed.moved_window_for(r"D:\Proj\One"), None);
     }
 }

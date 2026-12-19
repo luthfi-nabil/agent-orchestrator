@@ -795,7 +795,12 @@ fn f8_4_agy_model_groups_and_stale_reading() {
     // an Antigravity agent is active), where:
     // - "Claude and GPT models" 5h window is at 92% used (8% remaining -> >= 90% pause threshold)
     // - "Gemini Models" 5h window is at 1% used (99% remaining -> < 80% threshold)
-    let agy_json = json!({
+    // Reset times are relative to now: a window whose `resets_at` is past is stale and ignored
+    // (limits.rs `window_is_stale`), so fixed dates in the past made this test fail.
+    let reset_5h = (chrono::Utc::now() + chrono::Duration::hours(4)).to_rfc3339();
+    let reset_7d = (chrono::Utc::now() + chrono::Duration::days(5)).to_rfc3339();
+    let agy_json = |claude_remaining: f64| {
+        json!({
         "num_turns": 0,
         "command": {
             "name": "usage",
@@ -804,35 +809,42 @@ fn f8_4_agy_model_groups_and_stale_reading() {
                     {
                         "name": "Gemini Models",
                         "buckets": [
-                            {"window": "5h", "remaining_fraction": 0.99, "reset_time": "2026-11-15T15:00:00Z"},
-                            {"window": "7d", "remaining_fraction": 1.0, "reset_time": "2026-11-21T15:00:00Z"}
+                            {"window": "5h", "remaining_fraction": 0.99, "reset_time": reset_5h},
+                            {"window": "7d", "remaining_fraction": 1.0, "reset_time": reset_7d}
                         ]
                     },
                     {
                         "name": "Claude and GPT models",
                         "buckets": [
-                            {"window": "5h", "remaining_fraction": 0.08, "reset_time": "2026-11-15T15:00:00Z"},
-                            {"window": "7d", "remaining_fraction": 0.53, "reset_time": "2026-11-21T15:00:00Z"}
+                            {"window": "5h", "remaining_fraction": claude_remaining, "reset_time": reset_5h},
+                            {"window": "7d", "remaining_fraction": 0.53, "reset_time": reset_7d}
                         ]
                     }
                 ]
             }
         }
     })
-    .to_string();
-    let old_checked_at = (chrono::Utc::now() - chrono::Duration::minutes(16)).to_rfc3339();
-    let parsed = parse_agy_usage_json(&agy_json).unwrap();
-    let agy_rec = ProviderLimitRecord {
-        status: LimitStatus::Ok,
-        plan: parsed.plan,
-        checked_at: Some(old_checked_at),
-        source: Some("cli".into()),
-        windows: parsed.windows,
-        ..ProviderLimitRecord::for_provider("antigravity")
+    .to_string()
     };
-    let mut lf = LimitsFile::default();
-    lf.providers.insert("antigravity".into(), agy_rec);
-    lf.save(&limits_path).unwrap();
+    let old_checked_at = (chrono::Utc::now() - chrono::Duration::minutes(16)).to_rfc3339();
+    // The start gate refuses to start an agent whose group is at 90 % (limits.rs
+    // `start_blocked_by_limit`), so the agents start while the Claude group is low and the
+    // reading is written again at 92 % once they run (the floor takes a newer `limits.json`).
+    let write_limits = |claude_remaining: f64| {
+        let parsed = parse_agy_usage_json(&agy_json(claude_remaining)).unwrap();
+        let agy_rec = ProviderLimitRecord {
+            status: LimitStatus::Ok,
+            plan: parsed.plan,
+            checked_at: Some(old_checked_at.clone()),
+            source: Some("cli".into()),
+            windows: parsed.windows,
+            ..ProviderLimitRecord::for_provider("antigravity")
+        };
+        let mut lf = LimitsFile::default();
+        lf.providers.insert("antigravity".into(), agy_rec);
+        lf.save(&limits_path).unwrap();
+    };
+    write_limits(0.90);
 
     let mut r = Rig::open_with(&p, guard_cfg(&limits_path));
     settle_claude_agent(&mut r, "lead", "claude-sonnet-4-6");
@@ -855,6 +867,9 @@ fn f8_4_agy_model_groups_and_stale_reading() {
         }));
         settle_claude_agent(&mut r, id, model);
     }
+
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // a newer modified time
+    write_limits(0.08);
 
     // Verify GuardView resolves each Antigravity agent to its own model group & percentage,
     // and reports read_ago >= 900s (>15m).

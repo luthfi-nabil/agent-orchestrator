@@ -202,6 +202,9 @@ pub struct MeetingFile {
     pub seconds: u64,
     pub mode: MeetingMode,
     pub assist: Assist,
+    /// Realtime only (milestone 11): the `live` block. A meeting made by milestone 10 has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<crate::assist::LiveInfo>,
     pub state: MeetingState,
     pub failed_step: Option<FailedStep>,
     pub error: Option<String>,
@@ -232,6 +235,7 @@ impl Default for MeetingFile {
             seconds: 0,
             mode: MeetingMode::default(),
             assist: Assist::default(),
+            live: None,
             state: MeetingState::default(),
             failed_step: None,
             error: None,
@@ -343,6 +347,9 @@ pub struct MeetingView {
     pub mode: MeetingMode,
     /// The microphone is muted.
     pub muted: bool,
+    /// The assistant of a Realtime meeting (milestone 11); `None` for After finished.
+    #[serde(default)]
+    pub assist: Option<crate::assist::AssistView>,
 }
 
 /// Read every meeting of a `meetings\` folder, newest first. A missing folder is an empty list;

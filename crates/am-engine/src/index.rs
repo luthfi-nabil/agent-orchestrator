@@ -155,4 +155,19 @@ impl Floor {
             self.index_status(agent, id, DeliveryStatus::Handled);
         }
     }
+
+    /// Move cancelled messages to `inbox\.cancelled`, mark them cancelled, and refresh any
+    /// linked chat post (M23a-B04).
+    pub(crate) fn file_cancelled(&self, agent: &str, ids: &[String]) {
+        for id in ids {
+            {
+                let res = message::mark_inbox_cancelled(&self.layout, agent, id);
+                self.note_err("router.file", None, "file a cancelled inbox message", res);
+            }
+            self.index_status(agent, id, DeliveryStatus::Cancelled);
+            if let Some(pid) = self.chat.store.find_by_message(id).map(|p| p.id.clone()) {
+                self.emit_post(&pid);
+            }
+        }
+    }
 }

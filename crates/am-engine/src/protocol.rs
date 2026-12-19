@@ -159,7 +159,11 @@ pub fn system_brief(layout: &FloorLayout, agent: &AgentRecord) -> String {
 }
 
 /// First prompt of a fresh agent, and the prompt after a clear.
-pub fn start_prompt(layout: &FloorLayout, agent: &AgentRecord) -> String {
+pub fn start_prompt(
+    layout: &FloorLayout,
+    agent: &AgentRecord,
+    workflow_file: Option<&std::path::Path>,
+) -> String {
     let a = layout.agent(&agent.id);
     let mut s = format!(
         "Session start. Read {} and the Rules part of {}. Floor protocol: {}.",
@@ -167,6 +171,9 @@ pub fn start_prompt(layout: &FloorLayout, agent: &AgentRecord) -> String {
         a.memory().display(),
         layout.protocol_md().display()
     );
+    if let Some(wf) = workflow_file {
+        s.push_str(&format!(" Project rules: {}. Read it first.", wf.display()));
+    }
     if agent.is_lead() {
         s.push_str(
             " You are the orchestrator of this floor: you can message agents, ask the app for temps \
@@ -198,14 +205,21 @@ pub fn temp_prompt(
     objective: &str,
     parent: &str,
     isolated: bool,
+    workflow_file: Option<&std::path::Path>,
 ) -> String {
     let a = layout.agent(&agent.id);
     let mut s = format!(
-        "[TEMP JOB] You are a temp: one job, then done. Floor protocol: {}. Your folder: {}.\n\nObjective:\n{}\n\n",
+        "[TEMP JOB] You are a temp: one job, then done. Floor protocol: {}. Your folder: {}.\n",
         layout.protocol_md().display(),
         a.dir().display(),
-        objective.trim()
     );
+    if let Some(wf) = workflow_file {
+        s.push_str(&format!(
+            "Project rules: {}. Read it first.\n",
+            wf.display()
+        ));
+    }
+    s.push_str(&format!("\nObjective:\n{}\n\n", objective.trim()));
     if isolated {
         s.push_str(&format!(
             "You work in your own git worktree on branch `{}`. Commit your work or leave it; the app commits leftovers when you finish. Do not push.\n",
@@ -254,5 +268,44 @@ mod tests {
         // the real one uses the program the hooks call
         let real = protocol_md(&layout);
         assert!(real.contains(&format!("{} secret run", crate::helper::secret_command())));
+    }
+
+    #[test]
+    fn start_and_temp_prompts_include_workflow_file_only_when_given() {
+        let layout = FloorLayout::new(std::env::temp_dir().join("am-proto-wf"));
+        let agent = AgentRecord {
+            id: "dev".into(),
+            name: "Dev".into(),
+            cwd: std::env::temp_dir(),
+            provider: "antigravity".into(),
+            model: "m".into(),
+            role: "Developer".into(),
+            goal: "Build things".into(),
+            permission_mode: am_core::registry::PermissionMode::Bypass,
+            archived: false,
+            is_temp: false,
+            parent: None,
+            branch: None,
+            duty: String::new(),
+            token_cap: None,
+            command: None,
+            allow_api_keys: false,
+            skip_permissions: None,
+            created_at: String::new(),
+        };
+        let wf = layout.project().join("AGENTS.md");
+
+        let without = start_prompt(&layout, &agent, None);
+        assert!(!without.contains("Project rules:"));
+        let with_wf = start_prompt(&layout, &agent, Some(&wf));
+        assert!(with_wf.contains(&format!("Project rules: {}. Read it first.", wf.display())));
+
+        let t_without = temp_prompt(&layout, &agent, "Do X", "lead", false, None);
+        assert!(!t_without.contains("Project rules:"));
+        let t_with = temp_prompt(&layout, &agent, "Do X", "lead", true, Some(&wf));
+        assert!(t_with.contains(&format!(
+            "Project rules: {}. Read it first.\n",
+            wf.display()
+        )));
     }
 }

@@ -17,9 +17,11 @@ use crate::theme::*;
 use crate::ui::*;
 use crate::uiprefs::TermDock;
 
-/// True when this agent's terminal is shown in its own window.
-pub fn is_popped(app: &App, agent: &str) -> bool {
-    app.popout.as_ref().is_some_and(|p| p.agent == agent)
+/// True when this agent's terminal on `floor` is shown in its own window.
+pub fn is_popped(app: &App, floor: FloorId, agent: &str) -> bool {
+    app.popout
+        .as_ref()
+        .is_some_and(|p| p.floor == floor && p.agent == agent)
 }
 
 /// "Bottom | Right": where the terminal sits in the agent view.
@@ -113,7 +115,7 @@ pub fn popped_panel<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> 
 /// Contents of the terminal window: bar, the live screen, a footer and the composer.
 pub fn window<'a>(app: &'a App, p: &'a PopOut) -> Element<'a, Message> {
     let t = app.t;
-    let Some(a) = app.agent(&p.agent) else {
+    let Some(a) = app.agent_in_floor(p.floor, &p.agent) else {
         return container(label("Agent not found.", TS_SM, t.text_faint))
             .center(Length::Fill)
             .style(move |_| fill(t.bg_app))
@@ -150,7 +152,9 @@ pub fn window<'a>(app: &'a App, p: &'a PopOut) -> Element<'a, Message> {
         "Waiting for the terminal…"
     };
     let screen: Element<'a, Message> = canvas(TermCanvas {
-        snapshot: app.terms.get(&a.id).filter(|_| !a.is_archived()),
+        snapshot: app
+            .term_snapshot(p.floor, &a.id)
+            .filter(|_| !a.is_archived()),
         tokens: t,
         focused: p.focused,
         placeholder,
@@ -193,6 +197,12 @@ pub fn window<'a>(app: &'a App, p: &'a PopOut) -> Element<'a, Message> {
     .width(Length::Fill)
     .clip(true)
     .style(move |_| fill(t.bg_surface));
+    let tab_key = app
+        .tab_key_of_floor(p.floor)
+        .unwrap_or_else(|| app.tab_key());
+    let queue = app
+        .floor_snapshot_by_id(p.floor)
+        .and_then(|f| f.queues.get(&a.id));
     let body = container(column![
         bar,
         hline(&t),
@@ -200,7 +210,24 @@ pub fn window<'a>(app: &'a App, p: &'a PopOut) -> Element<'a, Message> {
         hline(&t),
         foot,
         hline(&t),
-        super::composer::view(app, a)
+        super::composer::view_ctx(
+            app,
+            super::composer::ComposerCtx {
+                origin: crate::composer::ComposerOrigin::Popout {
+                    win: p.win,
+                    tab_key,
+                    floor: p.floor,
+                },
+                win: Some(p.win),
+                tab_key,
+                floor: p.floor,
+                agent: a,
+                queue,
+                win_h: app.win_size.height,
+                composer_drag: app.composer_drag.is_some(),
+                editor_id: iced::widget::Id::from(format!("composer-box-pop-{}", p.floor)),
+            },
+        )
     ])
     .width(Length::Fill)
     .height(Length::Fill)

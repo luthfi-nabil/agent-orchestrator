@@ -5,7 +5,9 @@
 //! runtime. A subscriber that cannot keep up is dropped instead of blocking the PTY reader.
 
 use std::collections::VecDeque;
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
+use std::sync::mpsc::{
+    sync_channel, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError,
+};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -33,6 +35,7 @@ pub struct OutputReceiver {
 
 impl OutputReceiver {
     /// Next chunk, waiting up to `timeout`. `Ok(None)` on timeout, `Err(())` when closed.
+    #[allow(clippy::result_unit_err)] // `Err(())` means "closed"; no other error exists.
     pub fn recv_timeout(&self, timeout: Duration) -> Result<Option<Vec<u8>>, ()> {
         match self.rx.recv_timeout(timeout) {
             Ok(v) => Ok(Some(v)),
@@ -42,6 +45,7 @@ impl OutputReceiver {
     }
 
     /// Next chunk without waiting. `Ok(None)` when nothing is ready, `Err(())` when closed.
+    #[allow(clippy::result_unit_err)] // `Err(())` means "closed"; no other error exists.
     pub fn try_recv(&self) -> Result<Option<Vec<u8>>, ()> {
         match self.rx.try_recv() {
             Ok(v) => Ok(Some(v)),

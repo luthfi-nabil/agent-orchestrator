@@ -505,7 +505,9 @@ fn provider_defaults_and_not_found_are_reported() {
         assert_eq!(d.skip_flag, "");
         assert_eq!(d.model_args, "mini --model $models");
         assert_eq!(
-            d.skip_env.get("OPENCODE_CONFIG_CONTENT").map(String::as_str),
+            d.skip_env
+                .get("OPENCODE_CONFIG_CONTENT")
+                .map(String::as_str),
             Some(r#"{"permission":"allow"}"#)
         );
         assert!(d.cli_env.is_empty());
@@ -660,7 +662,8 @@ fn provider_m15_fields_round_trip_and_defaults_stay_empty_in_app_json() {
     let app_json = tmp.join("app.json");
 
     {
-        let (engine, rx) = Engine::start_with_state(EngineConfig::default(), app_json.clone()).unwrap();
+        let (engine, rx) =
+            Engine::start_with_state(EngineConfig::default(), app_json.clone()).unwrap();
         let mut b = EngineBackend::with_engine(engine, rx);
         let mut og = ProviderConfig::defaults(Provider::OpenCodeGo);
         og.model_args = "mini -m $models".into();
@@ -697,7 +700,9 @@ fn provider_m15_fields_round_trip_and_defaults_stay_empty_in_app_json() {
     assert_eq!(og2.model_args, "mini -m $models");
     assert_eq!(og2.cli_env.get("FOO").map(String::as_str), Some("bar=baz"));
     assert_eq!(
-        og2.skip_env.get("OPENCODE_CONFIG_CONTENT").map(String::as_str),
+        og2.skip_env
+            .get("OPENCODE_CONFIG_CONTENT")
+            .map(String::as_str),
         Some(r#"{"permission":"allow","share":"manual"}"#)
     );
     let claude = b2
@@ -832,12 +837,20 @@ fn a_real_terminal_snapshot_carries_scrollback_the_ui_can_scroll() {
 #[test]
 fn ignore_limit_round_trips_through_the_engine() {
     let mut b = EngineBackend::with_config(EngineConfig::default());
-    assert!(!b.ignore_limit_settings().get(Provider::ClaudeCode, "sonnet-5.5"));
+    assert!(!b
+        .ignore_limit_settings()
+        .get(Provider::ClaudeCode, "sonnet-5.5"));
     b.set_ignore_limit(Provider::ClaudeCode, "sonnet-5.5", true);
-    assert!(b.ignore_limit_settings().get(Provider::ClaudeCode, "sonnet-5.5"));
-    assert!(!b.ignore_limit_settings().get(Provider::ClaudeCode, "opus-5.5"));
+    assert!(b
+        .ignore_limit_settings()
+        .get(Provider::ClaudeCode, "sonnet-5.5"));
+    assert!(!b
+        .ignore_limit_settings()
+        .get(Provider::ClaudeCode, "opus-5.5"));
     b.set_ignore_limit(Provider::ClaudeCode, "sonnet-5.5", false);
-    assert!(!b.ignore_limit_settings().get(Provider::ClaudeCode, "sonnet-5.5"));
+    assert!(!b
+        .ignore_limit_settings()
+        .get(Provider::ClaudeCode, "sonnet-5.5"));
 }
 
 #[test]
@@ -895,4 +908,36 @@ fn queue_continue_on_failure_and_prompt_history_round_trip_through_engine() {
     assert!(seen, "PromptHistory event should return persisted prompt");
     b.close_floor(id);
     let _ = std::fs::remove_dir_all(&p);
+}
+
+/// M11-F06 gap (reported by the Frontend Developer): `agent_info` shows the duty mark only for an
+/// agent whose `record.duty` is the meeting assistant's. Takes a real `AgentView` from a floor and
+/// sets the duty on a copy. Added by the Tester (M11-T01).
+#[test]
+fn agent_info_carries_the_meeting_assistant_duty() {
+    let (engine, mut rx) = Engine::start(EngineConfig::default());
+    let p = proj("duty");
+    let id = engine.open_folder(&p).unwrap();
+    let t = Instant::now();
+    let mut lead: Option<am_engine::AgentView> = None;
+    while t.elapsed() < Duration::from_secs(20) && lead.is_none() {
+        while let Ok(e) = rx.try_recv() {
+            if e.floor != id {
+                continue;
+            }
+            if let am_engine::EngineEvent::Floor(v) = e.event {
+                lead = v.agents.into_iter().find(|a| a.record.id == "lead");
+            }
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    let mut v = lead.expect("the lead's view");
+    assert!(
+        !map::agent_info(&v).assist,
+        "an ordinary agent has no duty mark"
+    );
+    v.record.duty = am_core::assist::DUTY_ASSIST.to_string();
+    assert!(map::agent_info(&v).assist, "the assistant is marked");
+    v.record.duty = "something-else".into();
+    assert!(!map::agent_info(&v).assist, "another duty is not the mark");
 }

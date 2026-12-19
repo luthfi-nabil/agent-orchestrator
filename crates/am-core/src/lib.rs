@@ -5,6 +5,7 @@
 pub mod activity;
 pub mod agentreq;
 pub mod appstate;
+pub mod assist;
 pub mod attachment;
 pub mod automation;
 pub mod board;
@@ -19,6 +20,7 @@ pub mod eventlog;
 pub mod fleet;
 pub mod floorlock;
 pub mod fsutil;
+pub mod ignorelimit;
 pub mod layout;
 pub mod limits;
 pub mod media;
@@ -32,9 +34,9 @@ pub mod registry;
 pub mod secretname;
 pub mod settings;
 pub mod skills;
-pub mod ignorelimit;
 pub mod skipperm;
 pub mod spawn;
+pub mod workflow;
 
 pub use env::{format_env_lines, parse_env_lines};
 pub use error::{Error, Result};

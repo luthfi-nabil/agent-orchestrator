@@ -250,6 +250,7 @@ impl World {
                 assist,
                 source: None,
                 notes: false,
+                assistant: None,
             },
         );
     }

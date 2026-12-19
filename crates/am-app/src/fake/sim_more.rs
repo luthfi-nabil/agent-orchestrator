@@ -88,6 +88,74 @@ impl FloorSim {
         }
         if matches!(
             cmd,
+            EngineCommand::WorkflowStatus
+                | EngineCommand::WorkflowDismissFlag { .. }
+                | EngineCommand::WorkflowOpen { .. }
+                | EngineCommand::WorkflowSave(..)
+        ) {
+            self.init_workflow();
+            let fid = self.fid;
+            let res = {
+                let Some(f) = self.floor.as_ref() else {
+                    return;
+                };
+                let refs: Vec<&AgentInfo> = f.agents.iter().map(|a| &a.info).collect();
+                self.workflow
+                    .as_mut()
+                    .and_then(|w| w.handle(fid, &cmd, &refs))
+            };
+            if let Some((evs, should_emit_floor, notified)) = res {
+                if notified > 0 {
+                    let note_path = match &cmd {
+                        EngineCommand::WorkflowSave(req) => self
+                            .workflow
+                            .as_ref()
+                            .map(|w| {
+                                w.path_for(crate::workflow::WorkflowTarget::from_core(req.target))
+                                    .display()
+                                    .to_string()
+                            })
+                            .unwrap_or_else(|| "AGENTS.md".to_owned()),
+                        _ => "AGENTS.md".to_owned(),
+                    };
+                    if let Some(f) = self.floor.as_mut() {
+                        let running_ids: Vec<String> = f
+                            .agents
+                            .iter()
+                            .filter(|a| {
+                                !a.info.is_archived()
+                                    && !a.info.assist
+                                    && a.info.state != AgentState::Paused
+                            })
+                            .map(|a| a.info.id.clone())
+                            .collect();
+                        for id in running_ids {
+                            f.q_seq += 1;
+                            let qid = format!("wf-{}", f.q_seq);
+                            let q = f.queues.entry(id).or_default();
+                            q.items.push(q_item(
+                                &qid,
+                                QueueSource::App,
+                                "app",
+                                QueueKind::Prompt,
+                                &[],
+                                &format!(
+                                    "The workflow file {note_path} changed. Re-read it before your next step."
+                                ),
+                                0,
+                            ));
+                        }
+                    }
+                }
+                self.events.extend(evs);
+                if should_emit_floor {
+                    self.emit_floor();
+                }
+            }
+            return;
+        }
+        if matches!(
+            cmd,
             EngineCommand::ChatPost { .. }
                 | EngineCommand::ChatClose { .. }
                 | EngineCommand::ChatMarkRead { .. }
@@ -102,9 +170,10 @@ impl FloorSim {
             let agents = self.agent_infos();
             let Some(c) = self.chat.as_mut() else { return };
             let out = c.handle(&cmd, &agents);
-            let posted_by_user = out.notes.iter().any(|n| {
-                matches!(n, crate::chat::ChatNote::Post(p) if p.from_user())
-            });
+            let posted_by_user = out
+                .notes
+                .iter()
+                .any(|n| matches!(n, crate::chat::ChatNote::Post(p) if p.from_user()));
             // One message per addressed agent, as the engine writes it (plan-m7 2.5).
             let sent: Vec<(String, String)> = out
                 .notes
@@ -685,6 +754,114 @@ impl FloorSim {
             EngineCommand::QueueSteer { agent, text } => {
                 self.q_add(&agent, text, true, true, vec![]);
             }
+            EngineCommand::CancelTurn(agent) => {
+                let Some(f) = self.floor.as_mut() else {
+                    return;
+                };
+                let Some(a) = f.agents.iter_mut().find(|a| a.info.id == agent) else {
+                    self.events.push(EngineEvent::Composer {
+                        floor: self.fid,
+                        agent,
+                        note: ComposerNote::CancelRefused {
+                            reason: "unknown agent".into(),
+                        },
+                    });
+                    return;
+                };
+                if a.info.is_archived() || a.info.assist || a.info.state != AgentState::Active {
+                    self.events.push(EngineEvent::Composer {
+                        floor: self.fid,
+                        agent,
+                        note: ComposerNote::CancelRefused {
+                            reason: if a.info.assist {
+                                "meeting assistant cannot be cancelled".into()
+                            } else {
+                                "agent is idle".into()
+                            },
+                        },
+                    });
+                    return;
+                }
+                a.info.state = AgentState::Idle;
+                a.info.cancelling = false;
+                a.busy_until = None;
+                let (item, can_resend, text, attachments) =
+                    if let Some(q) = f.queues.get_mut(&agent) {
+                        q.pause = QueuePause::AfterCancel;
+                        if let Some(mut cur) = q.now.take() {
+                            cur.state = QueueState::Cancelled;
+                            let can = matches!(cur.kind, QueueKind::Prompt | QueueKind::Messages);
+                            let id = cur.id.clone();
+                            let txt = cur.text.clone();
+                            let atts = cur.attachments.clone();
+                            q.history.insert(0, cur);
+                            q.history.truncate(20);
+                            (Some(id), can, Some(txt), atts)
+                        } else {
+                            (None, false, None, Vec::new())
+                        }
+                    } else {
+                        (None, false, None, Vec::new())
+                    };
+                self.events.push(EngineEvent::Composer {
+                    floor: self.fid,
+                    agent,
+                    note: ComposerNote::TurnCancelled {
+                        item,
+                        can_resend,
+                        text,
+                        attachments,
+                        input_warning: None,
+                    },
+                });
+                self.emit_floor();
+            }
+            EngineCommand::ResendCancelled { agent, item } => {
+                let found = self
+                    .floor
+                    .as_mut()
+                    .and_then(|f| f.queues.get_mut(&agent))
+                    .and_then(|q| {
+                        q.history
+                            .iter()
+                            .find(|i| i.id == item && i.state == QueueState::Cancelled)
+                            .cloned()
+                    });
+                let Some(it) = found else {
+                    return;
+                };
+                if let Some(q) = self.queue(&agent) {
+                    if q.pause == QueuePause::AfterCancel {
+                        q.pause = QueuePause::Running;
+                    }
+                    if it.source == QueueSource::User && it.kind == QueueKind::Prompt {
+                        self.events.push(EngineEvent::Composer {
+                            floor: self.fid,
+                            agent,
+                            note: ComposerNote::PromptRestored {
+                                text: it.text,
+                                attachments: it.attachments,
+                            },
+                        });
+                    } else {
+                        let mut requeued = it;
+                        requeued.state = QueueState::Queued;
+                        requeued.confirmed_by = None;
+                        requeued.error = None;
+                        let n_att = requeued.attachments.len();
+                        q.items.insert(0, requeued);
+                        self.events.push(EngineEvent::Composer {
+                            floor: self.fid,
+                            agent,
+                            note: ComposerNote::Queued {
+                                steer: false,
+                                attachments: n_att,
+                            },
+                        });
+                    }
+                }
+                self.emit_floor();
+            }
             EngineCommand::PromptHistoryLoad(target) => {
                 let entries = self
                     .prompt_history
@@ -755,6 +932,9 @@ impl FloorSim {
             steer,
         };
         let n_att = it.attachments.len();
+        if q.pause == QueuePause::AfterCancel {
+            q.pause = QueuePause::Running;
+        }
         if top {
             q.items.insert(0, it);
         } else {
@@ -780,6 +960,7 @@ impl FloorSim {
     pub(super) fn q_step(&mut self) -> bool {
         let tick = self.tick;
         let watched = self.watched.clone();
+        let watched_extra = self.watched_extra.clone();
         let Some(f) = self.floor.as_mut() else {
             return false;
         };
@@ -850,7 +1031,9 @@ impl FloorSim {
                 a.busy_until = Some(tick + 300);
             }
             changed = true;
-            if watched.as_deref() == Some(a.info.id.as_str()) {
+            if watched.as_deref() == Some(a.info.id.as_str())
+                || watched_extra.as_deref() == Some(a.info.id.as_str())
+            {
                 term_dirty = true;
             }
         }
@@ -948,7 +1131,9 @@ impl FloorSim {
                                     (&format!("({arg})"), None),
                                 ]));
                                 a.term.push(line(&[("  ⎿ ok", Some(8))]));
-                                if self.watched.as_deref() == Some(a.info.id.as_str()) {
+                                if self.watched.as_deref() == Some(a.info.id.as_str())
+                                    || self.watched_extra.as_deref() == Some(a.info.id.as_str())
+                                {
                                     self.term_dirty = true;
                                 }
                             }

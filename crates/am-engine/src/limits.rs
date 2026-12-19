@@ -334,6 +334,10 @@ impl Floor {
         }
         let ids: Vec<String> = self.limits.refused.keys().cloned().collect();
         for id in ids {
+            if self.teardowns.is_tearing_down(&id) {
+                self.limits.refused.remove(&id);
+                continue;
+            }
             let rec = self.registry.get(&id).filter(|r| !r.archived).cloned();
             let alive = self.rts.get(&id).is_some_and(|r| r.alive());
             let Some(rec) = rec.filter(|_| !alive) else {
@@ -342,7 +346,11 @@ impl Floor {
             };
             if self.start_blocked_by_limit(&rec, now).is_none() {
                 let boot = self.limits.refused.remove(&id).flatten();
-                self.log(EventKind::Limit, Some(&id), json!({ "level": "start-retry" }));
+                self.log(
+                    EventKind::Limit,
+                    Some(&id),
+                    json!({ "level": "start-retry" }),
+                );
                 self.start_session(&id, boot);
             }
         }
@@ -359,7 +367,7 @@ impl Floor {
             Some(id),
             json!({ "level": "resume", "reason": why }),
         );
-        if id != LEAD_ID {
+        if id != LEAD_ID && !self.is_limit_check_excluded(id) {
             let name = self
                 .registry
                 .get(id)
@@ -433,6 +441,45 @@ impl Floor {
         );
     }
 
+    /// Whether `id` should be excluded from 5-minute limit-check wakes and new limit-status
+    /// notes: missing or archived agents, and temps whose assigned cards are all `done`.
+    pub(crate) fn is_limit_check_excluded(&self, id: &str) -> bool {
+        if self.teardowns.is_tearing_down(id) {
+            return true;
+        }
+        let Some(rec) = self.registry.get(id) else {
+            return true;
+        };
+        if rec.archived {
+            return true;
+        }
+        if !rec.is_temp {
+            return false;
+        }
+        let loaded;
+        let cards: &[am_core::board::Card] = if let Some(view) = &self.board.last_view {
+            &view.cards
+        } else if self.layout.tasks().exists() {
+            let Ok(board) = am_core::board::Board::load(&self.layout) else {
+                return false;
+            };
+            loaded = board;
+            &loaded.cards
+        } else {
+            return false;
+        };
+        let mut has_assigned = false;
+        for card in cards {
+            if card.assignee.as_deref().map(str::trim) == Some(id) {
+                if card.status != am_core::board::Status::Done {
+                    return false;
+                }
+                has_assigned = true;
+            }
+        }
+        has_assigned
+    }
+
     /// Every 5 minutes wake the lead to check the agents' limits, but only while an agent is held
     /// by a usage limit. One message for all agents (not one per event).
     pub(crate) fn limit_check_tick(&mut self, at: Instant) {
@@ -455,22 +502,32 @@ impl Floor {
         let mut held: Vec<String> = self
             .rts
             .iter()
-            .filter(|(id, rt)| id.as_str() != LEAD_ID && rt.queue.has_pause(PauseKind::Limit))
+            .filter(|(id, rt)| {
+                id.as_str() != LEAD_ID
+                    && rt.queue.has_pause(PauseKind::Limit)
+                    && !self.is_limit_check_excluded(id)
+            })
             .map(|(id, _)| id.clone())
             .collect();
         if held.is_empty() {
             // The last agent came back and its resume note was throttled: tell the lead once.
             if !self.limits.resume_unannounced.is_empty() {
-                let mut back: Vec<String> = self.limits.resume_unannounced.drain().collect();
+                let candidates: Vec<String> = self.limits.resume_unannounced.drain().collect();
+                let mut back: Vec<String> = candidates
+                    .into_iter()
+                    .filter(|id| !self.is_limit_check_excluded(id))
+                    .collect();
                 back.sort();
-                let subject = "Limit check: no agents held by usage limits".to_owned();
-                let body = format!(
-                    "No agent is held by a usage limit any more. Resumed since the last note: {}.",
-                    back.join(", ")
-                );
-                #[cfg(test)]
-                self.limits.sent_notes.push(subject.clone());
-                self.send_app_inform(LEAD_ID, &subject, &body);
+                if !back.is_empty() {
+                    let subject = "Limit check: no agents held by usage limits".to_owned();
+                    let body = format!(
+                        "No agent is held by a usage limit any more. Resumed since the last note: {}.",
+                        back.join(", ")
+                    );
+                    #[cfg(test)]
+                    self.limits.sent_notes.push(subject.clone());
+                    self.send_app_inform(LEAD_ID, &subject, &body);
+                }
             }
             return;
         }
@@ -653,7 +710,11 @@ impl Floor {
                 .registry
                 .agents
                 .iter()
-                .filter(|a| !a.archived && Self::limit_provider_key(&a.provider) == p_rec.provider)
+                .filter(|a| {
+                    !a.archived
+                        && !self.teardowns.is_tearing_down(&a.id)
+                        && Self::limit_provider_key(&a.provider) == p_rec.provider
+                })
                 .cloned()
                 .collect();
 
@@ -747,7 +808,10 @@ impl Floor {
                             }),
                         );
                     }
-                    if (is_idle || already_paused) && a.id != LEAD_ID {
+                    if (is_idle || already_paused)
+                        && a.id != LEAD_ID
+                        && !self.is_limit_check_excluded(&a.id)
+                    {
                         let scope = win.group.as_deref().unwrap_or(&win.window);
                         let text = format!(
                             "Agent `{}` ({}) reached {}% of its `{}` usage limit ({}). Its queue is paused (`limit`).",
@@ -759,7 +823,9 @@ impl Floor {
                         );
                         self.note_limit_pause(&a.id, &a.name, &text, at);
                     }
-                } else if win.used_pct.saturating_add(resume_margin(p_rec.pause_pct)) < p_rec.pause_pct {
+                } else if win.used_pct.saturating_add(resume_margin(p_rec.pause_pct))
+                    < p_rec.pause_pct
+                {
                     self.resume_from_limit(&a.id, "usage is below the pause threshold", at);
                 }
             }
@@ -868,7 +934,8 @@ fn run_usage_command(provider: &str, command: &str) -> PollOutcome {
     ]);
 
     let mut cmd = Command::new(&program);
-    cmd.args(&args);
+    cmd.args(&args).stdin(std::process::Stdio::null());
+    crate::hide_console(&mut cmd);
     for k in env_to_remove(false) {
         cmd.env_remove(k);
     }
@@ -917,13 +984,9 @@ fn run_opencode_go_once(
     cmd.args(base_args)
         .args(extra)
         .stdin(std::process::Stdio::null());
+    crate::hide_console(&mut cmd);
     for k in env_to_remove(false) {
         cmd.env_remove(k);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     crate::provider_login::run_captured(cmd, POLL_TIMEOUT)
 }

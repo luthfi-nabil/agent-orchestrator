@@ -233,6 +233,7 @@ mod tests {
             skip_override: ov,
             skip_effective: eff,
             skip_launched: launched,
+            assist: false,
             state: AgentState::Idle,
             state_age_min: None,
             last_tool: None,
@@ -246,6 +247,7 @@ mod tests {
             queue: QueueSummary::default(),
             health: Health::Ok,
             session_missing: false,
+            cancelling: false,
         }
     }
 

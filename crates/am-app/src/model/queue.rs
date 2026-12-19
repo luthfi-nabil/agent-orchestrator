@@ -91,6 +91,7 @@ pub enum QueuePause {
     Running,
     ByUser,
     AfterFailure,
+    AfterCancel,
 }
 
 impl QueuePause {

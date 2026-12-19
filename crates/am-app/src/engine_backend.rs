@@ -34,7 +34,7 @@ use providers::*;
 
 const HISTORY_ROWS: usize = 1500;
 
-type HistoryKey = (String, usize, u16);
+type HistoryEntry = ((usize, u16), Vec<Vec<Cell>>);
 
 /// What the UI side keeps about one open floor.
 struct Open {
@@ -50,8 +50,8 @@ struct Open {
     term_dirty: bool,
     /// Second watched agent: the popped-out terminal window.
     watched_extra: Option<String>,
-    /// Cached scrollback: (agent, scrollback length, cols, rows).
-    history: Option<(HistoryKey, Vec<Vec<Cell>>)>,
+    /// Cached scrollback per agent: (scrollback length, cols) -> rows (M24b).
+    history: HashMap<String, HistoryEntry>,
     /// Temps seen running, to report them as finished when they vanish.
     seen_temps: HashMap<String, AgentInfo>,
     finished: Vec<FinishedTemp>,
@@ -182,7 +182,7 @@ impl EngineBackend {
             watched: None,
             term_dirty: false,
             watched_extra: None,
-            history: None,
+            history: HashMap::new(),
             seen_temps: HashMap::new(),
             finished: vec![],
             done_notes: HashMap::new(),
@@ -427,6 +427,7 @@ impl Open {
             guard: self.guard.clone(),
             chat_unread: self.chat_unread,
             chat_confirm: v.settings.chat_confirm_floor_post,
+            workflow: crate::workflow_map::summary(&v.workflow),
         })
     }
 
@@ -437,8 +438,8 @@ impl Open {
         // Always the live view: the UI does its own scrollback over `lines`.
         session.scroll_to(0);
         let snap = session.snapshot();
-        let key = (agent.to_owned(), snap.scrollback_len, snap.cols);
-        let hist = match &self.history {
+        let key = (snap.scrollback_len, snap.cols);
+        let hist = match self.history.get(agent) {
             Some((k, rows)) if *k == key => rows.clone(),
             _ => {
                 let rows: Vec<Vec<Cell>> = session
@@ -446,7 +447,7 @@ impl Open {
                     .iter()
                     .map(|r| r.iter().map(term_cell).collect())
                     .collect();
-                self.history = Some((key, rows.clone()));
+                self.history.insert(agent.to_owned(), (key, rows.clone()));
                 rows
             }
         };
@@ -467,6 +468,18 @@ impl Open {
                 .cursor_visible
                 .then_some((snap.cursor_row, snap.cursor_col)),
             alt_screen: snap.alt_screen,
+            // Mode 9 (press only) has no wheel; 1000 and up do.
+            mouse_report: matches!(
+                snap.mouse_mode,
+                am_term::MouseMode::PressRelease
+                    | am_term::MouseMode::ButtonMotion
+                    | am_term::MouseMode::AnyMotion
+            ),
+            mouse_enc: match snap.mouse_encoding {
+                am_term::MouseEncoding::Default => crate::term::MouseEnc::Normal,
+                am_term::MouseEncoding::Utf8 => crate::term::MouseEnc::Utf8,
+                am_term::MouseEncoding::Sgr => crate::term::MouseEnc::Sgr,
+            },
         }
     }
 }
@@ -498,6 +511,12 @@ impl Backend for EngineBackend {
     fn activate_floor(&mut self, floor: FloorId) {
         if let Some(o) = self.opens.iter().find(|o| o.id == floor) {
             self.engine.activate(&o.fid);
+        }
+    }
+
+    fn start_floor(&mut self, floor: FloorId) {
+        if let Some(o) = self.opens.iter().find(|o| o.id == floor) {
+            self.engine.start_floor(&o.fid);
         }
     }
 
@@ -681,6 +700,7 @@ impl Backend for EngineBackend {
                 let p = cfg.provider;
                 if let Some(i) = self.providers.iter_mut().find(|i| i.cfg.provider == p) {
                     i.cfg = cfg;
+                    i.sync_cancel();
                     i.models = am_engine::opencode_models::effective_models(
                         p.id(),
                         &i.cfg.command,
@@ -693,6 +713,7 @@ impl Backend for EngineBackend {
             ProviderCmd::Reset(p) => {
                 if let Some(i) = self.providers.iter_mut().find(|i| i.cfg.provider == p) {
                     i.cfg = ProviderConfig::defaults(p);
+                    i.sync_cancel();
                     i.models = am_engine::opencode_models::effective_models(
                         p.id(),
                         &i.cfg.command,
@@ -771,6 +792,9 @@ impl Backend for EngineBackend {
             };
             match event {
                 am_engine::EngineEvent::Media(_) => {}
+                am_engine::EngineEvent::Assist(a) => {
+                    out.push(EngineEvent::Media(media::MediaBridge::on_assist(a)))
+                }
                 am_engine::EngineEvent::Voice(v) => {
                     out.push(EngineEvent::Media(media::MediaBridge::on_voice(v)))
                 }
@@ -1009,6 +1033,18 @@ impl Backend for EngineBackend {
                     });
                 }
                 am_engine::EngineEvent::Closed | am_engine::EngineEvent::AskNew(_) => {}
+                am_engine::EngineEvent::Workflow(w) => {
+                    if let am_engine::WorkflowEvent::Status(ref st) = w {
+                        if let Some(last) = o.last.as_mut() {
+                            last.workflow = st.summary.clone();
+                        }
+                        dirty.insert(o.id);
+                    }
+                    out.push(EngineEvent::Workflow {
+                        floor: o.id,
+                        note: crate::workflow_map::event(w),
+                    });
+                }
                 am_engine::EngineEvent::Automations(a) => out.push(EngineEvent::Automations {
                     floor: o.id,
                     data: Box::new(crate::auto_map::data(&a)),
@@ -1041,6 +1077,7 @@ impl Backend for EngineBackend {
                 if let Some(x) = o.watched_extra.clone().filter(|x| !ids.contains(x)) {
                     ids.push(x);
                 }
+                o.history.retain(|k, _| ids.contains(k));
                 for id in ids {
                     let snap = o.term_snapshot(engine, &id);
                     out.push(EngineEvent::Terminal {

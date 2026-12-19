@@ -2,6 +2,7 @@
 
 use crate::api::{HeldReason, HeldRequest};
 use crate::floor::{now_iso, Floor};
+use crate::teardown::TeardownOnDone;
 use crate::{git, protocol};
 use am_core::eventlog::EventKind;
 use am_core::layout::LEAD_ID;
@@ -28,7 +29,12 @@ impl Floor {
             done: self.layout.spawn_requests_done(),
             failed: self.layout.spawn_requests_failed(),
         }];
-        for a in self.registry.agents.iter().filter(|a| !a.archived) {
+        for a in self
+            .registry
+            .agents
+            .iter()
+            .filter(|a| !a.archived && !self.teardowns.is_tearing_down(&a.id))
+        {
             let al = self.layout.agent(&a.id);
             v.push(Source {
                 parent: a.id.clone(),
@@ -48,6 +54,15 @@ impl Floor {
                 let Ok(text) = std::fs::read_to_string(&path) else {
                     continue;
                 };
+                if self.assist_owns_requests(&src.parent) {
+                    // The meeting assistant is suggest-only (milestone 11, F19.3f).
+                    self.fail_request(
+                        &src,
+                        &path,
+                        "the meeting assistant may only write to the meeting",
+                    );
+                    continue;
+                }
                 let req = match SpawnRequest::parse(&text) {
                     Ok(r) => r,
                     Err(e) => {
@@ -135,15 +150,17 @@ impl Floor {
 
     fn unique_temp_id(&self, base: &str) -> String {
         let base = slugify(base);
-        if self.registry.get(&base).is_none()
-            && base != LEAD_ID
-            && !self.layout.agent(&base).dir().exists()
-        {
+        let available = |id: &str| {
+            self.registry.get(id).is_none()
+                && !self.teardowns.is_tearing_down(id)
+                && !self.layout.agent(id).dir().exists()
+        };
+        if base != LEAD_ID && available(&base) {
             return base;
         }
         (2..)
             .map(|n| format!("{base}-{n}"))
-            .find(|c| self.registry.get(c).is_none() && !self.layout.agent(c).dir().exists())
+            .find(|c| available(c))
             .unwrap()
     }
 
@@ -152,6 +169,20 @@ impl Floor {
         &mut self,
         req: &SpawnRequest,
         parent: &str,
+    ) -> Result<serde_json::Value, String> {
+        self.start_temp_with(req, parent, "", None)
+    }
+
+    /// [`Floor::start_temp`] for a temp with a `duty` (the meeting assistant, milestone 11) and its
+    /// own first prompt: `prompt` gets the new agent's record and returns the text (it knows the
+    /// agent's folder). A temp with a duty that cannot start because of a usage limit is dropped
+    /// quietly: the caller says what to do (the orchestrator is not told).
+    pub(crate) fn start_temp_with(
+        &mut self,
+        req: &SpawnRequest,
+        parent: &str,
+        duty: &str,
+        prompt: Option<&dyn Fn(&am_core::registry::AgentRecord) -> String>,
     ) -> Result<serde_json::Value, String> {
         let wanted = req
             .name
@@ -206,6 +237,7 @@ impl Floor {
                 .filter(|m| !m.trim().is_empty())
                 .unwrap_or_else(|| self.settings.default_temp_model.clone()),
             role: "Temp".into(),
+            duty: duty.to_owned(),
             goal: req.objective.clone(),
             permission_mode: permission,
             is_temp: true,
@@ -239,17 +271,26 @@ impl Floor {
             };
         }
         self.ensure_runtime(&id);
-        let prompt = protocol::temp_prompt(
-            &self.layout,
-            &rec,
-            &req.objective,
-            parent,
-            worktree.is_some(),
-        );
+        self.scan_workflow(false);
+        let wf = self.workflow_path_for_agent(&rec);
+        let prompt = match prompt {
+            Some(f) => f(&rec),
+            None => protocol::temp_prompt(
+                &self.layout,
+                &rec,
+                &req.objective,
+                parent,
+                worktree.is_some(),
+                wf.as_deref(),
+            ),
+        };
         // Board L1: a temp whose model is at its usage limit is not kept: tear it down so it holds
         // no slot under the cap and no worktree, tell the lead, and fail the request with the reason.
         if self.cfg.start_sessions {
             if let Some(why) = self.start_blocked_by_limit(&rec, chrono::Utc::now()) {
+                if rec.is_assist() {
+                    return Err(self.drop_assist_by_limit(&rec, &why));
+                }
                 return Err(self.refuse_temp_by_limit(&rec, parent, &why));
             }
         }
@@ -257,50 +298,6 @@ impl Floor {
         let info = json!({ "tempId": id, "parent": parent, "branch": branch, "isolated": worktree.is_some(), "note": note, "time": now_iso() });
         self.log(EventKind::TempStart, Some(&id), info.clone());
         Ok(info)
-    }
-
-    /// Stop the process and tear down the worktree. Returns a sentence for the report.
-    pub(crate) fn finish_temp_process(&mut self, id: &str) -> String {
-        let session = self.rts.get(id).and_then(|r| r.session.clone());
-        self.stop_session(id);
-        if let Some(s) = session {
-            for _ in 0..30 {
-                if s.is_exited() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        }
-        let wt_file = self.layout.agent(id).dir().join("worktree.json");
-        let Some(v) = std::fs::read_to_string(&wt_file)
-            .ok()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        else {
-            let cwd = self
-                .registry
-                .get(id)
-                .map(|r| r.cwd.display().to_string())
-                .unwrap_or_default();
-            return format!("Temp `{id}` finished and was torn down. It ran in {cwd} (no worktree), so nothing to merge.");
-        };
-        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_owned();
-        let wt = git::Worktree {
-            path: PathBuf::from(s("path")),
-            branch: s("branch"),
-            repo: PathBuf::from(s("repo")),
-            base_commit: s("baseCommit"),
-        };
-        match git::finish_worktree(&wt) {
-            Ok(f) => match f.kept_branch {
-                Some(b) => format!(
-                    "Temp `{id}` finished and was torn down. Its work is on branch `{b}` ({} commit(s){}). Nothing was pushed; merge it yourself.",
-                    f.commits,
-                    if f.committed_leftovers { ", leftovers committed by the app" } else { "" }
-                ),
-                None => format!("Temp `{id}` finished and was torn down. It made no commits; its branch was removed."),
-            },
-            Err(e) => format!("Temp `{id}` finished but its worktree could not be cleaned up: {e}"),
-        }
     }
 
     /// A temp that cannot start because its model's usage limit is reached: stop it, drop it with
@@ -313,8 +310,7 @@ impl Floor {
         why: &str,
     ) -> String {
         let id = rec.id.clone();
-        let _ = self.finish_temp_process(&id);
-        self.remove_temp(&id, "usage limit reached");
+        self.teardown_start(&id, "usage limit reached", TeardownOnDone::None);
         self.log(
             EventKind::Limit,
             Some(&id),
@@ -335,40 +331,18 @@ impl Floor {
         why.to_owned()
     }
 
-    /// Drop the registry entry and the agent folder of a finished temp.
-    pub(crate) fn remove_temp(&mut self, id: &str, why: &str) {
-        {
-            let res = self.registry.remove(&self.layout, id);
-            self.note_err(
-                "floor.file_write",
-                None,
-                "remove a temp from the registry",
-                res,
-            )
-        };
-        // A temp's queue is dropped at teardown and logged.
-        if let Some(rt) = self.rts.remove(id) {
-            let open = rt.queue.open_count();
-            if open > 0 {
-                self.log(
-                    EventKind::QueueCancel,
-                    Some(id),
-                    json!({ "dropped": open, "why": "temp torn down" }),
-                );
-            }
-        }
-        self.qdirty.remove(id);
-        self.index_drop_agent(id);
-        self.terminals.lock().unwrap().remove(id);
-        let dir = self.layout.agent(id).dir().to_path_buf();
-        for _ in 0..5 {
-            if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        self.log(EventKind::TempDone, Some(id), json!({ "why": why }));
-        self.notes_temp_ended(id, why);
+    /// The meeting assistant cannot start on a provider at its usage limit: drop it without a
+    /// note to the orchestrator (the panel says it). Returns the reason.
+    fn drop_assist_by_limit(&mut self, rec: &am_core::registry::AgentRecord, why: &str) -> String {
+        self.assist.last_start_limit = Some(why.to_owned());
+        let id = rec.id.clone();
+        self.teardown_start(&id, "usage limit reached", TeardownOnDone::None);
+        self.log(
+            EventKind::Limit,
+            Some(&id),
+            json!({ "level": "start-blocked", "reason": why, "temp": true, "duty": rec.duty }),
+        );
+        why.to_owned()
     }
 
     pub(crate) fn stop_temp(&mut self, id: &str) {
@@ -379,18 +353,15 @@ impl Floor {
             self.fault("spawner.not_temp", Some(id), format!("{id} is not a temp"));
             return;
         }
-        let note = self.finish_temp_process(id);
+        if self.teardowns.is_tearing_down(id) {
+            return;
+        }
         let parent = rec
             .parent
             .clone()
-            .filter(|p| self.registry.get(p).is_some())
+            .filter(|p| self.registry.get(p).is_some() && !self.teardowns.is_tearing_down(p))
             .unwrap_or_else(|| LEAD_ID.to_owned());
-        self.send_app_message(
-            &parent,
-            &format!("Temp {id} was stopped by the user"),
-            &note,
-        );
-        self.remove_temp(id, "stopped");
+        self.teardown_start(id, "stopped", TeardownOnDone::Stopped { parent });
     }
 
     pub(crate) fn start_held(&mut self, key: &str) {

@@ -1,0 +1,90 @@
+{"ev":"error","text":"am-helper.exe is missing beside the app (T:\\release\\deps). Agents report no tokens, cost or tool use until it is put back.","w":null}
+{"ev":"assist-state","state":"Starting/None/","w":0.0000407}
+{"ev":"assist-state","state":"Reading/None/","w":2.4224701}
+{"ev":"assist-state","state":"Listening/None/","w":6.65428}
+{"ev":"segment","lang":"en","t0":5.89,"t1":9.51,"text":"Hello everyone, thanks for joining the weekly planning call.","w":11.6162017,"who":"Others"}
+{"ev":"segment","lang":"en","t0":20.28,"t1":23.04,"text":"Hi, can everybody hear me properly?","w":25.200128,"who":"You"}
+{"ev":"assist-state","state":"Starting/None/","w":28.5072473}
+{"ev":"assist-state","state":"Reading/None/","w":28.7493262}
+{"ev":"assist-state","state":"Listening/None/","w":30.0817175}
+{"ev":"segment","lang":"en","t0":47.75,"t1":52.07,"text":"Before we continue, I think we still need to check the login page","w":53.4628783,"who":"Others"}
+{"ev":"assist-state","state":"Starting/None/","w":56.6489734}
+{"ev":"assist-state","state":"Reading/None/","w":57.1726541}
+{"ev":"topic","text":"Weekly planning: status of the login page","w":59.5517352}
+{"cards":["AMN-1"],"ev":"suggestion","kind":"Info","quote":"we still need to check the login page","seq":1,"text":"The login page (AMN-1) is already done: merged and shipped on 14 December, all tests pass. No need to check it again.","w":59.5517936}
+{"ev":"assist-state","state":"Listening/None/","w":60.6003742}
+{"ev":"segment","lang":"en","t0":74.44,"t1":76.44,"text":"Let me share the agenda for today","w":77.8915961,"who":"You"}
+{"ev":"segment","lang":"en","t0":103.25,"t1":106.95,"text":"Somebody should make sure the dark mode toggle works on mobile as well","w":108.4705994,"who":"Others"}
+{"ev":"assist-state","state":"Starting/None/","w":108.7529815}
+{"ev":"assist-state","state":"Reading/None/","w":108.9952588}
+{"ev":"topic","text":"Weekly planning: agenda and dark mode on mobile","w":111.3727151}
+{"cards":["AMN-2"],"ev":"suggestion","kind":"Info","quote":"make sure the dark mode toggle works on mobile as well","seq":2,"text":"The dark mode toggle (AMN-2) is already shipped and was checked on desktop and mobile layouts. Nobody needs to verify it again.","w":111.3727954}
+{"ev":"assist-state","state":"Listening/None/","w":112.7024817}
+{"ev":"segment","lang":"en","t0":127.47,"t1":131.47,"text":"we should probably test the CSV export with a large file","w":133.1377148,"who":"You"}
+{"ev":"chat_done","w":150.0263921}
+{"ev":"segment","lang":"en","t0":149.84,"t1":152.56,"text":"The weather is really nice today, by the way.","w":154.5073656,"who":"Others"}
+{"ev":"assist-state","state":"Starting/None/","w":157.7684758}
+{"ev":"assist-state","state":"Reading/None/","w":158.0110596}
+{"ev":"topic","text":"Weekly planning: CSV export testing","w":160.9139523}
+{"cards":["AMN-3"],"ev":"suggestion","kind":"Info","quote":"test the CSV export with a large file","seq":3,"text":"CSV export (AMN-3) is already done and was tested with a 200 MB file. No new large-file test is needed.","w":160.9140187}
+{"cards":[],"ev":"suggestion","kind":"Info","quote":"","seq":4,"text":"Keep for the notes: the lead reported the staging deploy script finished and verified on the staging server. It has no card on the board.","w":160.914157}
+{"ev":"assist-state","state":"Listening/None/","w":162.2482138}
+{"ev":"segment","lang":"en","t0":181.27,"t1":183.73,"text":"Who is working on the onboarding tour right now?","w":185.4662298,"who":"You"}
+{"ev":"segment","lang":"en","t0":206.3,"t1":211.3,"text":"Let us review the password reset email again, maybe the wording is wrong","w":213.3115348,"who":"Others"}
+{"ev":"assist-state","state":"Starting/None/","w":215.6075976}
+{"ev":"assist-state","state":"Reading/None/","w":216.1316465}
+{"ev":"topic","text":"Weekly planning: onboarding tour owner and password reset email","w":219.2731454}
+{"cards":["AMN-11"],"ev":"suggestion","kind":"Answer","quote":"Who is working on the onboarding tour right now?","seq":5,"text":"The lead is working on the onboarding tour (AMN-11, doing). The lead is currently idle on the floor, but the card is still marked doing.","w":219.273244}
+{"cards":["AMN-4"],"ev":"suggestion","kind":"Info","quote":"review the password reset email again, maybe the wording is wrong","seq":6,"text":"The password reset email (AMN-4) is shipped, and you approved the final wording yourself. A new review is probably not needed, unless there is a new complaint.","w":219.273479}
+{"ev":"assist-state","state":"Listening/None/","w":220.8455815}
+{"ev":"segment","lang":"en","t0":237.75,"t1":240.75,"text":"I am worried that the search filters are not finished yet","w":242.4471675,"who":"You"}
+{"ev":"segment","lang":"en","t0":261.33,"t1":264.67,"text":"Okay, let us take a short break and get some coffee.","w":266.4626337,"who":"Others"}
+{"ev":"assist-state","state":"Starting/None/","w":269.6036236}
+{"ev":"assist-state","state":"Reading/None/","w":270.1292468}
+{"ev":"topic","text":"Weekly planning: search filters status, short break","w":272.7466132}
+{"cards":["AMN-5"],"ev":"suggestion","kind":"Info","quote":"I am worried that the search filters are not finished yet","seq":7,"text":"Search filters (AMN-5) are finished: merged, and filters by status, assignee and date work. Nothing is left open on this card.","w":272.7467024}
+{"ev":"assist-state","state":"Listening/None/","w":274.0757843}
+{"ev":"board_done","w":300.0331481}
+{"ev":"segment","lang":"en","t0":295.45,"t1":299.45,"text":"Can someone verify the notification settings before the release?","w":300.9218228,"who":"You"}
+{"ev":"segment","lang":"en","t0":323.75,"t1":327.19,"text":"We still need to start on the invoice pdf generator","w":328.9333747,"who":"Others"}
+{"ev":"assist-state","state":"Starting/None/","w":331.110439}
+{"ev":"assist-state","state":"Reading/None/","w":331.6350455}
+{"ev":"topic","text":"Weekly planning: release checks, notification settings and invoice PDF","w":334.7770616}
+{"cards":["AMN-6"],"ev":"suggestion","kind":"Info","quote":"verify the notification settings before the release","seq":8,"text":"Notification settings (AMN-6) are already merged and verified by the Tester. No further check is needed before the release.","w":334.7771287}
+{"cards":["AMN-7"],"ev":"suggestion","kind":"Warn","quote":"We still need to start on the invoice pdf generator","seq":9,"text":"The invoice PDF generator (AMN-7) is already finished; the PDF renders on every page size. It does not need to be started.","w":334.7772364}
+{"cards":["AMN-14","AMN-11","AMN-12","AMN-13"],"ev":"suggestion","kind":"Info","quote":"","seq":10,"text":"Billing webhooks (AMN-14) just moved to done. Open cards now: onboarding tour (AMN-11), audit log viewer (AMN-12, blocked on log retention), 2FA (AMN-13).","w":334.7773523}
+{"ev":"assist-state","state":"Listening/None/","w":336.6310592}
+{"ev":"segment","lang":"en","t0":349.75,"t1":352.31,"text":"Did anyone finish the staging deploy script?","w":353.9602685,"who":"You"}
+{"ev":"segment","lang":"en","t0":380.89,"t1":383.89,"text":"I think the avatar upload still needs some work","w":385.6708702,"who":"Others"}
+{"ev":"assist-state","state":"Starting/None/","w":385.8321096}
+{"ev":"assist-state","state":"Reading/None/","w":386.3553542}
+{"ev":"topic","text":"Weekly planning: staging deploy script and avatar upload","w":388.9332009}
+{"cards":[],"ev":"suggestion","kind":"Answer","quote":"Did anyone finish the staging deploy script?","seq":11,"text":"Yes. The Orchestrator reported the staging deploy script finished and verified on the staging server. There is no card for it on the board.","w":388.9332945}
+{"cards":["AMN-8"],"ev":"suggestion","kind":"Info","quote":"avatar upload still needs some work","seq":12,"text":"Avatar upload (AMN-8) is already finished and merged, with the 5 MB size limit. If something specific is wrong, ask what it is.","w":388.9334395}
+{"ev":"assist-state","state":"Listening/None/","w":390.5045883}
+{"ev":"segment","lang":"en","t0":402.34,"t1":404.98,"text":"I will send the meeting notes after this call","w":406.7052443,"who":"You"}
+{"ev":"segment","lang":"en","t0":429.39,"t1":432.79,"text":"Let us check whether rate limiting is implemented already","w":434.6365362,"who":"Others"}
+{"ev":"assist-state","state":"Starting/None/","w":436.8942111}
+{"ev":"assist-state","state":"Reading/None/","w":439.7551637}
+{"ev":"topic","text":"Weekly planning: rate limiting status and meeting notes","w":443.9424059}
+{"cards":["AMN-9"],"ev":"suggestion","kind":"Answer","quote":"check whether rate limiting is implemented already","seq":13,"text":"Rate limiting (AMN-9) is already implemented and merged: 60 requests per minute per user.","w":443.9425027}
+{"cards":["AMN-11","AMN-12","AMN-13"],"ev":"suggestion","kind":"Suggest","quote":"I will send the meeting notes after this call","seq":14,"text":"For your notes: pin the open items. AMN-11 onboarding tour is in progress, AMN-12 is blocked on the log retention decision, and AMN-13 (2FA) has not started.","w":443.9426544}
+{"ev":"assist-state","state":"Listening/None/","w":445.5146539}
+{"ev":"segment","lang":"en","t0":459.25,"t1":461.55,"text":"What is the status of the Billing webhooks?","w":463.4907953,"who":"You"}
+{"ev":"segment","lang":"en","t0":484.25,"t1":487.21,"text":"Someone has to look at the database backup job","w":488.4388637,"who":"Others"}
+{"ev":"segment","lang":"en","t0":487.25,"t1":488.93,"text":"I am not sure it exists","w":490.4126528,"who":"Others"}
+{"ev":"assist-state","state":"Starting/None/","w":493.7172926}
+{"ev":"assist-state","state":"Reading/None/","w":493.9595072}
+{"ev":"topic","text":"Weekly planning: billing webhooks status and database backup job","w":497.1029427}
+{"cards":["AMN-14"],"ev":"suggestion","kind":"Answer","quote":"What is the status of the Billing webhooks?","seq":15,"text":"Billing webhooks (AMN-14) moved to done a few minutes ago. The lead was the assignee.","w":497.1031189}
+{"cards":["AMN-10"],"ev":"suggestion","kind":"Info","quote":"I am not sure it exists","seq":16,"text":"The database backup job (AMN-10) exists: implemented, runs every night at 02:00 and was tested. Nobody needs to look at it.","w":497.1032839}
+{"ev":"assist-state","state":"Listening/None/","w":498.6766943}
+{"ev":"segment","lang":"en","t0":517.75,"t1":521.09,"text":"So we can ship the audit log viewer on Friday, right?","w":522.9380852,"who":"You"}
+{"ev":"segment","lang":"en","t0":541.75,"t1":544.51,"text":"That is all for the agenda, thank you everyone.","w":546.7708889,"who":"Others"}
+{"ev":"assist-state","state":"Starting/None/","w":550.0368309}
+{"ev":"assist-state","state":"Reading/None/","w":553.4448037}
+{"ev":"topic","text":"Weekly planning: audit log viewer release and wrap-up","w":556.3473608}
+{"cards":["AMN-12"],"ev":"suggestion","kind":"Warn","quote":"we can ship the audit log viewer on Friday, right?","seq":17,"text":"Not yet: the audit log viewer (AMN-12) is blocked, waiting for the decision on how long logs are kept. Friday is only possible once that is decided.","w":556.3474547}
+{"cards":["AMN-12"],"ev":"suggestion","kind":"Action","quote":"","seq":18,"text":"Before closing: decide the log retention period and who decides it, so AMN-12 can be unblocked. Add it to the meeting notes.","w":556.3476172}
+{"ev":"assist-state","state":"Listening/None/","w":558.2043547}
+{"ev":"assist-state","state":"Off/None/","w":644.2711932}

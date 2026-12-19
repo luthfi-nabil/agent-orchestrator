@@ -271,6 +271,18 @@ impl Composer {
             _ => false,
         })
     }
+
+    pub(crate) fn has_jobs_for(&self, agent: &str) -> bool {
+        self.jobs.iter().any(|j| {
+            j.agent == agent
+                || matches!(&j.job, Job::Route(r) if r.sender == agent)
+                || matches!(&j.job, Job::Chat(c) if matches!(c.as_ref(), crate::chat::ChatJob::Agent { sender, .. } if sender == agent))
+        })
+    }
+
+    pub(crate) fn remove_agent(&mut self, agent: &str) {
+        self.holds.remove(agent);
+    }
 }
 
 fn spawn_copy(items: Vec<Prepared>, targets: Vec<PathBuf>) -> Receiver<CopyResult> {
@@ -301,6 +313,9 @@ impl Floor {
         if rec.archived {
             return Some("the agent is archived; restore it first".into());
         }
+        if self.teardowns.is_tearing_down(agent) {
+            return Some("the agent is tearing down".into());
+        }
         let Some(rt) = self.rts.get(agent) else {
             return Some("the agent is not started".into());
         };
@@ -315,7 +330,15 @@ impl Floor {
         if rt.brief_unconfirmed {
             return Some("the start brief was not confirmed; resend it first".into());
         }
-        if rt.queue.blocks_all() {
+        if self.cancels.is_pending(agent) {
+            return Some("a cancel is in progress; wait for it to finish".into());
+        }
+        if self.is_question_waiting(agent, None) {
+            return Some(
+                "a question is waiting in the terminal; answer or dismiss it first".into(),
+            );
+        }
+        if rt.queue.blocks_steer() {
             let why = rt
                 .queue
                 .strongest_pause()
@@ -335,7 +358,7 @@ impl Floor {
         delivery: Delivery,
         top: bool,
     ) {
-        if self.registry.get(agent).is_none() {
+        if self.registry.get(agent).is_none() || self.teardowns.is_tearing_down(agent) {
             self.fault(
                 "composer.unknown_agent",
                 None,
@@ -405,11 +428,11 @@ impl Floor {
     fn finish_add(&mut self, agent: &str, item: QueueItem, steer: bool, top: bool) {
         let owner = item.id.clone();
         let n = item.attachments.len();
-        let history_text = (item.source == QueueSource::User
-            && item.kind == am_core::queue::QueueKind::Prompt)
+        let is_user = item.source == QueueSource::User;
+        let history_text = (is_user && item.kind == am_core::queue::QueueKind::Prompt)
             .then(|| item.text.clone())
             .flatten();
-        if self.registry.get(agent).is_none() {
+        if self.registry.get(agent).is_none() || self.teardowns.is_tearing_down(agent) {
             self.delete_copies(agent, &owner);
             return;
         }
@@ -445,6 +468,9 @@ impl Floor {
                 }
             }
         }
+        if is_user {
+            self.pause_remove(agent, am_core::queue::PauseKind::Cancelled);
+        }
         if let Some(text) = history_text {
             self.record_prompt_history(agent, &text);
         }
@@ -464,7 +490,7 @@ impl Floor {
         text: &str,
         refs: Option<Vec<AttachmentRef>>,
     ) {
-        if self.registry.get(agent).is_none() {
+        if self.registry.get(agent).is_none() || self.teardowns.is_tearing_down(agent) {
             self.fault(
                 "composer.unknown_agent",
                 None,
@@ -695,11 +721,13 @@ impl Floor {
 
     /// Delete copies of queue items that left the queue (the finished list keeps the newest 30).
     pub(crate) fn composer_sweep(&mut self, agent: &str) {
-        let root = self.layout.agent(agent).attachments();
-        let Ok(rd) = fs::read_dir(&root) else {
+        let Some(rt) = self.rts.get(agent) else {
             return;
         };
-        let Some(rt) = self.rts.get(agent) else {
+        self.cancels
+            .prune_retained(agent, |item| rt.queue.get(item).is_some());
+        let root = self.layout.agent(agent).attachments();
+        let Ok(rd) = fs::read_dir(&root) else {
             return;
         };
         for e in rd.flatten() {
@@ -707,10 +735,9 @@ impl Floor {
             if !name.starts_with("q-") || !e.path().is_dir() {
                 continue;
             }
-            let known = rt
-                .queue
-                .get(&name)
-                .is_some_and(|i| i.state != ItemState::Cancelled);
+            let known = rt.queue.get(&name).is_some_and(|i| {
+                i.state != ItemState::Cancelled || self.cancels.is_retained(agent, &name)
+            });
             if !known && !self.composer.owner_pending(agent, &name) {
                 let _ = fs::remove_dir_all(e.path()); // harmless: trimmed or cancelled: the copies go too
             }
@@ -728,9 +755,9 @@ impl Floor {
             .find(|i| i.delivery == Delivery::Now && i.state == ItemState::Queued)?;
         let s = rt.session.as_ref()?;
         let rec = self.registry.get(agent)?;
-        if self
-            .provider_for(&rec.provider)
-            .at_permission_prompt(&s.text())
+        let provider = self.provider_for(&rec.provider);
+        let screen = s.text();
+        if provider.at_permission_prompt(&screen) || rt.question_waiting(&*provider, Some(&screen))
         {
             return Some(SteerHold::PermissionPrompt);
         }

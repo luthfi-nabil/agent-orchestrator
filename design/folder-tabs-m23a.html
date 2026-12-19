@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folder tabs: working / idle (M23a) — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m10.css">
+<link rel="stylesheet" href="styles-m23a.css">
+<style>
+  .rules td { white-space: normal; height: auto; padding-top: var(--sp-2); padding-bottom: var(--sp-2); vertical-align: top; }
+  .rules td:first-child { white-space: nowrap; color: var(--text-muted); width: 200px; }
+  .ba-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
+  @media (max-width: 960px) { .ba-grid { grid-template-columns: 1fr; } }
+  .tip-grid { display: flex; flex-wrap: wrap; gap: var(--sp-4); align-items: flex-start; }
+</style>
+</head>
+<body>
+<div class="shell with-tabs m23-tabs">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="muted small">Folder tab status · M23.6</span>
+    <span class="grow"></span>
+    <span class="tag m23-tag-new">M23a · Quick fixes</span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle title="Toggle dark / light theme">◐</button>
+  </header>
+
+  <!-- Live interactive M23a folder tab bar -->
+  <div class="ftabs-m23" id="foldertabs-m23"></div>
+
+  <nav class="sidebar">
+    <div class="nav-label">M23a mockups</div>
+    <a class="nav-item" href="composer-m23a.html"><span class="glyph">✎</span><span class="grow">Composer &amp; Cancel</span></a>
+    <a class="nav-item active" href="folder-tabs-m23a.html"><span class="glyph">▤</span><span class="grow">Folder tabs</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#switcher"><span class="grow">1 · Live state switcher</span></a>
+    <a class="nav-item" href="#before-after"><span class="grow">2 · Before vs After</span></a>
+    <a class="nav-item" href="#anatomy"><span class="grow">3 · Every state &amp; overflow</span></a>
+    <a class="nav-item" href="#tooltips"><span class="grow">4 · Tooltips (no pop-up)</span></a>
+    <a class="nav-item" href="#rules"><span class="grow">5 · Rules &amp; questions</span></a>
+    <div class="nav-label">Previous mockups</div>
+    <a class="nav-item" href="folder-tabs.html"><span class="glyph">↗</span><span class="grow">folder-tabs.html (M2)</span></a>
+    <div class="sidebar-foot">Card AMN-72 · M23.6 (working / idle tab mark). Original mockup unchanged.</div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Folder tabs: working vs idle · M23a</h1>
+        <span class="muted small">Replaces the old <code>● n</code> agent-count pill with <b>● working</b> (at least one agent in a turn, temps included) vs <b>idle</b> (all idle, sleeping agents included), next to existing starting, recording and combined failed/question/unread marks.</span>
+      </div>
+      <span class="grow"></span>
+      <a class="btn" href="composer-m23a.html">Composer &amp; Cancel M23a ↗</a>
+    </div>
+
+    <div class="page-body">
+
+      <!-- ============ 1. STATE SWITCHER ============ -->
+      <section class="col gap-3" id="switcher">
+        <div class="row">
+          <h2>1 · State switcher (drives the live tab bar above)</h2>
+          <span class="grow"></span>
+          <button class="btn sm" id="btn-sim-hold" type="button">Simulate turn end (3 s hold)</button>
+        </div>
+        <div class="panel">
+          <div class="panel-body col gap-3">
+            <div class="state-sw" id="state-switcher"></div>
+            <span class="muted small" id="preset-note"></span>
+            <div class="col gap-2" id="live-inspector" style="padding-top:var(--sp-2);border-top:1px solid var(--border)"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 2. BEFORE VS AFTER ============ -->
+      <section class="col gap-3" id="before-after">
+        <h2>2 · Before vs After</h2>
+        <div class="ba-grid">
+          <div class="panel">
+            <div class="panel-head"><span class="tag m23-tag-old">BEFORE (today)</span><h3>"● n" counts every non-archived agent</h3></div>
+            <div class="panel-body col gap-3">
+              <div class="sample23">
+                <div class="ft23 active" style="width:190px"><div class="ft23-accent"></div><div class="ft23-in"><span class="ft23-name">invoice-service</span><span class="tb run">● 5</span><span class="tb notify-danger">! 4</span><button class="ft23-x" type="button">✕</button></div></div>
+                <div class="ft23" style="width:190px"><div class="ft23-accent"></div><div class="ft23-in"><span class="ft23-name">docs-site</span><span class="tb run">● 2</span><button class="ft23-x" type="button">✕</button></div></div>
+              </div>
+              <span class="muted small">Even when all agents on <b>docs-site</b> are idle, it still showed a green <span class="tb run">● 2</span> pill, so you could not tell which tabs were actually busy.</span>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><span class="tag m23-tag-new">M23a</span><h3>"● working" vs "idle"</h3></div>
+            <div class="panel-body col gap-3">
+              <div class="sample23">
+                <div class="ft23 active"><div class="ft23-accent"></div><div class="ft23-in"><span class="ft23-name">invoice-service</span><span class="tb work">● working</span><span class="tb notify-danger">! 4</span><button class="ft23-x" type="button">✕</button></div></div>
+                <div class="ft23"><div class="ft23-accent"></div><div class="ft23-in"><span class="ft23-name">docs-site</span><span class="tb idle">idle</span><button class="ft23-x" type="button">✕</button></div></div>
+              </div>
+              <span class="muted small"><b>invoice-service</b> shows green <span class="tb work">● working</span> because at least one agent is in a turn; <b>docs-site</b> shows muted <span class="tb idle">idle</span>.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 3. EVERY STATE & OVERFLOW ============ -->
+      <section class="col gap-3" id="anatomy">
+        <h2>3 · Every state: front tab, background tabs, marks &amp; overflow</h2>
+        <div class="panel">
+          <div class="panel-body col gap-4" id="tab-gallery"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3 class="grow">Overflow menu ("⋯ n") with many tabs (8 of 8)</h3><span class="faint xs">Matches screens/tabs.rs::menu_layer</span></div>
+          <div class="panel-body row" style="align-items:flex-start;flex-wrap:wrap;gap:var(--sp-4)">
+            <div id="overflow-preview"></div>
+            <div class="col gap-2 grow" style="min-width:260px">
+              <span class="small"><b>Same marks in the overflow list.</b> When more tabs are open than fit in the horizontal strip, clicking <span class="mono">⋯ 3</span> lists every open tab with its <span class="tb work">● working</span> / <span class="tb idle">idle</span>, <span class="tb-start">starting…</span>, <span class="tb rec23">● REC</span> and combined alert badges.</span>
+              <span class="muted small">Background folders continue receiving floor snapshots from the engine, so background tabs update between <span class="tb work">● working</span> and <span class="tb idle">idle</span> live without switching to them (G15).</span>
+              <span class="muted small">Tab width bumps slightly from <code>190 px</code> to <code>214 px</code> (still within the original 220 px max) so the folder name, status pill, combined alert pill and pinned <code>✕</code> close button all fit without clipping.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 4. TOOLTIPS (NO POP-UP) ============ -->
+      <section class="col gap-3" id="tooltips">
+        <div class="row">
+          <h2>4 · Tooltip content (hover only, no pop-up)</h2>
+          <span class="muted small">Plain Iced tooltip shown below the tab on hover. Never opens an interactive pop-up or flyout.</span>
+        </div>
+        <div class="panel">
+          <div class="panel-body tip-grid" id="tooltip-previews"></div>
+        </div>
+      </section>
+
+      <!-- ============ 5. RULES & OPEN QUESTIONS ============ -->
+      <section class="col gap-3" id="rules">
+        <h2>5 · Rules &amp; open questions</h2>
+        <div class="panel"><table class="table rules"><tbody>
+          <tr><td>Working vs Idle</td><td><b>Working</b> (<span class="tb work">● working</span>) when at least one agent on that floor is in a running turn, temps included. <b>Idle</b> (<span class="tb idle">idle</span>) otherwise.</td></tr>
+          <tr><td>Sleeping agents (M23c)</td><td>Sleeping or stopped-on-purpose agents count as <b>idle</b>, never as a failure. Their count can appear in the tooltip (<i>"2 idle, 2 sleeping"</i>).</td></tr>
+          <tr><td>3 s hold (anti-flicker)</td><td>After the last active turn ends, keep showing <span class="tb work">● working</span> for ~3 seconds so consecutive turns or quick tool handoffs do not flicker.</td></tr>
+          <tr><td>Existing marks kept</td><td><span class="tb-start">starting…</span> (restoring floor, replaces status pill until ready), <span class="tb rec23">● REC mm:ss</span> (widens tab by +84 px), and M17 combined notifications (<span class="tb notify-danger">! N</span> when any failed; <span class="tb notify-accent">N</span> for questions/unread).</td></tr>
+          <tr><td>Close button</td><td>The <code>✕</code> button stays pinned on the right of every tab (22 px) and is never pushed off or clipped by badges.</td></tr>
+          <tr><td>No pop-up</td><td>Hover shows only a standard tooltip (folder path, working/idle summary, and notification breakdown). Clicking switches to the tab.</td></tr>
+        </tbody></table></div>
+
+        <div class="callout info">
+          <span>?</span>
+          <div class="col gap-1">
+            <b>Open questions for the user (before UI code starts)</b>
+            <ol class="q-list">
+              <li><b>Show "idle" pill explicitly, or hide it when idle?</b> The mockup shows a muted <span class="tb idle">idle</span> pill on idle tabs so every tab clearly states "working" or "idle". Prefer keeping the muted <span class="tb idle">idle</span> pill, or showing only <span class="tb work">● working</span> and leaving idle tabs plain? (Recommended: keep muted <span class="tb idle">idle</span> to match your request.)</li>
+              <li><b>Tab width bump (190 px → 214 px):</b> Increasing fixed tab width by 24 px keeps folder names readable next to <span class="tb work">● working</span> + <span class="tb notify-danger">! 4</span> + <code>✕</code>. OK to bump to ~214 px, or keep 190 px with shorter name truncation? (Recommended: 214 px.)</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script src="mock.js"></script>
+<script src="tabs-m23a.js"></script>
+</body>
+</html>

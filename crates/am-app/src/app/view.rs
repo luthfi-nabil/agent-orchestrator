@@ -12,39 +12,40 @@ impl App {
                 iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
                     if free {
                         if let Some(s) = crate::shortcuts::parse(&key, modifiers) {
-                            return Some(Message::Shortcut(s));
+                            return Some(Message::WindowShortcut(win, s));
                         }
                     }
                     match key.as_ref() {
                         keyboard::Key::Named(keyboard::key::Named::Escape) if free => {
-                            Some(Message::Escape)
+                            Some(Message::WindowEscape(win))
                         }
                         // Tab shortcuts only when no text box or terminal took the key.
                         keyboard::Key::Named(keyboard::key::Named::Tab)
                             if modifiers.control() && free =>
                         {
-                            Some(Message::CycleTab(!modifiers.shift()))
+                            Some(Message::WindowCycleTab(win, !modifiers.shift()))
                         }
                         keyboard::Key::Character(c) if modifiers.control() && free => {
                             match (c.to_lowercase().as_str(), modifiers.shift()) {
-                                ("t", false) => Some(Message::OpenFolderDialog),
-                                ("t", true) => Some(Message::ReopenLast),
-                                ("w", false) => Some(Message::CloseActiveTab),
-                                _ => crate::app::update::raw_key(&key, modifiers, free),
+                                ("t", false) => Some(Message::WindowOpenFolderShortcut(win)),
+                                ("t", true) => Some(Message::WindowReopenLast(win)),
+                                ("w", false) => Some(Message::WindowCloseTab(win)),
+                                _ => crate::app::update::raw_key(Some(win), &key, modifiers, free),
                             }
                         }
-                        _ => crate::app::update::raw_key(&key, modifiers, free),
+                        _ => crate::app::update::raw_key(Some(win), &key, modifiers, free),
                     }
                 }
                 iced::Event::Keyboard(keyboard::Event::KeyReleased { key, modifiers, .. }) => {
                     Some(Message::Voice(crate::voice::VoiceMsg::KeyUp {
+                        win: Some(win),
                         key,
                         modifiers,
                     }))
                 }
                 iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
                     iced::mouse::Button::Left,
-                )) => Some(Message::DragEnd),
+                )) => Some(Message::WindowDragEnd(win)),
                 iced::Event::Window(iced::window::Event::Focused) => {
                     Some(Message::WindowFocusIn(win, true))
                 }
@@ -54,15 +55,18 @@ impl App {
                 iced::Event::Window(iced::window::Event::Resized(size)) => {
                     Some(Message::WindowResizedIn(win, size))
                 }
-                iced::Event::Window(iced::window::Event::FileDropped(p)) => {
-                    Some(Message::Composer(crate::composer::ComposerMsg::Dropped(p)))
+                iced::Event::Window(iced::window::Event::Moved(p)) => {
+                    Some(Message::WindowMovedIn(win, p))
                 }
-                iced::Event::Window(iced::window::Event::FileHovered(_)) => Some(
-                    Message::Composer(crate::composer::ComposerMsg::DragOver(true)),
-                ),
-                iced::Event::Window(iced::window::Event::FilesHoveredLeft) => Some(
-                    Message::Composer(crate::composer::ComposerMsg::DragOver(false)),
-                ),
+                iced::Event::Window(iced::window::Event::FileDropped(p)) => {
+                    Some(Message::WindowFileDropped(win, p))
+                }
+                iced::Event::Window(iced::window::Event::FileHovered(_)) => {
+                    Some(Message::WindowFileDragOver(win, true))
+                }
+                iced::Event::Window(iced::window::Event::FilesHoveredLeft) => {
+                    Some(Message::WindowFileDragOver(win, false))
+                }
                 _ => None,
             }
         });
@@ -77,6 +81,9 @@ impl App {
     pub fn view(&self, win: iced::window::Id) -> Element<'_, Message> {
         if self.usage_win == Some(win) {
             return screens::usage::window(self);
+        }
+        if self.overlay.win == Some(win) {
+            return screens::overlay::window(self);
         }
         match self.popout.as_ref().filter(|p| p.win == win) {
             Some(p) => screens::popout::window(self, p),
@@ -114,6 +121,7 @@ impl App {
                 Modal::Shortcuts => screens::shortcuts::sheet(self),
                 Modal::Jump(q) => screens::shortcuts::jump(self, q),
                 Modal::About => screens::about::view(self),
+                Modal::WorkflowSaveReview => screens::workflow::save_review_modal(self),
             };
             let scrim = t.scrim;
             layers = layers.push(iced::widget::opaque(
@@ -498,6 +506,40 @@ impl App {
                 .on_press(Message::Nav(Screen::Chat))
                 .into()
         };
+        let wf_flagged = floor.is_some_and(|f| {
+            f.workflow.flagged || (f.workflow.half_covered && !f.workflow.dismissed)
+        });
+        let workflow_item: Element<'_, Message> = {
+            let selected = self.screen == Screen::Workflow;
+            let mut r = row![
+                container(label("⚑", TS_MD, t.text_muted))
+                    .width(Length::Fixed(16.0))
+                    .center_x(Length::Fixed(16.0)),
+                label(
+                    "Workflow",
+                    TS_MD,
+                    if selected { t.text } else { t.text_muted }
+                ),
+                grow(),
+            ]
+            .spacing(SP_2)
+            .align_y(Alignment::Center);
+            if wf_flagged {
+                r = r.push(label("●", TS_XS, t.warn));
+            }
+            let kind = if selected { Btn::Selected } else { Btn::Ghost };
+            button(vcenter(r))
+                .width(Length::Fill)
+                .height(Length::Fixed(34.0))
+                .padding(Padding::from([0.0, SP_3]))
+                .style(move |_, s| {
+                    let mut st = button_style(&t, kind, s);
+                    st.border.width = 0.0;
+                    st
+                })
+                .on_press(Message::Nav(Screen::Workflow))
+                .into()
+        };
         let mut col = column![
             nav_label("Floor"),
             item("▦", "Agents", plain(n_agents.to_string()), Screen::Agents),
@@ -505,6 +547,7 @@ impl App {
             item("▤", "Messages", plain(n_msgs.to_string()), Screen::Messages),
             item("☰", "Board", plain(open_cards.to_string()), Screen::Board),
             item("¶", "Plan", None, Screen::Plan),
+            workflow_item,
             item("?", "Ask me", ask_side, Screen::Ask),
             nav_label("Control"),
             item("⛨", "Guardrails", guard_side, Screen::Guardrails),
@@ -558,6 +601,7 @@ impl App {
             Screen::Detail(id) => screens::detail::view(self, id),
             Screen::Board => screens::board::view(self),
             Screen::Plan => screens::plan::view(self),
+            Screen::Workflow => screens::workflow::view(self),
             Screen::Ask => screens::ask::view(self),
             Screen::EventLog => screens::eventlog::view(self),
             Screen::Fleet => screens::fleet::view(self),

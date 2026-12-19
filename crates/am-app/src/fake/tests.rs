@@ -464,16 +464,22 @@ fn fake_backend_opencode_models_keep_custom_and_fallback_when_command_empty() {
         .into_iter()
         .find(|p| p.cfg.provider == Provider::OpenCode)
         .unwrap();
-    assert!(oc.models.contains(&"opencode/deepseek-v4.1-flash-free".to_owned()));
+    assert!(oc
+        .models
+        .contains(&"opencode/deepseek-v4.1-flash-free".to_owned()));
     assert!(oc.models.contains(&"ollama/llama3.2:1b".to_owned()));
-    assert!(!oc.models.contains(&"opencode-go/claude-haiku-5-5".to_owned()));
+    assert!(!oc
+        .models
+        .contains(&"opencode-go/claude-haiku-5-5".to_owned()));
 
     let og = b
         .providers()
         .into_iter()
         .find(|p| p.cfg.provider == Provider::OpenCodeGo)
         .unwrap();
-    assert!(og.models.contains(&"opencode-go/claude-haiku-5-5".to_owned()));
+    assert!(og
+        .models
+        .contains(&"opencode-go/claude-haiku-5-5".to_owned()));
     assert!(og.models.contains(&"opencode-go/gemini-4-argon".to_owned()));
     assert!(!og.models.contains(&"ollama/llama3.2:1b".to_owned()));
 
@@ -499,7 +505,9 @@ fn fake_backend_opencode_models_keep_custom_and_fallback_when_command_empty() {
         .find(|p| p.cfg.provider == Provider::OpenCode)
         .unwrap();
     assert!(oc.models.contains(&"ollama/llama3.2:1b".to_owned()));
-    assert!(!oc.models.contains(&"opencode-go/claude-haiku-5-5".to_owned()));
+    assert!(!oc
+        .models
+        .contains(&"opencode-go/claude-haiku-5-5".to_owned()));
 
     b.provider_cmd(ProviderCmd::Reset(Provider::OpenCodeGo));
     let og = b
@@ -507,7 +515,9 @@ fn fake_backend_opencode_models_keep_custom_and_fallback_when_command_empty() {
         .into_iter()
         .find(|p| p.cfg.provider == Provider::OpenCodeGo)
         .unwrap();
-    assert!(og.models.contains(&"opencode-go/claude-haiku-5-5".to_owned()));
+    assert!(og
+        .models
+        .contains(&"opencode-go/claude-haiku-5-5".to_owned()));
     assert!(!og.models.contains(&"ollama/llama3.2:1b".to_owned()));
 
     for prov in [Provider::OpenCode, Provider::OpenCodeGo] {
@@ -589,6 +599,8 @@ fn closing_a_tab_takes_its_demo_recording_down() {
             mode: crate::media::RecMode::Video,
             source: None,
             notes: false,
+            assist: Default::default(),
+            assistant: Default::default(),
         },
     );
     b.poll();
@@ -683,12 +695,16 @@ fn remove_agent_only_archived_non_lead() {
     b.send(id, EngineCommand::RemoveAgent("lead".into()));
     b.send(id, EngineCommand::RemoveAgent("nobody".into()));
     let evs = b.poll();
-    assert!(!evs.iter().any(|e| matches!(e, EngineEvent::LogLine { row, .. } if row.kind == "remove")));
+    assert!(!evs
+        .iter()
+        .any(|e| matches!(e, EngineEvent::LogLine { row, .. } if row.kind == "remove")));
     b.send(id, EngineCommand::ArchiveAgent("ui-dev".into()));
     b.poll();
     b.send(id, EngineCommand::RemoveAgent("ui-dev".into()));
     let evs = b.poll();
-    assert!(evs.iter().any(|e| matches!(e, EngineEvent::LogLine { row, .. } if row.kind == "remove")));
+    assert!(evs
+        .iter()
+        .any(|e| matches!(e, EngineEvent::LogLine { row, .. } if row.kind == "remove")));
     let f = last_floor(evs);
     assert!(f.agents.iter().all(|a| a.id != "ui-dev"));
     assert!(f.agents.iter().any(|a| a.id == "lead"));
@@ -743,4 +759,113 @@ fn session_missing_defaults_to_false() {
     b.send(id, EngineCommand::RestartAgent("ui-dev".into()));
     let f = last_floor(b.poll());
     assert!(f.agents.iter().all(|a| !a.session_missing));
+}
+
+#[test]
+fn cancel_turn_and_resend_cancelled_round_trip_in_fake_backend() {
+    let (mut b, id) = open_demo();
+    b.poll();
+
+    // Active Claude agent can be cancelled -> AfterCancel pause, TurnCancelled event.
+    b.sim(id)
+        .unwrap()
+        .floor
+        .as_mut()
+        .unwrap()
+        .agents
+        .iter_mut()
+        .find(|a| a.info.id == "api-dev")
+        .unwrap()
+        .info
+        .state = AgentState::Active;
+    b.send(id, EngineCommand::CancelTurn("api-dev".into()));
+    let evs = b.poll();
+    let f = last_floor(evs.clone());
+    assert_eq!(f.queues["api-dev"].pause, QueuePause::AfterCancel);
+    let item = evs
+        .iter()
+        .find_map(|e| match e {
+            EngineEvent::Composer {
+                agent,
+                note:
+                    ComposerNote::TurnCancelled {
+                        item: Some(id),
+                        can_resend: true,
+                        ..
+                    },
+                ..
+            } if agent == "api-dev" => Some(id.clone()),
+            _ => None,
+        })
+        .expect("TurnCancelled with item id");
+
+    // ResendCancelled on user prompt returns PromptRestored and lifts AfterCancel.
+    b.send(
+        id,
+        EngineCommand::ResendCancelled {
+            agent: "api-dev".into(),
+            item,
+        },
+    );
+    let evs2 = b.poll();
+    assert!(evs2.iter().any(|e| matches!(
+        e,
+        EngineEvent::Composer {
+            agent,
+            note: ComposerNote::PromptRestored { .. },
+            ..
+        } if agent == "api-dev"
+    )));
+    let f2 = last_floor(evs2);
+    assert_eq!(f2.queues["api-dev"].pause, QueuePause::Running);
+
+    // User QueueSteer also lifts QueuePause::AfterCancel.
+    b.sim(id)
+        .unwrap()
+        .floor
+        .as_mut()
+        .unwrap()
+        .agents
+        .iter_mut()
+        .find(|a| a.info.id == "api-dev")
+        .unwrap()
+        .info
+        .state = AgentState::Active;
+    b.send(id, EngineCommand::CancelTurn("api-dev".into()));
+    b.poll();
+    b.send(
+        id,
+        EngineCommand::QueueSteer {
+            agent: "api-dev".into(),
+            text: "steer lifts cancel".into(),
+        },
+    );
+    let f3 = last_floor(b.poll());
+    assert_eq!(f3.queues["api-dev"].pause, QueuePause::Running);
+
+    // Untested provider (Gemini) refuses CancelTurn even while active.
+    {
+        let qa = b
+            .sim(id)
+            .unwrap()
+            .floor
+            .as_mut()
+            .unwrap()
+            .agents
+            .iter_mut()
+            .find(|a| a.info.id == "qa")
+            .unwrap();
+        qa.info.provider = Provider::Gemini;
+        qa.info.state = AgentState::Active;
+    }
+    b.send(id, EngineCommand::CancelTurn("qa".into()));
+    let evs4 = b.poll();
+    assert!(evs4.iter().any(|e| matches!(
+        e,
+        EngineEvent::Composer {
+            agent,
+            note: ComposerNote::CancelRefused { .. },
+            ..
+        } if agent == "qa"
+    )));
 }

@@ -117,6 +117,22 @@ fn notes_mark(n: cm::NotesState, wanted: Option<bool>) -> NotesMark {
     }
 }
 
+/// One line of live text (milestone 11) as the panel keeps it.
+pub(crate) fn live_line(s: &cm::SegmentView) -> MediaEvent {
+    MediaEvent::LiveLine {
+        line: SegLine {
+            t: s.t0.max(0.0) as u32,
+            speaker: match s.speaker {
+                cm::Speaker::You => Speaker::You,
+                cm::Speaker::Others => Speaker::Others,
+            },
+            lang: s.lang.clone(),
+            text: s.text.clone(),
+        },
+        t1: s.t1.max(0.0) as u32,
+    }
+}
+
 /// A line of the meetings list.
 pub(crate) fn row_from(r: &cm::MeetingRow) -> MeetingRow {
     let (date, time) = date_time(&r.started_at);
@@ -341,6 +357,7 @@ pub(crate) fn settings_from(s: &cmedia::MediaSettings, v: &MediaSourcesView) -> 
         max_hours: (s.longest_recording_seconds / 3600).clamp(1, 255) as u8,
         notice_seen: s.notice_shown,
         last_source: s.last_source.as_ref().map(source_text),
+        assist: s.assist.clone(),
     }
 }
 
@@ -396,6 +413,8 @@ pub(crate) fn settings_to(
     s.longest_recording_seconds = ui.max_hours as u64 * 3600;
     s.notice_shown = ui.notice_seen;
     s.last_source = ui.last_source.as_deref().map(|n| source_ref(n, v));
+    s.assist = ui.assist.clone();
+    s.assist.sanitize();
     s
 }
 
@@ -589,6 +608,25 @@ pub(crate) fn detail_from(d: &am_engine::MeetingDetail, lines: Vec<TrLine>) -> M
         lines,
         total_lines: d.total_lines.min(u32::MAX as usize) as u32,
         dropped: f.speech.dropped,
+        realtime: f.live.is_some(),
+        topic: d.topic.clone().filter(|t| !t.trim().is_empty()),
+        suggestions: d.suggestions.iter().map(past_sug).collect(),
+    }
+}
+
+/// One suggestion of the engine's page (F19.5b).
+fn past_sug(s: &am_core::assist::SuggestionView) -> PastSug {
+    let secs = |x: f64| x.max(0.0).round().min(u32::MAX as f64) as u32;
+    PastSug {
+        seq: s.seq,
+        t: secs(s.t),
+        jump: secs(if s.t0 > 0.0 { s.t0 } else { s.t }),
+        kind: s.kind,
+        text: s.text.clone(),
+        cards: s.cards.clone(),
+        quote: s.quote.clone(),
+        pinned: s.state == am_core::assist::MarkState::Pinned,
+        dismissed: s.state == am_core::assist::MarkState::Dismissed,
     }
 }
 
@@ -777,6 +815,20 @@ impl MediaBridge {
         })
     }
 
+    /// News of the meeting assistant (M11-F04): the panel draws from these.
+    pub(crate) fn on_assist(e: am_engine::AssistEvent) -> MediaEvent {
+        use crate::assist::AssistEv as U;
+        use am_engine::AssistEvent as E;
+        MediaEvent::Assist(match e {
+            E::State(v) => U::State(v),
+            E::Suggestion(s) => U::Suggestion(s),
+            E::Topic { text, t } => U::Topic { text, t },
+            E::Marked { seq, state } => U::Marked { seq, state },
+            E::Behind { seconds } => U::Behind(seconds),
+            E::Refused { reason } => U::Refused(reason),
+        })
+    }
+
     /// News of one floor's meetings.
     pub(crate) fn on_meeting(&mut self, floor: FloorId, tab: &str, e: MeetingEvent) -> Out {
         let mut out = Out::default();
@@ -841,11 +893,19 @@ impl MediaBridge {
                     out.events.push(MediaEvent::Refused(reason));
                 }
             }
-            // Milestone 11 listens to segments; the final pass sends none.
-            MeetingEvent::Segment(_) => {}
+            // The live pass sends segments; the final pass sends none (milestone 11).
+            MeetingEvent::Segment(s) => out.events.push(live_line(&s)),
             MeetingEvent::Refused { reason } => out.events.push(MediaEvent::Refused(reason)),
         }
         out
+    }
+
+    /// The meeting of this floor that records (its id comes with the engine's state events).
+    fn meeting_of(&self, floor: FloorId) -> Option<String> {
+        self.states
+            .get(&floor)
+            .filter(|(_, s)| *s == cm::MeetingState::Recording)
+            .map(|(id, _)| id.clone())
     }
 
     /// One command of the screens as the engine's commands, plus events the UI gets at once.
@@ -853,7 +913,12 @@ impl MediaBridge {
         let mut out = Out::default();
         let c = match cmd {
             MediaCmd::Read | MediaCmd::RefreshSources => Cmd::MediaSources,
-            MediaCmd::Set(s) => Cmd::MediaSet(Box::new(settings_to(&s, &self.core, &self.sources))),
+            MediaCmd::Set(s) => {
+                // Kept at once, so a start that follows sees the new "last choice".
+                let n = settings_to(&s, &self.core, &self.sources);
+                self.core = n.clone();
+                Cmd::MediaSet(Box::new(n))
+            }
             MediaCmd::ModelGet(name) => Cmd::ModelDownload { name },
             MediaCmd::ModelCancel(_) => Cmd::ModelCancel,
             MediaCmd::ModelDelete(name) => Cmd::ModelDelete { name },
@@ -870,16 +935,34 @@ impl MediaBridge {
                 mode,
                 source,
                 notes,
+                assist,
+                assistant,
             } => {
                 self.rec_source = source.clone().unwrap_or_default();
-                Cmd::MeetingStart {
+                // A pick made for this meeting goes with the command; the saved default stays as it
+                // is. `None` lets the engine take the saved settings.
+                let over = assist == Assist::Realtime
+                    && crate::assist::differs_core(&self.core.assist, &assistant);
+                let chosen = over.then(|| {
+                    let mut a = self.core.assist.clone();
+                    a.assistant = assistant.mode;
+                    if let (am_core::assist::AssistantMode::Pick, Some((p, m))) =
+                        (assistant.mode, assistant.pick.clone())
+                    {
+                        a.provider = Some(p);
+                        a.model = (!m.is_empty()).then_some(m);
+                    }
+                    a
+                });
+                out.cmds.push(Cmd::MeetingStart {
                     title,
                     mode: mode_to(mode),
-                    // Realtime assist is milestone 11.
-                    assist: Assist::After,
+                    assist,
                     source: source.map(|n| source_ref(&n, &self.sources)),
                     notes,
-                }
+                    assistant: chosen,
+                });
+                return out;
             }
             MediaCmd::MeetingOpen(id) => {
                 self.open = Some((floor, id.clone()));
@@ -905,6 +988,24 @@ impl MediaBridge {
             },
             MediaCmd::MeetingNotes(id) => Cmd::MeetingNotes { id },
             MediaCmd::MeetingCreateCard { id, index } => Cmd::MeetingCreateCard { id, index },
+            MediaCmd::AssistMark { seq, state } => match self.meeting_of(floor) {
+                Some(meeting) => Cmd::AssistMark {
+                    meeting,
+                    seq,
+                    state,
+                },
+                None => return out,
+            },
+            MediaCmd::AssistClear => match self.meeting_of(floor) {
+                Some(meeting) => Cmd::AssistClear { meeting },
+                None => return out,
+            },
+            MediaCmd::AssistAsk(text) => match self.meeting_of(floor) {
+                Some(meeting) => Cmd::AssistAsk { meeting, text },
+                None => return out,
+            },
+            MediaCmd::AssistPause(on) => Cmd::AssistPause { on },
+            MediaCmd::AssistRestart => Cmd::AssistRestart,
             MediaCmd::VoiceStart { target } => Cmd::VoiceStart { target },
             MediaCmd::VoiceStop => Cmd::VoiceStop,
             MediaCmd::VoiceCancel => Cmd::VoiceCancel,

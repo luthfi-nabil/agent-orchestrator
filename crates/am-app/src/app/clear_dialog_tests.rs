@@ -367,3 +367,47 @@ fn remove_archived_agent_modal_flow() {
     assert!(app.agent(&id).is_none());
     let _ = app.view(iced::window::Id::unique());
 }
+
+#[test]
+fn open_data_folder_validates_path_without_launching_explorer() {
+    let base = std::env::temp_dir().join(format!("am-open-data-folder-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let floor_dir = base.join(".agentmonitor");
+    std::fs::create_dir_all(&floor_dir).unwrap();
+
+    // Injecting an opener checks path existence without spawning explorer.exe.
+    let called = std::cell::RefCell::new(None);
+    screens::about::open_folder_with(&floor_dir, &|p| {
+        *called.borrow_mut() = Some(p.to_path_buf());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(called.borrow().as_deref(), Some(floor_dir.as_path()));
+
+    // Message::OpenDataFolder(0) succeeds cleanly even when .agentmonitor exists on disk.
+    let (mut app, _) = App::new(Box::new(crate::fake::FakeBackend::new()));
+    app.open_path(base.clone());
+    for _ in 0..3 {
+        let _ = app.update(Message::Tick);
+    }
+    let _ = app.update(Message::OpenAbout);
+    let _ = app.update(Message::OpenDataFolder(0));
+    assert!(
+        app.about_note.is_none(),
+        "unexpected about_note: {:?}",
+        app.about_note
+    );
+
+    // When .agentmonitor is missing, OpenDataFolder(0) reports the missing folder via about_note.
+    std::fs::remove_dir_all(&floor_dir).unwrap();
+    let _ = app.update(Message::OpenDataFolder(0));
+    assert!(
+        app.about_note
+            .as_deref()
+            .is_some_and(|n| n.contains("does not exist")),
+        "expected missing-folder note, got {:?}",
+        app.about_note
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}

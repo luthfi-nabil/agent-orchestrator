@@ -64,12 +64,21 @@ pub struct AgentRecord {
     /// Per-agent skip-permissions override (F21.3). `None` follows the provider/model setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip_permissions: Option<bool>,
+    /// A job the app gave this agent, `"assist"` for the meeting assistant (milestone 11). Empty for
+    /// every other agent. The rules (budget, breaker, router) test this, never the name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub duty: String,
     pub created_at: String,
 }
 
 impl AgentRecord {
     pub fn is_lead(&self) -> bool {
         self.id == LEAD_ID
+    }
+
+    /// The meeting assistant of a Realtime recording.
+    pub fn is_assist(&self) -> bool {
+        self.duty == crate::assist::DUTY_ASSIST
     }
 }
 
@@ -100,6 +109,9 @@ pub struct NewAgent {
     /// Per-agent skip-permissions override; `None` follows the provider/model setting (F21.3).
     #[serde(default)]
     pub skip_permissions: Option<bool>,
+    /// `"assist"` for the meeting assistant; empty for every other agent (milestone 11).
+    #[serde(default)]
+    pub duty: String,
     /// Use this exact id instead of deriving one from the name (used for `lead`).
     #[serde(default)]
     pub fixed_id: Option<String>,
@@ -247,6 +259,7 @@ impl Registry {
             command: new.command,
             allow_api_keys: new.allow_api_keys,
             skip_permissions: new.skip_permissions,
+            duty: new.duty,
             created_at: now_iso(),
         };
         create_agent_files(layout, &rec)?;

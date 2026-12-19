@@ -32,6 +32,9 @@ pub enum QueueKind {
     Clear,
     /// Start brief (or a temp's objective); `text` holds it.
     Brief,
+    /// One update of a Realtime meeting for its assistant (milestone 11); `text` holds it. Typed
+    /// like a prompt, shown as "meeting update".
+    Meeting,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +85,7 @@ pub enum PauseKind {
     DeliveryFailed,
     Constrain,
     User,
+    Cancelled,
 }
 
 impl PauseKind {
@@ -93,6 +97,7 @@ impl PauseKind {
             PauseKind::DeliveryFailed => "delivery-failed",
             PauseKind::Constrain => "constrain",
             PauseKind::User => "user",
+            PauseKind::Cancelled => "cancelled",
         }
     }
 }
@@ -138,6 +143,13 @@ pub struct QueueItem {
     /// Files, images and folders sent with the text (milestone 6); old files have none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
+    /// True when re-queued once after an unrequested interrupted turn (M23a L1, AMN-67).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub interrupt_retried: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -189,6 +201,7 @@ impl QueueItem {
             proof: None,
             delivery: Delivery::Idle,
             attachments: vec![],
+            interrupt_retried: false,
         }
     }
     /// The app's own message that is typed at once (breaker steer and constrain).
@@ -216,12 +229,20 @@ impl QueueItem {
     pub fn clear() -> Self {
         Self::new(QueueSource::App, QueueKind::Clear)
     }
+    /// One update of a Realtime meeting for its assistant (milestone 11): source `app`, kind
+    /// `meeting`, `text` is the update.
+    pub fn meeting(text: impl Into<String>) -> Self {
+        let mut i = Self::new(QueueSource::App, QueueKind::Meeting);
+        i.text = Some(text.into());
+        i
+    }
     /// One line for lists.
     pub fn preview(&self, max_chars: usize) -> String {
         let raw = match self.kind {
             QueueKind::Prompt | QueueKind::Brief => self.text.clone().unwrap_or_default(),
             QueueKind::Messages => format!("{} message(s)", self.message_ids.len()),
             QueueKind::Clear => "clear context".to_owned(),
+            QueueKind::Meeting => "meeting update".to_owned(),
         };
         let one: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
         if one.chars().count() <= max_chars {
@@ -537,11 +558,17 @@ impl Queue {
     pub fn is_paused(&self) -> bool {
         !self.pause_reasons.is_empty()
     }
-    /// A reason other than `constrain`: nothing is typed.
+    /// A reason other than `constrain`: nothing is typed automatically.
     pub fn blocks_all(&self) -> bool {
         self.pause_reasons
             .iter()
             .any(|e| e.reason != PauseKind::Constrain)
+    }
+    /// A reason other than `constrain` and `cancelled`: Steer is refused.
+    pub fn blocks_steer(&self) -> bool {
+        self.pause_reasons
+            .iter()
+            .any(|e| !matches!(e.reason, PauseKind::Constrain | PauseKind::Cancelled))
     }
     /// The strongest reason (the chip), if any.
     pub fn strongest_pause(&self) -> Option<PauseKind> {
@@ -555,10 +582,11 @@ impl Queue {
             Some(r) => self.add_pause(PauseKind::DeliveryFailed, Some(r), None),
         }
     }
-    /// The user's resume: removes the user pause and the failed-delivery pause, nothing else.
+    /// The user's resume: removes the user, failed-delivery and cancelled pauses, nothing else.
     pub fn resume(&mut self) {
         self.remove_pause(PauseKind::User);
         self.remove_pause(PauseKind::DeliveryFailed);
+        self.remove_pause(PauseKind::Cancelled);
     }
     /// Text of the failed-delivery pause (the old `pause_reason` field of the view).
     pub fn failure_reason(&self) -> Option<String> {
@@ -584,10 +612,34 @@ impl Queue {
         Ok(done)
     }
     pub fn mark_failed(&mut self, id: &str, reason: &str) -> Result<()> {
-        let it = self.get_mut(id)?;
-        it.state = ItemState::Failed;
-        it.error = Some(reason.to_owned());
+        let pos = self
+            .items
+            .iter()
+            .position(|i| i.id == id)
+            .ok_or_else(|| Error::NotFound(format!("queue item {id}")))?;
+        let was_finished = !self.items[pos].state.is_open();
+        self.items[pos].state = ItemState::Failed;
+        self.items[pos].error = Some(reason.to_owned());
+        if was_finished {
+            let it = self.items.remove(pos);
+            let at = self.first_finished_index();
+            self.items.insert(at, it);
+        }
         Ok(())
+    }
+    /// Mark a `Delivering` or `Delivered` turn item as cancelled (M23a `CancelTurn`).
+    pub fn mark_cancelled(&mut self, id: &str) -> Result<QueueItem> {
+        let it = self.get_mut(id)?;
+        if !matches!(it.state, ItemState::Delivering | ItemState::Delivered) {
+            return Err(Error::Invalid(
+                "only a delivering or delivered item can be marked cancelled".into(),
+            ));
+        }
+        it.state = ItemState::Cancelled;
+        let done = it.clone();
+        self.settle(id);
+        self.trim_finished();
+        Ok(done)
     }
     /// A failed item goes back to the head of the line for another try.
     pub fn retry(&mut self, id: &str) -> Result<()> {
@@ -934,5 +986,36 @@ mod tests {
         q.retry(&a).unwrap();
         assert_eq!(q.failed_count(), 0);
         assert_eq!(q.next_deliverable_with(true, allow).unwrap().id, a);
+    }
+
+    #[test]
+    fn cancelled_pause_blocks_normal_allows_steer_and_lifts_on_resume() {
+        let mut q = Queue::default();
+        let a = q.add(p("waiting")).unwrap();
+        q.add_pause(PauseKind::Cancelled, Some("turn cancelled".into()), None);
+        assert_eq!(PauseKind::Cancelled.name(), "cancelled");
+        assert!(PauseKind::User < PauseKind::Cancelled);
+        assert_eq!(
+            serde_json::to_string(&PauseKind::Cancelled).unwrap(),
+            "\"cancelled\""
+        );
+        assert!(q.blocks_all(), "cancelled blocks automatic delivery");
+        assert!(!q.blocks_steer(), "cancelled must not block Steer");
+        assert!(q.next_deliverable().is_none());
+
+        // User + Limit together: Cancelled does not mask stronger pause; resume lifts Cancelled
+        // and User, keeps Limit.
+        q.add_pause(PauseKind::Limit, None, None);
+        assert!(q.blocks_steer());
+        assert_eq!(q.strongest_pause(), Some(PauseKind::Limit));
+        q.resume();
+        assert!(!q.has_pause(PauseKind::Cancelled));
+        assert!(q.has_pause(PauseKind::Limit));
+
+        q.remove_pause(PauseKind::Limit);
+        q.add_pause(PauseKind::Cancelled, None, None);
+        q.resume();
+        assert!(!q.has_pause(PauseKind::Cancelled));
+        assert_eq!(q.next_deliverable().unwrap().id, a);
     }
 }

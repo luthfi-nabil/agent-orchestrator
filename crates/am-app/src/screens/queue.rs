@@ -113,6 +113,10 @@ pub fn view<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
     // ---- head
     let (status, status_color) = match q.pause {
         QueuePause::AfterFailure => ("Paused after a failed delivery".to_string(), t.danger),
+        QueuePause::AfterCancel => (
+            "Paused after cancel · Send, Steer, or Resume to continue".to_string(),
+            t.warn,
+        ),
         QueuePause::ByUser => (
             "Paused by you · items keep arriving, nothing is typed".to_string(),
             t.warn,

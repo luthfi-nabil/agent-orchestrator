@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 /// Names an agent cannot have (and `user` and `inbox` are addresses in `to`).
-pub const RESERVED_NAMES: [&str; 8] = [
+pub const RESERVED_NAMES: [&str; 9] = [
     "user",
     "inbox",
     "all",
@@ -23,6 +23,8 @@ pub const RESERVED_NAMES: [&str; 8] = [
     "orchestrator",
     "app",
     "chat",
+    // the address of the live meeting assistant (milestone 11)
+    "meeting",
 ];
 
 /// Whether a name, as the registry would make an id from it, is reserved.
@@ -586,6 +588,7 @@ mod tests {
             "Orchestrator",
             "app",
             "chat",
+            "Meeting",
         ] {
             assert!(is_reserved_name(n), "{n}");
         }

@@ -1188,6 +1188,9 @@ fn composer<'a>(app: &'a App, key: &str, thread: bool) -> Element<'a, Message> {
     let k3 = key_s.clone();
     let k4 = key_s.clone();
     let (voice_on, ptt) = (app.voice_shown(), app.media.data.settings.ptt.clone());
+    let main_win = app.main_win;
+    let tab_key = app.tab_key();
+    let floor_id = app.active_floor_id().unwrap_or(0);
     if draft.history_open && !hist.is_empty() {
         let kh = key_s.clone();
         col = col.push(super::composer::history_popover(
@@ -1204,6 +1207,7 @@ fn composer<'a>(app: &'a App, key: &str, thread: bool) -> Element<'a, Message> {
             let focused = matches!(kp.status, text_editor::Status::Focused { .. });
             if voice_on && crate::voice::ptt_down(&ptt, &kp.key, kp.modifiers) {
                 return Some(Binding::Custom(Message::Voice(crate::voice::VoiceMsg::KeyDown {
+                    win: main_win,
                     key: kp.key.clone(),
                     modifiers: kp.modifiers,
                 })));
@@ -1234,67 +1238,85 @@ fn composer<'a>(app: &'a App, key: &str, thread: bool) -> Element<'a, Message> {
     col = col.push(editor);
 
     // ---- bar
-    let add = |text_: &str, c: ComposerMsg| {
-        button(vcenter(label(text_.to_string(), TS_SM, t.text_muted)))
-            .height(Length::Fixed(26.0))
-            .padding(Padding::from([0.0, SP_2]))
-            .style(move |_, s| button_style(&t, Btn::Ghost, s))
-            .on_press_maybe((!sending).then(|| cmp(&key_s, c)))
-    };
     let can = !sending && draft.can_send();
-    let send_btn = button(vcenter(label(
-        if sending {
-            "Posting…"
-        } else if thread {
-            "➤ Reply"
-        } else {
-            "➤ Post"
+    let has_voice = app.voice_shown();
+    let has_hist = !hist.is_empty();
+    let history_open = draft.history_open;
+    let why_not = draft.why_not();
+    let key_tools = key_s.clone();
+    let key_controls = key_s.clone();
+    // M23.4: responsive toolbar (wide: tools flush left, Post/Reply flush right; narrow: wraps cleanly).
+    col = col.push(super::composer::composer_toolbar(
+        has_voice,
+        false,
+        true,
+        move || {
+            let key_a = key_tools.clone();
+            let add = |text_: &str, c: ComposerMsg| {
+                button(vcenter(label(text_.to_string(), TS_SM, t.text_muted)))
+                    .height(Length::Fixed(26.0))
+                    .padding(Padding::from([0.0, SP_2]))
+                    .style(move |_, s| button_style(&t, Btn::Ghost, s))
+                    .on_press_maybe((!sending).then(|| cmp(&key_a, c)))
+            };
+            let mut left = row![
+                add("＋ File or image", ComposerMsg::PickFiles),
+                add("＋ Folder", ComposerMsg::PickFolder),
+                super::composer::history_button(
+                    &t,
+                    has_hist && !sending,
+                    history_open,
+                    cmp(&key_tools, ComposerMsg::HistoryToggle),
+                ),
+            ]
+            .spacing(SP_2)
+            .align_y(Alignment::Center);
+            if let Some(m) = super::composer::mic(
+                app,
+                crate::voice::VoiceTarget {
+                    win: main_win,
+                    tab_key,
+                    floor: floor_id,
+                    key: key_tools.clone(),
+                },
+            ) {
+                left = left.push(m);
+            }
+            left
         },
-        TS_MD,
-        t.text_on_accent,
-    )))
-    .height(Length::Fixed(H_CONTROL))
-    .padding(Padding::from([0.0, SP_3]))
-    .width(Length::Fixed(100.0))
-    .style(move |_, s| button_style(&t, Btn::Primary, s))
-    .on_press_maybe(can.then(|| cmp(&key_s, ComposerMsg::Send)));
-    let send: Element<Message> = if can || sending {
-        send_btn.into()
-    } else {
-        tooltip(
-            send_btn,
-            label(draft.why_not(), TS_XS, t.text),
-            tooltip::Position::Top,
-        )
-        .style(move |_| boxed(t.bg_raised, t.border_strong, R_SM))
-        .padding(SP_1)
-        .into()
-    };
-    let mut left = row![
-        add("＋ File or image", ComposerMsg::PickFiles),
-        add("＋ Folder", ComposerMsg::PickFolder),
-        super::composer::history_button(
-            &t,
-            !hist.is_empty() && !sending,
-            draft.history_open,
-            cmp(&key_s, ComposerMsg::HistoryToggle),
-        ),
-    ]
-    .spacing(SP_2)
-    .align_y(Alignment::Center);
-    if let Some(m) = super::composer::mic(app, &key_s) {
-        left = left.push(m);
-    }
-    col = col.push(
-        row![
-            left,
-            Space::new().width(Length::Fill),
-            bold("delivers when idle", TS_SM, t.text),
-            send,
-        ]
-        .spacing(SP_2)
-        .align_y(Alignment::Center),
-    );
+        move || {
+            let send_btn = button(vcenter(label(
+                if sending {
+                    "Posting…"
+                } else if thread {
+                    "➤ Reply"
+                } else {
+                    "➤ Post"
+                },
+                TS_MD,
+                t.text_on_accent,
+            )))
+            .height(Length::Fixed(H_CONTROL))
+            .padding(Padding::from([0.0, SP_3]))
+            .width(Length::Fixed(100.0))
+            .style(move |_, s| button_style(&t, Btn::Primary, s))
+            .on_press_maybe(can.then(|| cmp(&key_controls, ComposerMsg::Send)));
+            let send: Element<Message> = if can || sending {
+                send_btn.into()
+            } else {
+                tooltip(
+                    send_btn,
+                    label(why_not, TS_XS, t.text),
+                    tooltip::Position::Top,
+                )
+                .style(move |_| boxed(t.bg_raised, t.border_strong, R_SM))
+                .padding(SP_1)
+                .into()
+            };
+            row![send].align_y(Alignment::Center)
+        },
+    ));
+    col = col.push(container(bold("delivers when idle", TS_SM, t.text)).width(Length::Fill));
     let inner = container(col)
         .padding(Padding::from([SP_2, SP_3]))
         .width(Length::Fill)
@@ -1306,7 +1328,7 @@ fn composer<'a>(app: &'a App, key: &str, thread: bool) -> Element<'a, Message> {
             )
         });
     let mut out = column![inner].spacing(6);
-    if let Some(l) = super::composer::voice_line(app, &key_s) {
+    if let Some(l) = super::composer::voice_line(app, tab_key, &key_s) {
         out = out.push(l);
     }
     if let Some(n) = &draft.notice {

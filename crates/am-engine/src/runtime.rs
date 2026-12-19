@@ -63,6 +63,14 @@ pub(crate) struct InFlight {
     pub key_due: Option<Instant>,
 }
 
+/// A previous `InFlight` turn whose messages were carried forward when a `Join` Steer took over.
+#[derive(Debug, Clone)]
+pub(crate) struct CarriedTurn {
+    pub item_id: String,
+    pub source: QueueSource,
+    pub message_ids: Vec<String>,
+}
+
 pub(crate) struct Runtime {
     pub session: Option<Arc<PtySession>>,
     pub started_at: Instant,
@@ -123,7 +131,7 @@ pub(crate) struct Runtime {
     /// 0 = none, 1 = reset confirmed (stage `Brief` not sent yet), 2 = `Brief` sent.
     pub clear_brief_wait: u8,
     /// Messages printed by a turn that a forced prompt joined: filed when the turn ends.
-    pub carried_done: Vec<String>,
+    pub carried_turns: Vec<CarriedTurn>,
     /// Esc was sent to make room for a forced prompt (CLIs that cannot take input mid-turn).
     pub interrupt_sent: Option<Instant>,
     /// Last visible `session.text()` when idle (M14.1 idle repaint suppression).
@@ -132,10 +140,103 @@ pub(crate) struct Runtime {
     pub last_idle_tail: String,
     /// True if `ScreenState::Busy` or a proven `in_flight` prompt ran during the active stretch.
     pub turn_saw_busy: bool,
+    /// True once `TurnEdge::Start` has been emitted for the current non-hook turn and not yet
+    /// closed by `TurnEdge::End`.
+    pub quiet_turn_open: bool,
+    /// Interactive question/plan tools (`AskUserQuestion`, `ExitPlanMode`) waiting for the user.
+    pub open_questions: OpenQuestions,
+    /// How many turns started on this process (a prompt hook, or a busy screen). The meeting
+    /// assistant reads it to see that a turn followed a failed delivery.
+    pub turn_starts: u32,
 }
 
-/// How long after a start startup dialogs are looked for, and how many are answered (one per
-/// `--add-dir` folder, the bypass warning, the trust dialog).
+fn is_question_tool(name: &str) -> bool {
+    matches!(name, "AskUserQuestion" | "ExitPlanMode")
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct OpenQuestion {
+    pub id: Option<String>,
+    pub tool: String,
+    pub opened_at: Instant,
+    /// True once the question dialog screen marker has been observed while this call is open.
+    pub saw_on_screen: bool,
+}
+
+/// Interactive question/plan-approval tool calls waiting for the user's answer (AMN-82).
+#[derive(Debug, Default)]
+pub(crate) struct OpenQuestions {
+    pub entries: Vec<OpenQuestion>,
+    /// Consecutive quiet ticks showing positive return to Claude's normal input prompt (M23aR-1).
+    pub clear_quiet_ticks: u8,
+}
+
+impl OpenQuestions {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.clear_quiet_ticks = 0;
+    }
+
+    pub(crate) fn on_pre_tool(&mut self, call_id: Option<&str>, tool: &str) {
+        if !is_question_tool(tool) {
+            return;
+        }
+        if let Some(cid) = call_id {
+            if self.entries.iter().any(|q| q.id.as_deref() == Some(cid)) {
+                return;
+            }
+        }
+        self.clear_quiet_ticks = 0;
+        self.entries.push(OpenQuestion {
+            id: call_id.map(str::to_owned),
+            tool: tool.to_owned(),
+            opened_at: Instant::now(),
+            saw_on_screen: false,
+        });
+    }
+
+    pub(crate) fn on_tool_done(&mut self, call_id: Option<&str>, tool: &str) {
+        let removed = if let Some(cid) = call_id {
+            if let Some(pos) = self
+                .entries
+                .iter()
+                .position(|q| q.id.as_deref() == Some(cid))
+            {
+                self.entries.remove(pos);
+                true
+            } else if let Some(pos) = self
+                .entries
+                .iter()
+                .position(|q| q.id.is_none() && q.tool == tool)
+            {
+                self.entries.remove(pos);
+                true
+            } else {
+                false
+            }
+        } else if let Some(pos) = self.entries.iter().position(|q| q.tool == tool) {
+            self.entries.remove(pos);
+            true
+        } else {
+            false
+        };
+        // Give any remaining open question a fresh window to draw on screen before Esc-absence
+        // detection can fire during a transition between two dialogs.
+        if removed {
+            self.clear_quiet_ticks = 0;
+            let now = Instant::now();
+            for q in &mut self.entries {
+                q.saw_on_screen = false;
+                q.opened_at = now;
+            }
+        }
+    }
+}
+
 const STARTUP_WINDOW: Duration = Duration::from_secs(180);
 const STARTUP_MAX_ANSWERS: u8 = 8;
 /// A dialog needs this long to redraw after an answer, so the old screen is not answered twice.
@@ -364,16 +465,32 @@ impl Runtime {
             brief_confirmed: false,
             clear_flow: None,
             clear_brief_wait: 0,
-            carried_done: vec![],
+            carried_turns: vec![],
             interrupt_sent: None,
             last_idle_screen: String::new(),
             last_idle_tail: String::new(),
             turn_saw_busy: false,
+            quiet_turn_open: false,
+            open_questions: OpenQuestions::default(),
+            turn_starts: 0,
         }
     }
 
     pub(crate) fn alive(&self) -> bool {
         self.session.as_ref().is_some_and(|s| !s.is_exited())
+    }
+
+    pub(crate) fn question_waiting(&self, provider: &dyn Provider, screen: Option<&str>) -> bool {
+        if !self.open_questions.is_empty() {
+            return true;
+        }
+        match screen {
+            Some(s) => provider.at_question_dialog(s),
+            None => self
+                .session
+                .as_ref()
+                .is_some_and(|s| !s.is_exited() && provider.at_question_dialog(&s.text())),
+        }
     }
 }
 
@@ -450,6 +567,12 @@ pub(crate) struct TurnOutcome {
     pub edges: Vec<TurnEdge>,
     /// State came from the screen this tick (a CLI without hooks, or hooks silent).
     pub quiet_mode: bool,
+    /// Second unrequested interrupted turn marked `Failed` (M23a L1, AMN-67): `(item_id, reason, paused)`.
+    pub interrupt_failed: Option<(String, String, bool)>,
+    /// Telemetry `Stop` arrived while a user CancelTurn is pending (M23a-B04).
+    pub cancel_stop_seen: bool,
+    /// Telemetry `PostToolUseFailure` with `is_interrupt: true` arrived while cancelling (M23a-B04).
+    pub cancel_interrupt_hook: bool,
 }
 
 /// The timing settings the steps read.
@@ -489,6 +612,9 @@ impl Floor {
     /// One engine tick for one agent: read telemetry, derive state, prove submits, finish turns.
     /// The steps are methods of [`Runtime`] below; nothing here knows a rule.
     pub(crate) fn update_runtime(&mut self, id: &str) {
+        if self.teardowns.is_tearing_down(id) {
+            return;
+        }
         let Some(rec) = self.registry.get(id).cloned() else {
             return;
         };
@@ -508,8 +634,13 @@ impl Floor {
             pause_on_failure: !self.cfg.queue_continue_on_failure,
         };
         let lines = self.read_telemetry(id, &*provider);
+        let cancelling = self.cancels.is_pending(id);
         let mut out = TurnOutcome::default();
         {
+            let wf_for_agent = self
+                .registry
+                .get(id)
+                .and_then(|r| self.workflow_path_for_agent(r));
             // Text of the brief that follows a confirmed `/clear`; built only when needed.
             let layout = &self.layout;
             let registry = &self.registry;
@@ -518,7 +649,7 @@ impl Floor {
                     .agents
                     .iter()
                     .find(|a| a.id == id)
-                    .map(|r| protocol::start_prompt(layout, r))
+                    .map(|r| protocol::start_prompt(layout, r, wf_for_agent.as_deref()))
             };
             let Some(rt) = self.rts.get_mut(id) else {
                 return;
@@ -528,12 +659,12 @@ impl Floor {
             };
             if session.is_exited() {
                 // The last hook lines of a process that ended between two ticks.
-                rt.apply_telemetry(&*provider, &lines, &clear_brief, &mut out);
+                rt.apply_telemetry_with(&*provider, &lines, &clear_brief, cancelling, &mut out);
                 rt.handle_exit(&session, &mut out);
             } else {
                 rt.send_enter(&session);
                 rt.send_pending_key(&session);
-                rt.apply_telemetry(&*provider, &lines, &clear_brief, &mut out);
+                rt.apply_telemetry_with(&*provider, &lines, &clear_brief, cancelling, &mut out);
                 let quiet_mode = !provider.uses_telemetry()
                     || (!rt.telemetry_seen && rt.started_at.elapsed() > cfg.fallback);
                 out.quiet_mode = quiet_mode;
@@ -542,25 +673,47 @@ impl Floor {
                 rt.answer_startup_dialogs(&session, &rec.provider, &mut out);
                 rt.detect_model(&session, &rec.provider, &model_log);
                 let caps = provider.capabilities();
-                let screen_text = if rt.brief.is_some() || (quiet_mode && caps.screen_detection) {
+                let screen_text = if cancelling
+                    || rt.brief.is_some()
+                    || !rt.open_questions.is_empty()
+                    || (quiet_mode && caps.screen_detection)
+                {
                     Some(session.text())
                 } else {
                     None
                 };
                 rt.track_brief(&rec.provider, screen_text.as_deref(), &ack_path, &mut out);
-                if quiet_mode {
-                    rt.detect_quiet_state(
+                if !cancelling {
+                    if !quiet_mode && !rt.open_questions.is_empty() {
+                        rt.reconcile_open_questions(
+                            &session,
+                            &*provider,
+                            screen_text.as_deref().unwrap_or(""),
+                            &cfg,
+                        );
+                    }
+                    if quiet_mode {
+                        rt.detect_quiet_state(
+                            &session,
+                            &*provider,
+                            caps.screen_detection,
+                            screen_text.as_deref(),
+                            &cfg,
+                            &mut out,
+                        );
+                    }
+                    rt.recover_interrupted(
                         &session,
                         &*provider,
-                        caps.screen_detection,
+                        quiet_mode,
                         screen_text.as_deref(),
                         &cfg,
                         &mut out,
                     );
                 }
-                rt.recover_interrupted(&session, quiet_mode, &cfg, &mut out);
             }
         }
+        self.cancels_note_signals(id, out.cancel_stop_seen, out.cancel_interrupt_hook);
         self.finish_turn_effects(id, &rec, out);
         self.check_model_mismatch(id, &rec);
     }
@@ -649,6 +802,25 @@ impl Floor {
                 ),
             );
         }
+        if let Some((item_id, reason, paused)) = out.interrupt_failed {
+            self.fault(
+                "queue.delivery_failed",
+                Some(id),
+                format!("{}: {reason}", rec.name),
+            );
+            self.log(
+                EventKind::QueueFail,
+                Some(id),
+                json!({ "item": item_id, "reason": reason, "delivery": "idle" }),
+            );
+            if paused {
+                self.log(
+                    EventKind::Pause,
+                    Some(id),
+                    json!({ "reason": "delivery-failed", "detail": reason }),
+                );
+            }
+        }
         if let Some(code) = out.log_exit {
             self.log(EventKind::Exit, Some(id), json!({ "code": code }));
         }
@@ -691,6 +863,8 @@ impl Runtime {
             });
         }
         self.state = AgentState::Idle;
+        self.quiet_turn_open = false;
+        self.open_questions.clear();
     }
 
     /// Step 2 of an injection (M4): Enter once the TUI has taken the paste in.
@@ -700,8 +874,7 @@ impl Runtime {
         }
         // Before Enter: is the pasted text on screen at all? (screen proof, R1)
         let seen = self.in_flight.as_ref().is_some_and(|f| {
-            crate::submit_proof::snippet_count(&session.full_text(), &f.snippet)
-                > f.snippet_before
+            crate::submit_proof::snippet_count(&session.full_text(), &f.snippet) > f.snippet_before
         });
         // harmless: a dead terminal is found by the session exit check
         let _ = session.inject_finish();
@@ -733,22 +906,45 @@ impl Runtime {
 
     /// Apply the new telemetry lines to the state, the figures and the in-flight prompt.
     /// `clear_brief` builds the start brief that goes in after a confirmed `/clear`.
-    fn apply_telemetry(
+    #[cfg(test)]
+    pub(crate) fn apply_telemetry(
         &mut self,
         provider: &dyn Provider,
         lines: &[String],
         clear_brief: &dyn Fn() -> Option<String>,
         out: &mut TurnOutcome,
     ) {
+        self.apply_telemetry_with(provider, lines, clear_brief, false, out);
+    }
+
+    fn apply_telemetry_with(
+        &mut self,
+        provider: &dyn Provider,
+        lines: &[String],
+        clear_brief: &dyn Fn() -> Option<String>,
+        cancelling: bool,
+        out: &mut TurnOutcome,
+    ) {
         for l in lines {
             let Some(timed) = provider.parse_telemetry_timed(l) else {
                 continue;
             };
-            out.tele.push(TeleRec {
-                timed: timed.clone(),
-                flight: self.in_flight.as_ref().map(InFlight::info),
-            });
+            if !(cancelling && matches!(timed.item, Some(Telemetry::Stop))) {
+                out.tele.push(TeleRec {
+                    timed: timed.clone(),
+                    flight: self.in_flight.as_ref().map(InFlight::info),
+                });
+            }
+            if cancelling && timed.extra.interrupt {
+                out.cancel_interrupt_hook = true;
+            }
             let Some(t) = timed.item else {
+                if timed.extra.interrupt {
+                    if let Some(tool) = timed.extra.tool.as_deref() {
+                        self.open_questions
+                            .on_tool_done(timed.extra.call_id.as_deref(), tool);
+                    }
+                }
                 continue;
             };
             self.telemetry_seen = true;
@@ -758,6 +954,7 @@ impl Runtime {
                     model,
                     session_id,
                 } => {
+                    self.open_questions.clear();
                     self.ready = true;
                     // The agent is up: a dialog is not on screen any more.
                     self.startup.finish();
@@ -811,8 +1008,11 @@ impl Runtime {
                     }
                 }
                 Telemetry::Prompt { text } => {
+                    self.open_questions.clear();
                     self.keep_session_id(out);
+                    self.turn_starts += 1;
                     self.state = AgentState::Active;
+                    self.quiet_turn_open = false;
                     self.last_active = Some(now_iso());
                     if let (Some(b), Some(t)) = (self.brief.as_mut(), text.as_deref()) {
                         if b.observe_hook_prompt(t) {
@@ -831,19 +1031,36 @@ impl Runtime {
                     }
                 }
                 Telemetry::Tool { name, input } => {
+                    self.open_questions
+                        .on_pre_tool(timed.extra.call_id.as_deref(), &name);
                     self.keep_session_id(out);
+                    if self.state != AgentState::Active {
+                        self.turn_starts += 1;
+                    }
                     self.last_tool = Some(name.clone());
                     self.state = AgentState::Active;
                     out.tool_calls.push((name, input));
                 }
-                Telemetry::ToolDone { error, .. } => {
+                Telemetry::ToolDone { name, error } => {
+                    self.open_questions
+                        .on_tool_done(timed.extra.call_id.as_deref(), &name);
                     if error {
                         out.tool_errors += 1;
                     }
                 }
-                Telemetry::Stop => {
+                Telemetry::Stop if cancelling => {
+                    self.open_questions.clear();
                     self.keep_session_id(out);
+                    out.cancel_stop_seen = true;
+                }
+                Telemetry::Stop => {
+                    self.open_questions.clear();
+                    self.keep_session_id(out);
+                    if self.state != AgentState::Active {
+                        self.turn_starts += 1;
+                    }
                     self.state = AgentState::Idle;
+                    self.quiet_turn_open = false;
                     self.last_active = Some(now_iso());
                     out.done_ids.extend(self.finish_turn());
                     out.turn_finished = true;
@@ -929,6 +1146,13 @@ impl Runtime {
         if let Some(p) = proof {
             if let Some(log) = self.prove(p) {
                 out.submit_logs.push(log);
+                if quiet_mode && !self.quiet_turn_open {
+                    self.quiet_turn_open = true;
+                    out.edges.push(TurnEdge::Start {
+                        at: now_iso(),
+                        flight: self.in_flight.as_ref().map(InFlight::info),
+                    });
+                }
             }
             out.qchanged = true;
         }
@@ -1112,14 +1336,21 @@ impl Runtime {
         let recently_out = screen_busy || session.since_output().is_some_and(|d| d < out_window);
         let was_active = self.state == AgentState::Active;
         if recently_out || recently_inj {
-            if !was_active {
+            let proven_unstarted =
+                !self.quiet_turn_open && self.in_flight.as_ref().is_some_and(|f| f.proven);
+            if !self.quiet_turn_open && (!was_active || proven_unstarted) {
                 self.last_active = Some(now_iso());
+                self.quiet_turn_open = true;
                 out.edges.push(TurnEdge::Start {
                     at: now_iso(),
                     flight: self.in_flight.as_ref().map(InFlight::info),
                 });
             }
-            if screen_busy || self.in_flight.as_ref().is_some_and(|f| f.proven) {
+            let now_busy = screen_busy || self.in_flight.as_ref().is_some_and(|f| f.proven);
+            if now_busy && !self.turn_saw_busy {
+                self.turn_starts += 1;
+            }
+            if now_busy {
                 self.turn_saw_busy = true;
             }
             self.state = AgentState::Active;
@@ -1145,6 +1376,7 @@ impl Runtime {
                 self.turn_saw_busy = false;
 
                 self.last_active = Some(now_iso());
+                self.quiet_turn_open = false;
                 out.edges.push(TurnEdge::End {
                     at: now_iso(),
                     end: "stop",
@@ -1160,20 +1392,79 @@ impl Runtime {
         }
     }
 
-    /// Interrupted-turn recovery (M3). Claude Code runs no `Stop` hook when the user presses Esc,
-    /// and a failed turn may not either. Active with no telemetry for a long while and a quiet
-    /// terminal means the turn is over: go Idle. The messages of a delivered wake are printed
-    /// again (a new queue item at the front).
+    /// End the telemetry question hold only on positive evidence that Claude returned to its
+    /// normal input prompt (e.g. Esc dismissed the dialog without a hook) after 2+ quiet ticks.
+    fn reconcile_open_questions(
+        &mut self,
+        session: &PtySession,
+        provider: &dyn Provider,
+        screen: &str,
+        cfg: &StepCfg,
+    ) {
+        if self.open_questions.is_empty() {
+            return;
+        }
+        if provider.at_question_dialog(screen) {
+            for q in &mut self.open_questions.entries {
+                q.saw_on_screen = true;
+            }
+            self.open_questions.clear_quiet_ticks = 0;
+            return;
+        }
+        let quiet = session.since_output().is_none_or(|d| d >= cfg.quiet);
+        if !quiet {
+            self.open_questions.clear_quiet_ticks = 0;
+            return;
+        }
+        let st = provider.screen_state(screen);
+        let prompt_returned = !provider.at_permission_prompt(screen)
+            && !provider_screen::is_modal_dialog(provider.name(), screen)
+            && provider_screen::startup_prompt(provider.name(), screen).is_none()
+            && (st == ScreenState::Ready
+                || provider_screen::claude_prompt_returned(provider.name(), screen));
+        if !prompt_returned {
+            self.open_questions.clear_quiet_ticks = 0;
+            return;
+        }
+        self.open_questions.clear_quiet_ticks =
+            self.open_questions.clear_quiet_ticks.saturating_add(1);
+        if self.open_questions.clear_quiet_ticks < 2 {
+            return;
+        }
+        if self.open_questions.entries.iter().any(|q| q.saw_on_screen) {
+            self.open_questions.clear();
+            return;
+        }
+        let oldest = self
+            .open_questions
+            .entries
+            .iter()
+            .map(|q| q.opened_at.elapsed())
+            .max()
+            .unwrap_or_default();
+        if oldest > cfg.interrupt_idle.saturating_mul(3) {
+            self.open_questions.clear();
+        }
+    }
+
+    /// Interrupted-turn recovery (M3 / M23a L1 / AMN-67). Claude Code runs no `Stop` hook when
+    /// interrupted, and a failed/limit-hit turn may not either. Active with no telemetry for
+    /// `interrupt_idle` and a quiet terminal means the turn ended: go Idle. An unrequested
+    /// interrupted turn re-delivers its messages at most once with its original source; a second
+    /// interrupted turn with the same messages marks the item Failed instead of looping.
     fn recover_interrupted(
         &mut self,
         session: &PtySession,
+        provider: &dyn Provider,
         quiet_mode: bool,
+        screen_text: Option<&str>,
         cfg: &StepCfg,
         out: &mut TurnOutcome,
     ) {
         if quiet_mode
             || self.state != AgentState::Active
             || session.inject_pending()
+            || !self.open_questions.is_empty()
             || self.last_tele_at.elapsed() <= cfg.interrupt_idle
             || self
                 .last_inject_at
@@ -1182,17 +1473,79 @@ impl Runtime {
         {
             return;
         }
+        let owned;
+        let screen = match screen_text {
+            Some(t) => t,
+            None => {
+                owned = session.text();
+                &owned
+            }
+        };
+        if provider.at_question_dialog(screen) || provider.at_permission_prompt(screen) {
+            return;
+        }
         self.state = AgentState::Idle;
+        self.quiet_turn_open = false;
         self.last_active = Some(now_iso());
         out.edges.push(TurnEdge::End {
             at: now_iso(),
             end: "interrupted",
         });
-        if self.in_flight.as_ref().is_some_and(|f| f.proven) {
-            let ids = self.finish_turn_interrupted();
-            if !ids.is_empty() {
-                self.queue
-                    .add_forced(QueueItem::messages(QueueSource::Agent, ids), true);
+        if let Some(f) = self.in_flight.as_ref().filter(|f| f.proven) {
+            let f_id = f.item_id.clone();
+            let f_source = f.source;
+            let carried = std::mem::take(&mut self.carried_turns);
+            let f_retried = self.queue.items.iter().any(|i| {
+                i.interrupt_retried && (i.id == f_id || carried.iter().any(|c| c.item_id == i.id))
+            });
+            let f_ids = self
+                .in_flight
+                .take()
+                .map(|f| f.message_ids)
+                .unwrap_or_default();
+            let has_any = !f_ids.is_empty() || carried.iter().any(|c| !c.message_ids.is_empty());
+            if has_any {
+                if !f_retried {
+                    if !f_ids.is_empty() {
+                        let mut retry = QueueItem::messages(f_source, f_ids);
+                        retry.interrupt_retried = true;
+                        self.queue.add_forced(retry, true);
+                    }
+                    for c in carried.into_iter().rev() {
+                        if !c.message_ids.is_empty() {
+                            let mut retry = QueueItem::messages(c.source, c.message_ids);
+                            retry.interrupt_retried = true;
+                            self.queue.add_forced(retry, true);
+                        }
+                    }
+                } else {
+                    let fail_id = self
+                        .queue
+                        .items
+                        .iter()
+                        .find(|i| {
+                            i.interrupt_retried
+                                && (i.id == f_id || carried.iter().any(|c| c.item_id == i.id))
+                        })
+                        .map(|i| i.id.clone())
+                        .unwrap_or(f_id);
+                    let tail: String = provider_screen::transcript_tail(provider.name(), screen, 5)
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let tail_short: String = tail.chars().take(160).collect();
+                    let reason = if tail_short.is_empty() {
+                        "turn ended twice without an answer".to_owned()
+                    } else {
+                        format!("turn ended twice without an answer: {tail_short}")
+                    };
+                    // harmless: the item is already gone or in the state wanted
+                    let _ = self.queue.mark_failed(&fail_id, &reason);
+                    if cfg.pause_on_failure {
+                        self.queue.pause(Some(reason.clone()));
+                    }
+                    out.interrupt_failed = Some((fail_id, reason, cfg.pause_on_failure));
+                }
             }
             out.qchanged = true;
         }
@@ -1383,5 +1736,44 @@ mod tests {
         // replaced by a shorter file: starts over
         std::fs::write(&p, "z\n").unwrap();
         assert_eq!(read_new_lines(&p, &mut off), vec!["z"]);
+    }
+
+    #[test]
+    fn s15_turn_starts_counts_tool_or_stop_when_prompt_hook_is_dropped() {
+        let mut rt = Runtime::new(am_core::queue::Queue::default());
+        let prov = crate::provider::ClaudeProvider::default();
+        let mut out = TurnOutcome::default();
+        // Dropped Prompt: Tool + Stop counts once.
+        rt.apply_telemetry(
+            &prov,
+            &[
+                r#"{"ev":"PreToolUse","payload":{"tool_name":"Read"}}"#.to_owned(),
+                r#"{"ev":"Stop","payload":{}}"#.to_owned(),
+            ],
+            &|| None,
+            &mut out,
+        );
+        assert_eq!(rt.turn_starts, 1);
+        assert_eq!(rt.state, AgentState::Idle);
+        // Dropped Prompt with no tools: Stop alone counts once.
+        rt.apply_telemetry(
+            &prov,
+            &[r#"{"ev":"Stop","payload":{}}"#.to_owned()],
+            &|| None,
+            &mut out,
+        );
+        assert_eq!(rt.turn_starts, 2);
+        // Normal turn (Prompt + Tool + Stop) still counts only once.
+        rt.apply_telemetry(
+            &prov,
+            &[
+                r#"{"ev":"UserPromptSubmit","payload":{"prompt":"hi"}}"#.to_owned(),
+                r#"{"ev":"PreToolUse","payload":{"tool_name":"Read"}}"#.to_owned(),
+                r#"{"ev":"Stop","payload":{}}"#.to_owned(),
+            ],
+            &|| None,
+            &mut out,
+        );
+        assert_eq!(rt.turn_starts, 3);
     }
 }

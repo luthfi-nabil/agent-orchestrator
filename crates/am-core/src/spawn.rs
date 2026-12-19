@@ -32,8 +32,9 @@ pub struct SpawnRequest {
 
 impl SpawnRequest {
     pub fn parse(text: &str) -> Result<Self> {
-        let r: SpawnRequest = crate::message::from_str_tolerant(text.trim_start_matches('\u{feff}'))
-            .map_err(|e| Error::Invalid(format!("bad spawn request JSON: {e}")))?;
+        let r: SpawnRequest =
+            crate::message::from_str_tolerant(text.trim_start_matches('\u{feff}'))
+                .map_err(|e| Error::Invalid(format!("bad spawn request JSON: {e}")))?;
         if r.objective.trim().is_empty() {
             return Err(Error::Invalid("`objective` is required".into()));
         }

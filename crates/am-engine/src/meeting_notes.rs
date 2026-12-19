@@ -107,6 +107,15 @@ pub(crate) fn brief(dir: &Path, file: &MeetingFile, tasks: &Path, board: &Path) 
             l.suggestions_jsonl().display()
         ));
     }
+    let pinned = am_core::assist::SuggestionsState::load(&l.suggestions_jsonl()).pinned();
+    if !pinned.is_empty() {
+        s.push_str(
+            "Kept from the live suggestions (the user pinned these: name them in the notes where they belong; the app also lists them apart under \"Kept from the live suggestions\"):\n",
+        );
+        for p in &pinned {
+            s.push_str(&format!("- [{}] {}\n", am_core::assist::clock(p.t), p.text));
+        }
+    }
     s.push_str(&format!(
         "The board is in {} and {} (read only: use them to name cards that were talked about).\n\n",
         tasks.display(),
@@ -337,10 +346,10 @@ impl Floor {
             .iter()
             .filter(|n| n.started.is_some_and(|t| t.elapsed() >= limit))
             .filter_map(|n| n.temp.clone())
+            .filter(|t| !self.teardowns.is_tearing_down(t))
             .collect();
         for temp in late {
-            self.finish_temp_process(&temp);
-            self.remove_temp(&temp, "timeout");
+            self.teardown_start(&temp, "timeout", crate::teardown::TeardownOnDone::None);
         }
     }
 
@@ -433,8 +442,7 @@ impl Floor {
         };
         match run.temp.clone() {
             Some(temp) => {
-                self.finish_temp_process(&temp);
-                self.remove_temp(&temp, "stopped");
+                self.teardown_start(&temp, "stopped", crate::teardown::TeardownOnDone::None);
             }
             None => {
                 let env = self.meeting_env();
@@ -633,6 +641,20 @@ mod tests {
         std::fs::write(l.suggestions_jsonl(), "").unwrap();
         let b = brief(&d, &f, Path::new("t.json"), Path::new("b.md"));
         assert!(b.contains("suggestions.jsonl"));
+        assert!(!b.contains("Kept from the live suggestions"));
+        // F19.5b: what the user pinned is named in the brief
+        std::fs::write(
+            l.suggestions_jsonl(),
+            concat!(
+                "{\"type\":\"suggestion\",\"seq\":1,\"t\":75.0,\"kind\":\"info\",\"text\":\"AMN-1 is done.\"}\n",
+                "{\"type\":\"suggestion\",\"seq\":2,\"t\":80.0,\"kind\":\"info\",\"text\":\"Not kept.\"}\n",
+                "{\"type\":\"mark\",\"seq\":1,\"state\":\"pinned\"}\n"
+            ),
+        )
+        .unwrap();
+        let b = brief(&d, &f, Path::new("t.json"), Path::new("b.md"));
+        assert!(b.contains("Kept from the live suggestions"));
+        assert!(b.contains("AMN-1 is done.") && !b.contains("Not kept."));
     }
 
     #[test]

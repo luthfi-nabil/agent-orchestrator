@@ -521,16 +521,12 @@ pub fn parse_opencode_go_usage_json(
         let Some(meter) = go.get(field).filter(|m| !m.is_null()) else {
             continue;
         };
-        let Some(pct) = meter
-            .get("percent")
-            .and_then(Value::as_f64)
-            .or_else(|| {
-                meter
-                    .get("percent")
-                    .and_then(Value::as_u64)
-                    .map(|u| u as f64)
-            })
-        else {
+        let Some(pct) = meter.get("percent").and_then(Value::as_f64).or_else(|| {
+            meter
+                .get("percent")
+                .and_then(Value::as_u64)
+                .map(|u| u as f64)
+        }) else {
             continue;
         };
         let limited = meter

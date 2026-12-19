@@ -39,6 +39,7 @@ fn map_pause(k: am_core::queue::PauseKind) -> PauseReason {
         am_core::queue::PauseKind::DeliveryFailed => PauseReason::DeliveryFailed,
         am_core::queue::PauseKind::Constrain => PauseReason::Constrain,
         am_core::queue::PauseKind::User => PauseReason::User,
+        am_core::queue::PauseKind::Cancelled => PauseReason::Cancelled,
     }
 }
 
@@ -226,6 +227,7 @@ mod tests {
                 pause: vec![
                     am_core::queue::PauseKind::Budget,
                     am_core::queue::PauseKind::Constrain,
+                    am_core::queue::PauseKind::Cancelled,
                 ],
                 level: am_core::breaker::BreakerLevel::Constrain,
                 counted: Some(120_000),
@@ -282,7 +284,11 @@ mod tests {
         assert_eq!(d.agent("lead").unwrap().level, BreakerLevel::Constrain);
         assert_eq!(
             d.agent("lead").unwrap().pause,
-            vec![PauseReason::Budget, PauseReason::Constrain]
+            vec![
+                PauseReason::Budget,
+                PauseReason::Constrain,
+                PauseReason::Cancelled,
+            ]
         );
         assert_eq!(
             d.provider_limit(Provider::ClaudeCode).unwrap().status,

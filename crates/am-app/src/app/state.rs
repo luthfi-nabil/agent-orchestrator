@@ -16,6 +16,8 @@ pub enum Screen {
     /// Task board (S5), plan (S13) and questions for the user (S6), milestone 3.
     Board,
     Plan,
+    /// Project workflow file creator & editor (M24a).
+    Workflow,
     Ask,
     /// Event log (S9, milestone 5).
     EventLog,
@@ -66,6 +68,9 @@ pub struct PopOut {
     pub agent: String,
     pub grid: (u16, u16),
     pub focused: bool,
+    /// False while the window is opened hidden, waiting for its handle so the "hide from screen
+    /// sharing" switch can be applied before anything shows (S12). True once it is shown.
+    pub shown: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +123,8 @@ pub enum ProvField {
     /// "join" or "interrupt" (plan 3.10, During a turn).
     MidTurn,
     SendKey,
+    /// Key sent once to cancel a running turn (M23a).
+    CancelKey,
     /// Skills folder inside the agent folder (M9-F06).
     SkillsDir,
 }
@@ -192,6 +199,7 @@ pub enum NewCardMsg {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum Message {
     /// A link of a post or question was clicked (only web and mail links open).
     OpenLink(String),
@@ -278,6 +286,12 @@ pub enum Message {
     // queue (plan 3.6)
     /// The composer under every terminal (plan 3.10).
     Composer(crate::composer::ComposerMsg),
+    /// Window/floor-scoped composer action (async callbacks and secondary windows, M24b).
+    ComposerIn(
+        crate::composer::ComposerOrigin,
+        String,
+        crate::composer::ComposerMsg,
+    ),
     /// The Chat screen (milestone 7).
     Chat(crate::chat::ChatMsg),
     /// The Activity tab (milestone 12).
@@ -298,6 +312,8 @@ pub enum Message {
     CloseRequested(iced::window::Id),
     /// The main window finished opening (nothing to do; the daemon needs a message for it).
     MainOpened,
+    /// The Windows handle of the main or the terminal window (for the capture switch).
+    AppHandle(crate::appcapture::AppWin, u64),
     // terminal placement: dock side and the separate window (milestone 14)
     TermDockSet(crate::uiprefs::TermDock),
     /// Move this agent's terminal into its own window.
@@ -305,6 +321,8 @@ pub enum Message {
     /// Close the terminal window and show the terminal in the agent view again.
     TermDockBack,
     PopOpened,
+    /// The suggestions window (milestone 11, M11-F05).
+    Overlay(crate::overlay::OverlayMsg),
     /// Usage window (open or focus it, close it, it finished opening).
     UsageOpen,
     UsageClose,
@@ -478,6 +496,23 @@ pub enum Message {
     OpenDataFolder(usize),
     OpenAbout,
     WinPosition(Option<iced::Point>),
+    /// Project workflow file creator & editor (M24a).
+    Workflow(crate::workflow::WorkflowMsg),
+    /// Window-tagged subscription events (M24b).
+    WindowShortcut(iced::window::Id, crate::shortcuts::Shortcut),
+    WindowEscape(iced::window::Id),
+    WindowCycleTab(iced::window::Id, bool),
+    WindowOpenFolderShortcut(iced::window::Id),
+    WindowReopenLast(iced::window::Id),
+    WindowCloseTab(iced::window::Id),
+    WindowDragEnd(iced::window::Id),
+    WindowMovedIn(iced::window::Id, iced::Point),
+    WindowFileDropped(iced::window::Id, PathBuf),
+    WindowFileDragOver(iced::window::Id, bool),
+    /// Per-tab menu actions (M24b-F02).
+    MoveTabToWindow(TabKey),
+    TabCopyPath(TabKey),
+    TabShowInExplorer(TabKey),
 }
 
 /// Which dropdown under the tab bar is open.
@@ -485,6 +520,8 @@ pub enum Message {
 pub enum TabMenu {
     More,
     Add,
+    /// M24b: per-tab context menu (right-click or `⋯` button on a tab).
+    Tab(TabKey),
 }
 
 pub enum Modal {
@@ -514,7 +551,12 @@ pub enum Modal {
     /// `Ctrl+K`: jump to an agent by name.
     Jump(String),
     About,
+    /// M24a: Save Review dialog for the project workflow file.
+    WorkflowSaveReview,
 }
+
+/// Anti-flicker hold keeping a folder tab marked `working` after its last active turn ends (M23.6).
+pub(crate) const TAB_WORKING_HOLD: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Local, stable key of a tab (floor ids only exist once the floor is open).
 pub type TabKey = u32;
@@ -529,6 +571,10 @@ pub struct Tab {
     pub snap: Option<FloorSnapshot>,
     /// The first floor state has arrived.
     pub ready: bool,
+    /// True while the floor has at least one agent in an active turn (M23.6).
+    pub working_now: bool,
+    /// Anti-flicker hold deadline after the last active turn ended (M23.6).
+    pub working_hold_until: Option<std::time::Instant>,
     // Per-tab view state, restored when the tab comes to the front.
     pub screen: Screen,
     pub selected: Option<String>,
@@ -548,10 +594,41 @@ impl Tab {
             name,
             snap: None,
             ready: false,
+            working_now: false,
+            working_hold_until: None,
             screen: Screen::Agents,
             selected: None,
             detail_tab: DetailTab::Terminal,
         }
+    }
+
+    /// Observe whether the floor currently has any active turn (M23.6).
+    /// Starts the 3 s anti-flicker hold on the exact working -> idle edge.
+    pub(crate) fn observe_working(&mut self, working: bool, now: std::time::Instant) {
+        if working {
+            self.working_now = true;
+            self.working_hold_until = None;
+        } else if self.working_now {
+            self.working_now = false;
+            self.working_hold_until = Some(now + TAB_WORKING_HOLD);
+        } else if self.working_hold_until.is_some_and(|u| now >= u) {
+            self.working_hold_until = None;
+        }
+    }
+
+    /// Expire any elapsed 3 s working hold on tick without altering `working_now`.
+    pub(crate) fn expire_working_hold(&mut self, now: std::time::Instant) {
+        if self.working_hold_until.is_some_and(|u| now >= u) {
+            self.working_hold_until = None;
+        }
+    }
+
+    pub(crate) fn is_working_at(&self, now: std::time::Instant) -> bool {
+        self.working_now || self.working_hold_until.is_some_and(|u| now < u)
+    }
+
+    pub(crate) fn is_working(&self) -> bool {
+        self.is_working_at(std::time::Instant::now())
     }
 }
 
@@ -684,6 +761,10 @@ pub struct App {
     pub popout: Option<PopOut>,
     /// The usage window, when open.
     pub usage_win: Option<iced::window::Id>,
+    /// The suggestions window of a Realtime meeting (M11-F05).
+    pub overlay: crate::overlay::OverlayWin,
+    /// The switch "hide the whole app from screen sharing" on the main and terminal windows.
+    pub app_capture: crate::appcapture::AppCapture,
     /// Height of the composer's text box in px; `None` = grows with the text (saved in `ui.json`).
     pub composer_h: Option<f32>,
     /// Handle being dragged: (pointer y at the first move, box height when it started).
@@ -692,7 +773,12 @@ pub struct App {
     pub restart_pending: std::collections::HashSet<String>,
     /// The main window (set when the daemon opens it).
     pub main_win: Option<iced::window::Id>,
-    pub terms: HashMap<String, TermSnapshot>,
+    /// Which window currently has OS focus (M24b).
+    pub focused_win: Option<iced::window::Id>,
+    /// Exact folder path last copied via TabMenu::Tab (for unit tests, M24b).
+    #[cfg(test)]
+    pub last_copied_path: Option<String>,
+    pub terms: HashMap<(FloorId, String), TermSnapshot>,
     pub term_find: TermFindState,
     /// Agent whose live terminal drawer is open over the current screen.
     pub drawer: Option<String>,
@@ -720,6 +806,8 @@ pub struct App {
     pub ask_ui: AskUi,
     pub plan_ui: PlanUi,
     pub mem_ui: MemUi,
+    /// Per-floor workflow editor & creator state (M24a); preserves unsaved edits across tab switches.
+    pub workflow_ui: HashMap<FloorId, crate::workflow::WorkflowUi>,
     pub modal: Option<Modal>,
     pub error: Option<String>,
     pub faults: crate::faults::FaultUi,

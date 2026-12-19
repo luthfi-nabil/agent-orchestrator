@@ -10,6 +10,17 @@ mod agent_requests;
 pub mod api;
 pub mod applog;
 pub mod approval;
+#[cfg(feature = "media")]
+mod assist;
+#[cfg(not(feature = "media"))]
+#[path = "assist_off.rs"]
+mod assist;
+#[cfg(feature = "media")]
+mod assist_intake;
+#[cfg(feature = "media")]
+mod assist_redeliver;
+#[cfg(feature = "media")]
+mod assist_updates;
 #[cfg(test)]
 mod automation_commands_tests;
 pub mod automations;
@@ -19,6 +30,7 @@ mod board;
 mod breaker;
 pub mod brief;
 mod budget;
+mod cancel;
 pub mod chat;
 mod chat_asks;
 mod clear;
@@ -35,6 +47,8 @@ pub mod helper;
 pub mod hook;
 pub mod index;
 mod limits;
+#[cfg(feature = "media")]
+pub mod live;
 #[cfg(feature = "media")]
 pub mod media;
 #[cfg(feature = "media")]
@@ -56,6 +70,8 @@ pub mod media {
 mod lead_model;
 #[cfg(test)]
 mod lead_model_tests;
+#[cfg(test)]
+mod limits_tests;
 pub mod model_detect;
 pub mod opencode_models;
 mod prompt_history;
@@ -66,8 +82,6 @@ pub mod provider_registry;
 pub mod provider_screen;
 pub mod queue;
 pub mod recovery;
-#[cfg(test)]
-mod limits_tests;
 #[cfg(test)]
 mod recovery_tests;
 mod router;
@@ -81,13 +95,50 @@ pub mod single_instance;
 pub mod skip;
 mod spawner;
 mod submit_proof;
+mod teardown;
 pub mod trust;
 pub mod version;
 pub mod webhook_server;
 pub mod webhooks;
+mod workflow;
 
 pub use api::*;
 pub use engine::{Engine, EngineHandle, RestoredTab, TabInfo};
 pub use index::MessageIndex;
 pub use provider::{ClaudeProvider, GenericProvider, Provider};
 pub use provider_registry::{ProviderInfo, ProviderRegistry, ProviderSetting};
+
+/// Suppress creating a console window for non-interactive child processes on Windows.
+pub(crate) fn hide_console(cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn hide_console_command_runs_non_interactively() {
+        let mut cmd = if cfg!(windows) {
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/C", "echo ok"]);
+            c
+        } else {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", "echo ok"]);
+            c
+        };
+        cmd.stdin(std::process::Stdio::null());
+        super::hide_console(&mut cmd);
+        let out = cmd.output().unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ok");
+    }
+}

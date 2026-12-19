@@ -46,6 +46,7 @@ fn view(state: cm::MeetingState, secs: u64) -> MeetingView {
         seconds: secs,
         mode: MeetingMode::Video,
         muted: false,
+        assist: None,
     }
 }
 
@@ -141,6 +142,8 @@ fn start_sends_after_assist_and_a_source_ref() {
             mode: RecMode::Video,
             source: Some("Window: Zoom Meeting".into()),
             notes: true,
+            assist: Default::default(),
+            assistant: Default::default(),
         },
     );
     match c {
@@ -169,6 +172,8 @@ fn start_sends_after_assist_and_a_source_ref() {
             mode: RecMode::Audio,
             source: None,
             notes: false,
+            assist: Default::default(),
+            assistant: Default::default(),
         },
     );
     assert!(matches!(c, Cmd::MeetingStart { source: None, .. }));
@@ -707,7 +712,54 @@ fn page(from: usize, segs: Vec<cm::SegmentView>, total: usize) -> am_engine::Mee
         wait: None,
         progress: None,
         notes_seconds: 0,
+        suggestions: vec![],
+        topic: None,
     }
+}
+
+#[test]
+fn a_past_realtime_meeting_gets_its_suggestions_and_topic() {
+    use am_core::assist::{MarkState, SuggestionKind, SuggestionView};
+    let sv = |seq: u32, t: f64, t0: f64, state| SuggestionView {
+        seq,
+        time: "2026-12-16T10:00:00+07:00".into(),
+        t,
+        kind: SuggestionKind::Warn,
+        text: format!("AMN-{seq} is blocked"),
+        cards: vec![format!("AMN-{seq}")],
+        agents: vec![],
+        quote: "said it".into(),
+        t0,
+        t1: t,
+        state,
+    };
+    let mut p = page(0, vec![seg(0, 0.0, cm::Speaker::You)], 1);
+    p.suggestions = vec![
+        sv(1, 754.4, 741.0, MarkState::Pinned),
+        sv(2, 800.0, 0.0, MarkState::Dismissed),
+        sv(3, 810.0, 801.0, MarkState::New),
+    ];
+    p.topic = Some("Planning the release.".into());
+    p.file.live = Some(Default::default());
+    let d = detail_from(&p, vec![]);
+    assert!(d.realtime);
+    assert_eq!(d.topic.as_deref(), Some("Planning the release."));
+    assert_eq!(d.suggestions.len(), 3);
+    assert_eq!((d.suggestions[0].t, d.suggestions[0].jump), (754, 741));
+    assert!(d.suggestions[0].pinned && !d.suggestions[0].dismissed);
+    // No speech start recorded: the jump goes to the arrival time.
+    assert_eq!((d.suggestions[1].t, d.suggestions[1].jump), (800, 800));
+    assert!(d.suggestions[1].dismissed && !d.suggestions[2].pinned);
+    assert_eq!(d.pinned().len(), 1);
+    assert!(d.tabs().contains(&MTab::Suggestions));
+}
+
+#[test]
+fn a_meeting_made_before_milestone_11_maps_without_suggestions() {
+    let p = page(0, vec![seg(0, 0.0, cm::Speaker::You)], 1);
+    let d = detail_from(&p, vec![]);
+    assert!(!d.realtime && d.suggestions.is_empty() && d.topic.is_none());
+    assert!(!d.tabs().contains(&MTab::Suggestions));
 }
 
 #[test]
@@ -868,4 +920,169 @@ fn closing_the_recording_floor_takes_the_red_bar_down() {
     assert!(b.rec.is_none());
     assert!(b.rec_source.is_empty());
     assert!(b.floor_closed(2).is_none());
+}
+
+fn realtime_start(pick: crate::assist::AssistPick) -> MediaCmd {
+    MediaCmd::MeetingStart {
+        title: "Sync".into(),
+        mode: RecMode::Audio,
+        source: None,
+        notes: false,
+        assist: crate::assist::Assist::Realtime,
+        assistant: pick,
+    }
+}
+
+#[test]
+fn a_realtime_start_with_the_saved_assistant_is_one_command() {
+    let mut b = MediaBridge::default();
+    let cmds = b
+        .command(1, realtime_start(crate::assist::AssistPick::default()))
+        .cmds;
+    assert_eq!(cmds.len(), 1);
+    assert!(matches!(
+        cmds[0],
+        Cmd::MeetingStart {
+            assist: Assist::Realtime,
+            assistant: None,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn an_assistant_picked_for_one_meeting_goes_with_the_start() {
+    use am_core::assist::AssistantMode;
+    let mut b = MediaBridge::default();
+    let cmds = b
+        .command(
+            1,
+            realtime_start(crate::assist::AssistPick {
+                mode: AssistantMode::Pick,
+                pick: Some(("antigravity".into(), "claude-sonnet-5-5-medium".into())),
+            }),
+        )
+        .cmds;
+    assert_eq!(cmds.len(), 1, "one command: no set and put back");
+    match &cmds[0] {
+        Cmd::MeetingStart {
+            assistant: Some(a), ..
+        } => {
+            assert_eq!(a.assistant, AssistantMode::Pick);
+            assert_eq!(a.provider.as_deref(), Some("antigravity"));
+            assert_eq!(a.model.as_deref(), Some("claude-sonnet-5-5-medium"));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        b.core.assist.assistant,
+        AssistantMode::Floor,
+        "the saved default stays"
+    );
+    // live transcript only for one meeting
+    let cmds = b
+        .command(
+            1,
+            realtime_start(crate::assist::AssistPick {
+                mode: AssistantMode::None,
+                pick: None,
+            }),
+        )
+        .cmds;
+    assert!(matches!(
+        &cmds[0],
+        Cmd::MeetingStart { assistant: Some(a), .. } if a.assistant == AssistantMode::None
+    ));
+}
+
+#[test]
+fn the_assist_group_round_trips_through_the_settings_mapping() {
+    let v = sources();
+    let base = cmedia::MediaSettings::default();
+    let mut ui = settings_from(&base, &v);
+    assert!(!ui.assist.hide_overlay_from_capture);
+    ui.assist.hide_overlay_from_capture = true;
+    ui.assist.overlay_opacity = 60;
+    ui.assist.overlay_rows = 99;
+    let back = settings_to(&ui, &base, &v);
+    assert!(back.assist.hide_overlay_from_capture);
+    assert_eq!(back.assist.overlay_opacity, 60);
+    assert_eq!(
+        back.assist.overlay_rows, 8,
+        "out of range is put back in range"
+    );
+    assert_eq!(settings_from(&back, &v).assist, back.assist);
+}
+
+// ---- the live panel's wire (milestone 11, M11-F04) ----
+
+#[test]
+fn live_segments_and_assist_news_reach_the_panel() {
+    let mut b = MediaBridge::default();
+    let o = b.on_meeting(
+        1,
+        "app",
+        MeetingEvent::Segment(seg(3, 12.6, cm::Speaker::Others)),
+    );
+    match &o.events[0] {
+        MediaEvent::LiveLine { line, t1 } => {
+            assert_eq!((line.t, *t1), (12, 13));
+            assert_eq!(line.speaker, Speaker::Others);
+            assert_eq!(line.lang, "en");
+        }
+        e => panic!("not a live line: {e:?}"),
+    }
+    use crate::assist::AssistEv;
+    use am_engine::AssistEvent as E;
+    let ev = |e| match MediaBridge::on_assist(e) {
+        MediaEvent::Assist(a) => a,
+        e => panic!("{e:?}"),
+    };
+    assert_eq!(ev(E::Behind { seconds: 25 }), AssistEv::Behind(25));
+    assert_eq!(
+        ev(E::Refused {
+            reason: "the meeting assistant is not built yet".into()
+        }),
+        AssistEv::Refused("the meeting assistant is not built yet".into())
+    );
+    assert!(matches!(
+        ev(E::Topic {
+            text: "x".into(),
+            t: 1.0
+        }),
+        AssistEv::Topic { .. }
+    ));
+}
+
+#[test]
+fn panel_commands_name_the_meeting_that_records() {
+    let mut b = MediaBridge::default();
+    // No meeting known yet: nothing is sent.
+    assert!(b.command(1, MediaCmd::AssistClear).cmds.is_empty());
+    b.on_meeting(
+        1,
+        "app",
+        MeetingEvent::State(view(cm::MeetingState::Recording, 1)),
+    );
+    use crate::assist::MarkState;
+    assert!(matches!(
+        first(&mut b, MediaCmd::AssistMark { seq: 4, state: MarkState::Pinned }),
+        Cmd::AssistMark { meeting, seq: 4, state: MarkState::Pinned } if meeting == "m"
+    ));
+    assert!(matches!(
+        first(&mut b, MediaCmd::AssistClear),
+        Cmd::AssistClear { meeting } if meeting == "m"
+    ));
+    assert!(matches!(
+        first(&mut b, MediaCmd::AssistAsk("is login done?".into())),
+        Cmd::AssistAsk { meeting, text } if meeting == "m" && text == "is login done?"
+    ));
+    assert!(matches!(
+        first(&mut b, MediaCmd::AssistPause(true)),
+        Cmd::AssistPause { on: true }
+    ));
+    assert!(matches!(
+        first(&mut b, MediaCmd::AssistRestart),
+        Cmd::AssistRestart
+    ));
 }

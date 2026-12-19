@@ -39,6 +39,17 @@ pub struct EngineConfig {
     pub submit_timeout: Duration,
     /// A start brief must be proven within this long; then one retry; then `brief unconfirmed`.
     pub brief_timeout: Duration,
+    /// The meeting assistant (milestone 11): an update typed and no answer for this long is a stall.
+    pub assist_no_answer: Duration,
+    /// The meeting assistant is torn down after the stop when its turn ends, or after this long.
+    pub assist_stop_wait: Duration,
+    /// The meeting assistant: an update whose delivery failed (no proof in 2 x `submit_timeout`) may
+    /// still be taken by the CLI late. Only after this long with no turn and no answer is it typed
+    /// one more time (`assist_redeliver.rs`).
+    pub assist_redeliver_wait: Duration,
+    /// How long a login check result is trusted (default [`crate::provider_login::CACHE_TTL`]);
+    /// a test makes it short to see what a later start does when the answer has expired.
+    pub login_cache_ttl: Duration,
     /// Providers read from the screen: output quiet for this long (and no busy marker) is idle.
     pub screen_quiet: Duration,
     /// Per-provider settings (command, skip flag, default model, API-key opt-out). Normally read
@@ -52,6 +63,18 @@ pub struct EngineConfig {
     /// Telemetry mode: an agent shown Active with no telemetry for this long and a quiet
     /// terminal is treated as interrupted (Esc, CLI failure: no `Stop` hook ran) and set Idle.
     pub interrupt_idle: Duration,
+    /// Wait after pressing Cancel before accepting screen ready/quiet as turn end (M23a).
+    pub cancel_settle: Duration,
+    /// Screen output quiet window after Cancel to confirm turn end even without `Stop` hook (M23a).
+    pub cancel_quiet: Duration,
+    /// Max time to wait after Cancel before reporting `CancelFailed` (never double-presses, M23a).
+    pub cancel_timeout: Duration,
+    /// Non-blocking temp teardown: max time to wait across ticks for a temp process to exit
+    /// before moving on to worktree/folder cleanup (AMN-68, review-m11 S4).
+    pub teardown_exit_timeout: Duration,
+    /// Non-blocking temp teardown: max time to retry deleting a temp's folder across ticks on
+    /// transient file-lock errors before logging a warning and finishing (AMN-68, review-m11 S4).
+    pub teardown_dir_timeout: Duration,
     /// Start the CLI sessions of agents (false in tests that only check files).
     pub start_sessions: bool,
     /// Test only (H2f): the engine thread panics on the first loop turn after a floor is open, so the engine-stopped
@@ -63,6 +86,8 @@ pub struct EngineConfig {
     pub clear_summary_timeout: Duration,
     /// `memory.md` and `handoff.md` of every agent are trimmed this often (and at floor open).
     pub memory_check_every: Duration,
+    /// M24a: how often the project root is scanned for workflow files (`AGENTS.md` / `CLAUDE.md`).
+    pub workflow_scan_every: Duration,
     /// Extra or replacement providers by name (tests plug fakes in here).
     pub providers: Vec<Arc<dyn Provider>>,
     /// F15.6: before a Claude Code agent starts, mark its folder trusted in Claude's own config
@@ -107,17 +132,27 @@ impl Default for EngineConfig {
             wake_timeout: Duration::from_secs(60),
             submit_timeout: Duration::from_secs(8),
             brief_timeout: crate::brief::PROOF_TIMEOUT,
+            assist_no_answer: Duration::from_secs(am_core::assist::NO_ANSWER_SECS as u64),
+            assist_stop_wait: Duration::from_secs(30),
+            assist_redeliver_wait: Duration::from_secs(30),
+            login_cache_ttl: crate::provider_login::CACHE_TTL,
             screen_quiet: Duration::from_millis(1500),
             provider_settings: BTreeMap::new(),
             skip_permissions: Default::default(),
             ignore_limit: Default::default(),
             interrupt_idle: Duration::from_secs(60),
+            cancel_settle: Duration::from_millis(300),
+            cancel_quiet: Duration::from_millis(700),
+            cancel_timeout: Duration::from_secs(10),
+            teardown_exit_timeout: Duration::from_secs(3),
+            teardown_dir_timeout: Duration::from_secs(2),
             start_sessions: true,
             test_panic: false,
             term_rows: 30,
             term_cols: 100,
             clear_summary_timeout: Duration::from_secs(180),
             memory_check_every: Duration::from_secs(60),
+            workflow_scan_every: Duration::from_secs(5),
             providers: vec![],
             trust_folders: true,
             claude_config_path: None,
@@ -157,7 +192,12 @@ pub type FloorId = String;
 
 /// Why a floor could not be opened.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", content = "data", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum OpenError {
     /// The folder is already open in this engine; bring that tab to the front.
     AlreadyOpen(FloorId),
@@ -190,7 +230,12 @@ pub struct FloorEvent {
 
 /// What a screen's "Retry" reads again.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", content = "data", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum RetryTarget {
     /// `tasks.json` and `board.md`: the board and the Ask me tab.
     Board,
@@ -201,7 +246,12 @@ pub enum RetryTarget {
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
-#[serde(tag = "type", content = "data", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum EngineCommand {
     /// Add or edit a mission (the user's screen; live at once, no approval step).
     MissionSave(crate::automations::MissionSave),
@@ -389,6 +439,15 @@ pub enum EngineCommand {
         agent: String,
         text: String,
     },
+    /// Cancel the running turn of `agent` by sending the provider's cancel key once (M23a).
+    CancelTurn(String),
+    /// "Send again" for a cancelled prompt or message batch (M23a): for a user prompt, returns
+    /// text & attachments to the composer and lifts `PauseKind::Cancelled`; for agent messages or
+    /// non-user prompts, re-queues them and lifts `PauseKind::Cancelled`.
+    ResendCancelled {
+        agent: String,
+        item: String,
+    },
     /// Load persisted prompt history for `target` (agent id or `"chat"`, M14.2).
     PromptHistoryLoad(String),
     /// Check the login of a provider now (the "test login" button, skips the 10 minute cache).
@@ -467,6 +526,11 @@ pub enum EngineCommand {
         source: Option<SourceRef>,
         /// "Write notes with an agent" was ticked (the notes step is M10-B08).
         notes: bool,
+        /// The assistant of this meeting (Realtime only): `None` takes the saved settings
+        /// (`AssistSettings::resolve`); `Some(s)` uses `s` for this meeting and leaves the saved
+        /// ones alone (mode `none` is "Live transcript only": no assistant).
+        #[serde(default)]
+        assistant: Option<am_core::assist::AssistSettings>,
     },
     /// Stop and save the running recording; transcription starts by itself.
     MeetingStop,
@@ -515,6 +579,30 @@ pub enum EngineCommand {
     /// and the graphics card.
     MediaSources,
     MediaSet(Box<MediaSettings>),
+    // ---- meeting assist, Realtime (milestone 11, plan-m11.md 2.14) ----
+    /// Pin, dismiss or restore one suggestion of the running (or a past) meeting; appends a `mark`
+    /// line to `suggestions.jsonl` and answers with `AssistEvent::Marked`.
+    AssistMark {
+        meeting: String,
+        seq: u32,
+        state: MarkState,
+    },
+    /// Dismiss every suggestion that is shown ("Clear all").
+    AssistClear {
+        meeting: String,
+    },
+    /// The "Ask the assistant" box: a normal user item in the assistant's queue; the reply comes
+    /// back as a suggestion of kind `answer`.
+    AssistAsk {
+        meeting: String,
+        text: String,
+    },
+    /// "Pause suggestions" and "Resume": the updates stop or go on; the live text goes on.
+    AssistPause {
+        on: bool,
+    },
+    /// "Start again" after a stall: a new assistant with a fresh brief.
+    AssistRestart,
     ModelDownload {
         name: String,
     },
@@ -538,6 +626,15 @@ pub enum EngineCommand {
     VoiceStop,
     /// Esc: throw the recording away.
     VoiceCancel,
+    /// M24a: project workflow file (AGENTS.md / CLAUDE.md).
+    WorkflowStatus,
+    WorkflowDismissFlag {
+        dismissed: bool,
+    },
+    WorkflowOpen {
+        target: am_core::workflow::WorkflowTarget,
+    },
+    WorkflowSave(Box<WorkflowSaveRequest>),
     Shutdown,
 }
 
@@ -557,7 +654,12 @@ pub struct ErrorView {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", content = "data", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum EngineEvent {
     /// Full floor state; sent when anything in it changes.
     Floor(Box<FloorView>),
@@ -645,8 +747,12 @@ pub enum EngineEvent {
     Meeting(MeetingEvent),
     /// App wide recording and speech news; always sent with an empty floor id (milestone 10).
     Media(MediaEvent),
+    /// The assistant of a Realtime meeting (milestone 11); with the id of the floor of the meeting.
+    Assist(AssistEvent),
     /// Voice input news, with the floor id of the composer that asked.
     Voice(VoiceEvent),
+    /// M24a: workflow file status, open, save, conflict, or save error.
+    Workflow(WorkflowEvent),
     /// The engine loop ended.
     Closed,
 }
@@ -769,6 +875,9 @@ pub struct AgentView {
     pub skip_from_agent: bool,
     /// The value the running process was started with; `None` when no process runs.
     pub skip_launched: Option<bool>,
+    /// True while a user CancelTurn request is waiting for the turn to stop (M23a).
+    #[serde(default)]
+    pub cancelling: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -810,7 +919,12 @@ pub struct QueueItemView {
 
 /// Answers of the composer that the queue view does not carry (milestone 6, plan 3.10).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", content = "data", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum ComposerEvent {
     /// Nothing was queued: a limit, a missing path or a Steer refusal. `reason` is the text to
     /// show in the composer; `steer` says whether it was a Steer.
@@ -838,6 +952,32 @@ pub enum ComposerEvent {
         text: String,
         reason: String,
     },
+    /// A running turn was cancelled via `CancelTurn` (M23a).
+    TurnCancelled {
+        agent: String,
+        item: Option<String>,
+        can_resend: bool,
+        /// Text of the cancelled user prompt, if any.
+        text: Option<String>,
+        /// Still-present attachments of the cancelled user prompt, if any.
+        #[serde(default)]
+        attachments: Vec<am_core::attachment::Attachment>,
+        input_warning: Option<String>,
+    },
+    /// Answer to `ResendCancelled` for a cancelled user prompt: put text & attachments back in
+    /// the composer box to edit before sending (M23a section 11 answer 1).
+    PromptRestored {
+        agent: String,
+        item: String,
+        text: String,
+        #[serde(default)]
+        attachments: Vec<am_core::attachment::Attachment>,
+    },
+    /// `CancelTurn` was refused before sending any key (agent idle, permission prompt, modal,
+    /// unverified provider, brief/clear/meeting turn, or already cancelling).
+    CancelRefused { agent: String, reason: String },
+    /// `CancelTurn` sent the key once, but the turn did not stop within `cancel_timeout`.
+    CancelFailed { agent: String, reason: String },
 }
 
 /// Why a Steer waits (shown in the composer; the engine keeps trying for 60 seconds).
@@ -897,6 +1037,9 @@ pub struct FloorView {
     /// The recording or step of this floor that is running now (milestone 10): drives the
     /// recording bar and the tab mark. `None` when no meeting is active on this floor.
     pub meeting: Option<MeetingView>,
+    /// M24a: compact workflow flag and reach summary (drives background tab marks and floor header).
+    #[serde(default)]
+    pub workflow: WorkflowSummary,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -927,7 +1070,12 @@ pub struct MessageRecord {
 
 /// How an answer travels to the asking agent (it is a message in that agent's queue).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", content = "data", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum AnswerDelivery {
     /// Saved on the card; the message is waiting in the agent's inbox or queue.
     Queued,
@@ -1054,7 +1202,12 @@ pub struct PostView {
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", content = "data", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 // A page of posts is the common event; boxing it would only add an allocation.
 #[allow(clippy::large_enum_variant)]
 pub enum ChatEvent {
@@ -1086,7 +1239,11 @@ impl AskView {
     }
 }
 
+mod assist;
 mod board_guard;
 mod media;
+mod workflow;
+pub use assist::*;
 pub use board_guard::*;
 pub use media::*;
+pub use workflow::*;

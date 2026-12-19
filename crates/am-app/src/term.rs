@@ -61,6 +61,49 @@ pub struct TermSnapshot {
     pub cursor: Option<(u16, u16)>,
     /// The CLI runs on the alternate screen (full-screen UI): it has no scrollback here.
     pub alt_screen: bool,
+    /// The program asked for mouse events (DECSET 1000/1002/1003): the wheel goes to it.
+    pub mouse_report: bool,
+    pub mouse_enc: MouseEnc,
+}
+
+/// How mouse events are written to the program (DECSET 1005 / 1006).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MouseEnc {
+    /// `ESC [ M` + three bytes (value + 32); cells past 223 cannot be sent.
+    #[default]
+    Normal,
+    /// Like `Normal`, but values past 95 are UTF-8 encoded (DECSET 1005).
+    Utf8,
+    /// `ESC [ < b ; col ; row M` (DECSET 1006).
+    Sgr,
+}
+
+/// Largest cell the default (X10) encoding sends, so that the byte stays below 0x80.
+const NORMAL_MAX_CELL: u16 = 95;
+
+/// The bytes for `n` wheel events at 1-based cell (`col`, `row`); `up` is button 64, else 65.
+pub fn wheel_mouse_bytes(enc: MouseEnc, up: bool, col: u16, row: u16, n: usize) -> Vec<u8> {
+    let b: u32 = if up { 64 } else { 65 };
+    let (col, row) = (col.max(1), row.max(1));
+    let one: Vec<u8> = match enc {
+        MouseEnc::Sgr => format!("\x1b[<{b};{col};{row}M").into_bytes(),
+        MouseEnc::Normal => {
+            // ConPTY reads input as UTF-8, so every byte must stay ASCII (< 0x80):
+            // the cell is clamped to 95 (95 + 32 = 127). SGR and UTF-8 are not clamped.
+            let v = |x: u16| (u32::from(x.min(NORMAL_MAX_CELL)) + 32) as u8;
+            vec![0x1b, b'[', b'M', (b + 32) as u8, v(col), v(row)]
+        }
+        MouseEnc::Utf8 => {
+            let mut out = vec![0x1b, b'[', b'M'];
+            for x in [b + 32, u32::from(col) + 32, u32::from(row) + 32] {
+                let c = char::from_u32(x.min(2047)).unwrap_or(' ');
+                let mut buf = [0u8; 4];
+                out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+            }
+            out
+        }
+    };
+    one.repeat(n)
 }
 
 impl TermSnapshot {
@@ -127,7 +170,12 @@ pub struct TermState {
     sb_grab: Option<f32>,
     /// Part of a wheel step not yet used (small deltas add up).
     wheel_rem: f32,
+    /// Shift is held: the wheel scrolls the local history even when the CLI takes the mouse.
+    shift: bool,
 }
+
+/// Most mouse events sent for one wheel movement (a fast fling must not flood the CLI).
+const MAX_WHEEL_EVENTS: usize = 10;
 
 /// Whole lines to move for a wheel delta of `dy` lines; the fraction stays in `rem`.
 pub fn wheel_steps(rem: &mut f32, dy: f32) -> i32 {
@@ -401,19 +449,52 @@ impl canvas::Program<Message> for TermCanvas<'_> {
                 }
                 None
             }
+            Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+                state.shift = m.shift();
+                None
+            }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
                 let max = self.snapshot.map(|s| s.scrollback_len()).unwrap_or(0);
+                let shift = state.shift;
+                let mouse_on = self.snapshot.is_some_and(|s| s.mouse_report) && !shift;
+                // Mouse reporting: one event per notch (the CLI scrolls several lines each);
+                // a touchpad sends pixels, which add up to one event per line.
                 let dy = match delta {
+                    mouse::ScrollDelta::Lines { y, .. } if mouse_on => *y,
                     mouse::ScrollDelta::Lines { y, .. } => *y * 3.0,
                     mouse::ScrollDelta::Pixels { y, .. } => *y / CELL_H,
                 };
-                // A full-screen CLI (alternate screen) has no history here: the wheel goes to it
-                // as arrow keys, as other terminals do.
-                if max == 0 && self.snapshot.is_some_and(|s| s.alt_screen) {
+                if mouse_on {
+                    let snap = self.snapshot?;
+                    let n = wheel_steps(&mut state.wheel_rem, dy);
+                    if n == 0 {
+                        return Some(Action::capture());
+                    }
+                    let p = cursor.position_in(bounds)?;
+                    let col = (((p.x - PAD_X) / CELL_W).floor().max(0.0) as u16 + 1).min(cols);
+                    let row = (((p.y - PAD_Y) / CELL_H).floor().max(0.0) as u16 + 1)
+                        .min(snap.screen_rows.max(1));
+                    let bytes = wheel_mouse_bytes(
+                        snap.mouse_enc,
+                        n > 0,
+                        col,
+                        row,
+                        (n.unsigned_abs() as usize).min(MAX_WHEEL_EVENTS),
+                    );
+                    // The CLI scrolls now: show the live screen, not old local history.
+                    state.scroll = 0;
+                    state.sel = None;
+                    return Some(Action::publish(Message::TermKey(bytes)).and_capture());
+                }
+                // A full-screen CLI (alternate screen) that does not take mouse events: the wheel
+                // goes to it as arrow keys, as other terminals do. Its screen has no history.
+                if !shift && self.snapshot.is_some_and(|s| s.alt_screen) {
                     let n = wheel_steps(&mut state.wheel_rem, dy);
                     if n != 0 {
                         let arrow = if n > 0 { "\x1b[A" } else { "\x1b[B" };
                         let bytes = arrow.repeat(n.unsigned_abs() as usize).into_bytes();
+                        state.scroll = 0;
+                        state.sel = None;
                         return Some(Action::publish(Message::TermKey(bytes)).and_capture());
                     }
                     return Some(Action::capture());
@@ -816,6 +897,8 @@ mod tests {
                 .collect(),
             cursor: None,
             alt_screen: false,
+            mouse_report: false,
+            mouse_enc: MouseEnc::Normal,
         }
     }
 
@@ -826,6 +909,16 @@ mod tests {
             lines: (0..n + 5).map(|_| vec![Cell::plain('x')]).collect(),
             cursor: None,
             alt_screen: alt,
+            mouse_report: false,
+            mouse_enc: MouseEnc::Normal,
+        }
+    }
+
+    fn mouse_snap(n: usize, alt: bool, enc: MouseEnc) -> TermSnapshot {
+        TermSnapshot {
+            mouse_report: true,
+            mouse_enc: enc,
+            ..long(n, alt)
         }
     }
 
@@ -1024,6 +1117,146 @@ mod tests {
         let s = long(0, false);
         let (m, _) = drive(&s, false, &mut st, wheel(1.0), inside);
         assert!(m.is_none());
+    }
+
+    #[test]
+    fn wheel_mouse_bytes_sgr_and_normal() {
+        assert_eq!(
+            wheel_mouse_bytes(MouseEnc::Sgr, true, 5, 3, 1),
+            b"\x1b[<64;5;3M".to_vec()
+        );
+        assert_eq!(
+            wheel_mouse_bytes(MouseEnc::Sgr, false, 120, 40, 2),
+            b"\x1b[<65;120;40M\x1b[<65;120;40M".to_vec()
+        );
+        // Normal: ESC [ M, then button+32, col+32, row+32 as bytes.
+        assert_eq!(
+            wheel_mouse_bytes(MouseEnc::Normal, true, 1, 1, 1),
+            vec![0x1b, b'[', b'M', 96, 33, 33]
+        );
+        assert_eq!(
+            wheel_mouse_bytes(MouseEnc::Normal, false, 10, 2, 1),
+            vec![0x1b, b'[', b'M', 97, 42, 34]
+        );
+        // Coordinates are 1-based, and a byte tops out at 255.
+        assert_eq!(
+            wheel_mouse_bytes(MouseEnc::Sgr, true, 0, 0, 1),
+            b"\x1b[<64;1;1M".to_vec()
+        );
+        // S2: the default encoding stays ASCII (< 0x80) so ConPTY reads it as UTF-8.
+        let b = wheel_mouse_bytes(MouseEnc::Normal, true, 500, 300, 1);
+        assert_eq!(b, vec![0x1b, b'[', b'M', 96, 127, 127]);
+        assert!(b.iter().all(|x| *x < 0x80));
+        // SGR is not clamped.
+        assert_eq!(
+            wheel_mouse_bytes(MouseEnc::Sgr, true, 500, 300, 1),
+            b"\x1b[<64;500;300M".to_vec()
+        );
+        // UTF-8: values past 95 take two bytes.
+        let b = wheel_mouse_bytes(MouseEnc::Utf8, true, 200, 1, 1);
+        assert_eq!(String::from_utf8(b[3..].to_vec()).unwrap(), "`\u{e8}!");
+    }
+
+    #[test]
+    fn with_mouse_reporting_the_wheel_goes_to_the_cli_at_the_pointer_cell() {
+        // History exists (max > 0), yet the wheel is forwarded, not used for local scrollback.
+        let s = mouse_snap(100, true, MouseEnc::Sgr);
+        let mut st = TermState::default();
+        // x: PAD_X + 2 cells + a bit -> column 3; y: PAD_Y + 1 row + a bit -> row 2.
+        let at = Some(Point::new(PAD_X + 2.0 * CELL_W + 1.0, PAD_Y + CELL_H + 1.0));
+        let (m, captured) = drive(&s, false, &mut st, wheel(1.0), at);
+        assert!(captured);
+        match m {
+            Some(Message::TermKey(b)) => assert_eq!(b, b"\x1b[<64;3;2M".to_vec()),
+            other => panic!("expected a mouse report, got {other:?}"),
+        }
+        assert_eq!(st.scroll, 0, "local scrollback untouched");
+        let (m, _) = drive(&s, false, &mut st, wheel(-2.0), at);
+        assert!(
+            matches!(m, Some(Message::TermKey(b)) if b == b"\x1b[<65;3;2M\x1b[<65;3;2M".to_vec())
+        );
+        // X10 / normal encoding.
+        let s = mouse_snap(0, false, MouseEnc::Normal);
+        let (m, _) = drive(&s, false, &mut st, wheel(1.0), at);
+        assert!(matches!(m, Some(Message::TermKey(b)) if b == vec![0x1b, b'[', b'M', 96, 35, 34]));
+    }
+
+    #[test]
+    fn sending_the_wheel_to_the_cli_returns_the_view_to_the_live_screen() {
+        let at = Some(Point::new(100.0, 50.0));
+        // Mouse reporting branch.
+        let s = mouse_snap(100, true, MouseEnc::Sgr);
+        let mut st = TermState {
+            scroll: 5,
+            ..TermState::default()
+        };
+        let (m, _) = drive(&s, false, &mut st, wheel(1.0), at);
+        assert!(matches!(m, Some(Message::TermKey(_))));
+        assert_eq!(st.scroll, 0);
+        // Alternate screen arrow branch.
+        let s = long(0, true);
+        let mut st = TermState {
+            scroll: 5,
+            ..TermState::default()
+        };
+        let (m, _) = drive(&s, false, &mut st, wheel(1.0), at);
+        assert!(matches!(m, Some(Message::TermKey(_))));
+        assert_eq!(st.scroll, 0);
+    }
+
+    #[test]
+    fn touchpad_pixels_add_up_to_line_steps_with_mouse_reporting() {
+        let s = mouse_snap(0, true, MouseEnc::Sgr);
+        let mut st = TermState::default();
+        let at = Some(Point::new(100.0, 50.0));
+        let px = |y: f32| {
+            Event::Mouse(mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Pixels { x: 0.0, y },
+            })
+        };
+        let mut sent = 0;
+        for _ in 0..30 {
+            if let (Some(Message::TermKey(b)), _) = drive(&s, false, &mut st, px(2.0), at) {
+                sent += b.windows(6).filter(|w| w.starts_with(b"\x1b[<64")).count();
+            }
+        }
+        // 60 px = 3.3 lines: three events, not thirty.
+        assert_eq!(sent, 3);
+    }
+
+    #[test]
+    fn shift_wheel_scrolls_local_history_even_with_mouse_reporting() {
+        let s = mouse_snap(100, false, MouseEnc::Sgr);
+        let mut st = TermState::default();
+        let at = Some(Point::new(100.0, 50.0));
+        let _ = drive(
+            &s,
+            false,
+            &mut st,
+            Event::Keyboard(keyboard::Event::ModifiersChanged(Modifiers::SHIFT)),
+            at,
+        );
+        let (m, _) = drive(&s, false, &mut st, wheel(1.0), at);
+        assert!(m.is_none());
+        assert_eq!(st.scroll, 3);
+    }
+
+    #[test]
+    fn without_mouse_reporting_history_scrolls_locally_and_alt_screen_uses_arrows() {
+        // Normal screen with history: local scrollback, nothing sent.
+        let s = long(100, false);
+        let mut st = TermState::default();
+        let at = Some(Point::new(100.0, 50.0));
+        let (m, _) = drive(&s, false, &mut st, wheel(1.0), at);
+        assert!(m.is_none());
+        assert_eq!(st.scroll, 3);
+        // Alt screen with earlier history and no mouse reporting: still arrows (the old
+        // `max == 0` guard let the history swallow the wheel).
+        let s = long(50, true);
+        let mut st = TermState::default();
+        let (m, _) = drive(&s, false, &mut st, wheel(1.0), at);
+        assert!(matches!(m, Some(Message::TermKey(b)) if b == b"\x1b[A\x1b[A\x1b[A".to_vec()));
+        assert_eq!(st.scroll, 0);
     }
 
     #[test]

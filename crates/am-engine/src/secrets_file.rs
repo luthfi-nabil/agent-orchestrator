@@ -169,7 +169,10 @@ mod tests {
         let raw = std::fs::read(d.join("secrets.enc")).unwrap();
         assert!(!String::from_utf8_lossy(&raw).contains("hunter2"));
         let s2 = FileSecretStore::new(&d, None);
-        assert_eq!(s2.get("secret/A").unwrap().as_deref(), Some("hunter2-value"));
+        assert_eq!(
+            s2.get("secret/A").unwrap().as_deref(),
+            Some("hunter2-value")
+        );
         s2.delete("secret/A").unwrap();
         s2.delete("secret/missing").unwrap();
         assert_eq!(s2.get("secret/A").unwrap(), None);

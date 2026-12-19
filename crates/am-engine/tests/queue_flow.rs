@@ -338,15 +338,13 @@ fn agent_messages_in_a_row_become_one_item_and_cancel_files_them() {
         .item
         .clone();
     assert_eq!(item.source, QueueSource::Agent);
-    assert_eq!(
+    r.wait("inbox backlog 2", |r| {
         r.view()
             .agents
             .iter()
             .find(|a| a.record.id == "ann")
-            .unwrap()
-            .inbox_backlog,
-        2
-    );
+            .is_some_and(|a| a.inbox_backlog == 2)
+    });
     // the engine's message index knows both, as pending
     let recs = r.h.messages("ann");
     assert_eq!(

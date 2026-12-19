@@ -22,6 +22,18 @@ impl Floor {
             }),
         );
         let reason_text = format!("{}: {}", trip.rule, trip.detail);
+        // The meeting assistant (milestone 11) answers many similar turns: only `storm` applies to
+        // it, and it stalls the assistant instead of steering it (F19.6a, plan 2.9).
+        if self
+            .registry
+            .get(&trip.agent)
+            .is_some_and(|a| a.is_assist())
+        {
+            if trip.rule == "storm" {
+                self.assist_storm(&trip.agent);
+            }
+            return;
+        }
         match trip.level {
             BreakerLevel::None => {}
             BreakerLevel::Steer => {
@@ -116,6 +128,12 @@ impl Floor {
         body: &str,
         in_reply_to: Option<&str>,
     ) {
+        // F19.6a: the `repeat` and `ping-pong` rules do not apply to the meeting assistant.
+        if self.teardowns.is_tearing_down(from)
+            || self.registry.get(from).is_some_and(|a| a.is_assist())
+        {
+            return;
+        }
         let trips =
             self.breaker
                 .on_outbox_message(from, to, act, subject, body, in_reply_to, Utc::now());
@@ -125,6 +143,9 @@ impl Floor {
     }
 
     pub(crate) fn on_turn_finished_screen(&mut self, agent: &str, provider: &str) {
+        if self.registry.get(agent).is_some_and(|a| a.is_assist()) {
+            return; // F19.6a: no `repeat` rule for the meeting assistant
+        }
         let Some(screen) = self
             .rts
             .get(agent)

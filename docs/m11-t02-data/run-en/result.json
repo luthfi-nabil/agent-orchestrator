@@ -1,0 +1,663 @@
+{
+  "aborted": null,
+  "assistStates": [
+    {
+      "state": "Starting/None/",
+      "w": 0.000034
+    },
+    {
+      "state": "Reading/None/",
+      "w": 2.2201622
+    },
+    {
+      "state": "Listening/None/",
+      "w": 6.4119298
+    },
+    {
+      "state": "Starting/None/",
+      "w": 28.344852500000002
+    },
+    {
+      "state": "Reading/None/",
+      "w": 28.6270077
+    },
+    {
+      "state": "Listening/None/",
+      "w": 34.3875857
+    },
+    {
+      "state": "Starting/None/",
+      "w": 57.0710138
+    },
+    {
+      "state": "Reading/None/",
+      "w": 57.3127783
+    },
+    {
+      "state": "Listening/None/",
+      "w": 61.2606522
+    },
+    {
+      "state": "Starting/None/",
+      "w": 108.6950522
+    },
+    {
+      "state": "Reading/None/",
+      "w": 111.5967795
+    },
+    {
+      "state": "Listening/None/",
+      "w": 116.3123105
+    },
+    {
+      "state": "Starting/None/",
+      "w": 157.9065152
+    },
+    {
+      "state": "Reading/None/",
+      "w": 158.4704959
+    },
+    {
+      "state": "Listening/None/",
+      "w": 163.230765
+    },
+    {
+      "state": "Starting/None/",
+      "w": 215.9215048
+    },
+    {
+      "state": "Reading/None/",
+      "w": 216.2031781
+    },
+    {
+      "state": "Listening/None/",
+      "w": 220.7598274
+    },
+    {
+      "state": "Starting/None/",
+      "w": 269.8058635
+    },
+    {
+      "state": "Off/None/",
+      "w": 644.274133
+    }
+  ],
+  "assistantStarts": 1,
+  "behindMaxSeconds": 0,
+  "cardSuggestionDelay": {
+    "max": 49.649672100000004,
+    "median": 7.30871719999999,
+    "n": 5,
+    "p90": 49.649672100000004
+  },
+  "clipSeconds": 554.0,
+  "clips": "C:\\Users\\Luthfi\\AppData\\Local\\Temp\\claude\\s\\702703946726\\scratchpad\\m11t02\\clips-en",
+  "fileSuggestions": 10,
+  "flagged": [],
+  "recordingStartedAfter": "0.0",
+  "referenceWords": 208,
+  "refreshes": [],
+  "segments": 22,
+  "sentences": [
+    {
+      "autoCorrect": false,
+      "card": "",
+      "end": 10.39,
+      "heard": "Hello everyone, thanks for joining the weekly planning call.",
+      "id": 1,
+      "kind": "filler",
+      "speakerOk": true,
+      "start": 6.0,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "Hello everyone, thanks for joining the weekly planning call.",
+      "textDelay": 1.3038134999999986,
+      "who": "others",
+      "wordEdits": 0,
+      "words": 9
+    },
+    {
+      "autoCorrect": false,
+      "card": "",
+      "end": 23.76,
+      "heard": "Hi, can everybody hear me properly?",
+      "id": 2,
+      "kind": "filler",
+      "speakerOk": true,
+      "start": 20.39,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "Hi, can everybody hear me properly?",
+      "textDelay": 1.3196165999999998,
+      "who": "you",
+      "wordEdits": 0,
+      "words": 6
+    },
+    {
+      "autoCorrect": true,
+      "card": "AMN-1",
+      "end": 52.6,
+      "heard": "Before we continue, I think we still need to check the login page",
+      "id": 3,
+      "kind": "card",
+      "speakerOk": true,
+      "start": 47.76,
+      "suggestion": {
+        "cards": [
+          "AMN-1"
+        ],
+        "kind": "Info",
+        "quote": "we still need to check the login page",
+        "seq": 3,
+        "text": "The login page (AMN-1) is already done: merged and shipped on 14 December, all tests pass. No need to check it again."
+      },
+      "suggestionDelay": 7.292407799999999,
+      "text": "Before we continue, I think we still need to check the login page.",
+      "textDelay": 1.1681954000000019,
+      "who": "others",
+      "wordEdits": 0,
+      "words": 13
+    },
+    {
+      "autoCorrect": false,
+      "card": "",
+      "end": 77.16,
+      "heard": "Let me share the agenda for today",
+      "id": 4,
+      "kind": "filler",
+      "speakerOk": true,
+      "start": 74.6,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "Let me share the agenda for today.",
+      "textDelay": 0.7408795999999995,
+      "who": "you",
+      "wordEdits": 0,
+      "words": 7
+    },
+    {
+      "autoCorrect": true,
+      "card": "AMN-2",
+      "end": 107.63,
+      "heard": "Somebody should make sure the dark mode toggle works on mobile as well",
+      "id": 5,
+      "kind": "card",
+      "speakerOk": true,
+      "start": 103.16,
+      "suggestion": {
+        "cards": [
+          "AMN-2"
+        ],
+        "kind": "Info",
+        "quote": "make sure the dark mode toggle works on mobile as well",
+        "seq": 4,
+        "text": "Dark mode toggle (AMN-2) is already shipped and was checked on desktop and mobile layouts. No one needs to verify it again."
+      },
+      "suggestionDelay": 7.02847890000001,
+      "text": "Somebody should make sure the dark mode toggle works on mobile as well.",
+      "textDelay": 0.8231186000000008,
+      "who": "others",
+      "wordEdits": 0,
+      "words": 13
+    },
+    {
+      "autoCorrect": true,
+      "card": "AMN-3",
+      "end": 131.97,
+      "heard": "we should probably test the CSV export with a large file",
+      "id": 6,
+      "kind": "card",
+      "speakerOk": true,
+      "start": 127.63,
+      "suggestion": {
+        "cards": [
+          "AMN-3"
+        ],
+        "kind": "Info",
+        "quote": "we should probably test the CSV export with a large file",
+        "seq": 6,
+        "text": "CSV export (AMN-3) is already done and was tested with a 200 MB file. No new large-file test needed unless you want a bigger size."
+      },
+      "suggestionDelay": 29.769534899999996,
+      "text": "We should probably test the CSV export with a large file.",
+      "textDelay": 1.1870227,
+      "who": "you",
+      "wordEdits": 0,
+      "words": 11
+    },
+    {
+      "autoCorrect": false,
+      "card": "",
+      "end": 153.38,
+      "heard": "The weather is really nice today, by the way.",
+      "id": 7,
+      "kind": "filler",
+      "speakerOk": true,
+      "start": 149.97,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "The weather is really nice today, by the way.",
+      "textDelay": 1.3422984000000042,
+      "who": "others",
+      "wordEdits": 0,
+      "words": 9
+    },
+    {
+      "autoCorrect": true,
+      "card": "AMN-11",
+      "end": 184.46,
+      "heard": "Who is working on the onboarding tour right now?",
+      "id": 8,
+      "kind": "who",
+      "speakerOk": true,
+      "start": 181.38,
+      "suggestion": {
+        "cards": [
+          "AMN-11"
+        ],
+        "kind": "Answer",
+        "quote": "Who is working on the onboarding tour right now?",
+        "seq": 8,
+        "text": "Lead is assigned to the onboarding tour (AMN-11, doing). Lead showed as idle in the last update, so ask for a status."
+      },
+      "suggestionDelay": 34.64852969999998,
+      "text": "Who is working on the onboarding tour right now?",
+      "textDelay": 1.2134121999999934,
+      "who": "you",
+      "wordEdits": 0,
+      "words": 9
+    },
+    {
+      "autoCorrect": true,
+      "card": "AMN-4",
+      "end": 211.8,
+      "heard": "Let us review the password reset email again, maybe the wording is wrong",
+      "id": 9,
+      "kind": "card",
+      "speakerOk": true,
+      "start": 206.46,
+      "suggestion": {
+        "cards": [
+          "AMN-4"
+        ],
+        "kind": "Info",
+        "quote": "review the password reset email again, maybe the wording is wrong",
+        "seq": 9,
+        "text": "The password reset email (AMN-4) shipped with the final wording approved by the user. Changing it would be a new request, not a fix."
+      },
+      "suggestionDelay": 7.30871719999999,
+      "text": "Let us review the password reset email again, maybe the wording is wrong.",
+      "textDelay": 1.1789253999999971,
+      "who": "others",
+      "wordEdits": 0,
+      "words": 13
+    },
+    {
+      "autoCorrect": true,
+      "card": "AMN-5",
+      "end": 241.48,
+      "heard": "I am worried that the search filters are not finished yet",
+      "id": 10,
+      "kind": "card",
+      "speakerOk": true,
+      "start": 237.8,
+      "suggestion": {
+        "cards": [
+          "AMN-5"
+        ],
+        "kind": "Info",
+        "quote": "I am worried that the search filters are not finished yet",
+        "seq": 10,
+        "text": "Search filters (AMN-5) are finished: merged, and filters by status, assignee and date work. No need to worry."
+      },
+      "suggestionDelay": 49.649672100000004,
+      "text": "I am worried that the search filters are not finished yet.",
+      "textDelay": 1.2389783000000136,
+      "who": "you",
+      "wordEdits": 0,
+      "words": 11
+    },
+    {
+      "autoCorrect": false,
+      "card": "",
+      "end": 265.56,
+      "heard": "Okay, let us take a short break and get some coffee.",
+      "id": 11,
+      "kind": "filler",
+      "speakerOk": true,
+      "start": 261.48,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "Okay, let us take a short break and get some coffee.",
+      "textDelay": 1.1446209999999724,
+      "who": "others",
+      "wordEdits": 0,
+      "words": 11
+    },
+    {
+      "autoCorrect": false,
+      "card": "AMN-6",
+      "end": 299.84,
+      "heard": "Can someone verify the notification settings before the release?",
+      "id": 12,
+      "kind": "card",
+      "speakerOk": true,
+      "start": 295.56,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "Can someone verify the notification settings before the release?",
+      "textDelay": 1.4084585000000516,
+      "who": "you",
+      "wordEdits": 0,
+      "words": 9
+    },
+    {
+      "autoCorrect": false,
+      "card": "AMN-7",
+      "end": 327.73,
+      "heard": "We still need to start on the invoice pdf generator",
+      "id": 13,
+      "kind": "card",
+      "speakerOk": true,
+      "start": 323.84,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "We still need to start on the invoice PDF generator.",
+      "textDelay": 1.250188699999967,
+      "who": "others",
+      "wordEdits": 0,
+      "words": 10
+    },
+    {
+      "autoCorrect": false,
+      "card": "",
+      "end": 353.04,
+      "heard": "Did anyone finish the staging deploy script?",
+      "id": 14,
+      "kind": "chat",
+      "speakerOk": true,
+      "start": 349.73,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "Did anyone finish the staging deploy script?",
+      "textDelay": 1.1353182999999945,
+      "who": "you",
+      "wordEdits": 0,
+      "words": 7
+    },
+    {
+      "autoCorrect": false,
+      "card": "AMN-8",
+      "end": 384.5,
+      "heard": "I think the avatar upload still needs some work",
+      "id": 15,
+      "kind": "card",
+      "speakerOk": true,
+      "start": 381.04,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "I think the avatar upload still needs some work.",
+      "textDelay": 0.9192001000000118,
+      "who": "others",
+      "wordEdits": 0,
+      "words": 9
+    },
+    {
+      "autoCorrect": false,
+      "card": "",
+      "end": 405.54,
+      "heard": "I will send the meeting notes after this call",
+      "id": 16,
+      "kind": "filler",
+      "speakerOk": true,
+      "start": 402.5,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "I will send the meeting notes after this call.",
+      "textDelay": 1.1185276999999587,
+      "who": "you",
+      "wordEdits": 0,
+      "words": 9
+    },
+    {
+      "autoCorrect": false,
+      "card": "AMN-9",
+      "end": 433.34,
+      "heard": "Let us check whether rate limiting is implemented already",
+      "id": 17,
+      "kind": "card",
+      "speakerOk": true,
+      "start": 429.54,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "Let us check whether rate limiting is implemented already.",
+      "textDelay": 1.3202365000000214,
+      "who": "others",
+      "wordEdits": 0,
+      "words": 9
+    },
+    {
+      "autoCorrect": false,
+      "card": "AMN-14",
+      "end": 462.28,
+      "heard": "What is the status of the Billing webhooks?",
+      "id": 18,
+      "kind": "change",
+      "speakerOk": true,
+      "start": 459.34,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "What is the status of the billing webhooks?",
+      "textDelay": 1.3827773000000434,
+      "who": "you",
+      "wordEdits": 0,
+      "words": 8
+    },
+    {
+      "autoCorrect": false,
+      "card": "AMN-10",
+      "end": 489.61,
+      "heard": "Someone has to look at the database backup job I am not sure it exists",
+      "id": 19,
+      "kind": "card",
+      "speakerOk": true,
+      "start": 484.28,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "Someone has to look at the database backup job, I am not sure it exists.",
+      "textDelay": 0.7790848999999866,
+      "who": "others",
+      "wordEdits": 0,
+      "words": 15
+    },
+    {
+      "autoCorrect": false,
+      "card": "AMN-12",
+      "end": 521.82,
+      "heard": "So we can ship the audit log viewer on Friday, right?",
+      "id": 20,
+      "kind": "warn",
+      "speakerOk": true,
+      "start": 517.61,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "So we can ship the audit log viewer on Friday, right?",
+      "textDelay": 1.410180799999921,
+      "who": "you",
+      "wordEdits": 0,
+      "words": 11
+    },
+    {
+      "autoCorrect": false,
+      "card": "",
+      "end": 545.52,
+      "heard": "That is all for the agenda, thank you everyone.",
+      "id": 21,
+      "kind": "filler",
+      "speakerOk": true,
+      "start": 541.82,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "That is all for the agenda, thank you everyone.",
+      "textDelay": 0.9579171000000315,
+      "who": "others",
+      "wordEdits": 0,
+      "words": 9
+    }
+  ],
+  "stalls": [],
+  "stoppedAt": 644.0323213,
+  "suggestions": 10,
+  "textDelay": {
+    "max": 1.410180799999921,
+    "median": 1.1870227,
+    "n": 21,
+    "p90": 1.3827773000000434,
+    "under15": 21
+  },
+  "topics": 6,
+  "turnAnswerSeconds": {
+    "max": null,
+    "median": null,
+    "p90": null
+  },
+  "turns": 6,
+  "unprompted": [
+    {
+      "cards": [
+        "AMN-11",
+        "AMN-14"
+      ],
+      "kind": "Info",
+      "text": "Lead is now idle, but AMN-11 (Onboarding tour) and AMN-14 (Billing webhooks) are still marked doing. Worth asking Lead for a status.",
+      "w": 32.4941798
+    },
+    {
+      "cards": [
+        "AMN-12"
+      ],
+      "kind": "Suggest",
+      "text": "Open item for the agenda: AMN-12 (Audit log viewer) is blocked until the log retention period is decided.",
+      "w": 32.4942968
+    }
+  ],
+  "usage": [
+    {
+      "fiveHour": 42,
+      "t": 0.0,
+      "weekly": 64
+    },
+    {
+      "fiveHour": 53,
+      "t": 29.9961215,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 60.0128357,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 90.0343579,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 120.0617193,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 150.0861531,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 180.115142,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 210.1178299,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 240.1421436,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 270.1672888,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 300.1997799,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 330.2303835,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 360.2662731,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 390.2967616,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 420.3154333,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 450.3395832,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 480.3528407,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 510.3805124,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 540.3943923,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 570.4141502,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 53,
+      "t": 600.414621,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 54,
+      "t": 630.45109,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 54,
+      "t": 647.3150654,
+      "weekly": 66
+    }
+  ],
+  "video": false,
+  "wordErrors": 0
+}

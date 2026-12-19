@@ -92,6 +92,9 @@ mod tests {
 
         // Legacy empty JSON object loads cleanly via #[serde(default)].
         std::fs::write(&path, "{}").unwrap();
-        assert_eq!(PromptHistory::load(&path).unwrap(), PromptHistory::default());
+        assert_eq!(
+            PromptHistory::load(&path).unwrap(),
+            PromptHistory::default()
+        );
     }
 }

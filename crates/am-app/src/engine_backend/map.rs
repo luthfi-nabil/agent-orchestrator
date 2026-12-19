@@ -38,6 +38,30 @@ pub(super) fn state_from(s: CoreState) -> AgentState {
     }
 }
 
+fn map_queue_pause(
+    paused: bool,
+    reasons: &[am_core::queue::PauseReason],
+    pause_reason: Option<&str>,
+) -> QueuePause {
+    use am_core::queue::PauseKind as K;
+    if !paused {
+        return QueuePause::Running;
+    }
+    if reasons.iter().any(|r| r.reason == K::DeliveryFailed) || pause_reason.is_some() {
+        return QueuePause::AfterFailure;
+    }
+    if reasons
+        .iter()
+        .any(|r| matches!(r.reason, K::BreakerStop | K::Limit | K::Budget | K::User))
+    {
+        return QueuePause::ByUser;
+    }
+    if reasons.iter().any(|r| r.reason == K::Cancelled) {
+        return QueuePause::AfterCancel;
+    }
+    QueuePause::ByUser
+}
+
 pub(super) fn agent_info(v: &AgentView) -> AgentInfo {
     let r: &AgentRecord = &v.record;
     let kind = if r.is_lead() {
@@ -60,6 +84,7 @@ pub(super) fn agent_info(v: &AgentView) -> AgentInfo {
         skip_override: r.skip_permissions,
         skip_effective: v.skip_effective,
         skip_launched: v.skip_launched,
+        assist: r.is_assist(),
         state: state_from(v.state),
         state_age_min: v.last_active.as_deref().and_then(minutes_since),
         last_tool: v.last_tool.clone().map(|t| (t, String::new())),
@@ -73,17 +98,7 @@ pub(super) fn agent_info(v: &AgentView) -> AgentInfo {
         queue: QueueSummary {
             waiting: v.queue_len as u32,
             failed: v.queue_failed as u32,
-            pause: if v
-                .pause_reasons
-                .iter()
-                .any(|r| r.reason == am_core::queue::PauseKind::DeliveryFailed)
-            {
-                QueuePause::AfterFailure
-            } else if v.queue_paused {
-                QueuePause::ByUser
-            } else {
-                QueuePause::Running
-            },
+            pause: map_queue_pause(v.queue_paused, &v.pause_reasons, None),
         },
         health: if v.not_logged_in.is_some() {
             Health::NotLoggedIn
@@ -101,6 +116,7 @@ pub(super) fn agent_info(v: &AgentView) -> AgentInfo {
             Health::Ok
         },
         session_missing: v.session_missing,
+        cancelling: v.cancelling,
     }
 }
 
@@ -211,6 +227,8 @@ pub(super) fn map_kind(k: CoreKind) -> QueueKind {
         CoreKind::Messages => QueueKind::Messages,
         CoreKind::Clear => QueueKind::Clear,
         CoreKind::Brief => QueueKind::Brief,
+        // the UI has no "meeting update" kind yet (M11-F03/F04); it shows as a prompt
+        CoreKind::Meeting => QueueKind::Prompt,
     }
 }
 
@@ -329,11 +347,7 @@ pub(super) fn map_queue(
         now,
         now_turn,
         history: finished,
-        pause: match (q.paused, &q.pause_reason) {
-            (false, _) => QueuePause::Running,
-            (true, Some(_)) => QueuePause::AfterFailure,
-            (true, None) => QueuePause::ByUser,
-        },
+        pause: map_queue_pause(q.paused, &q.pause_reasons, q.pause_reason.as_deref()),
         steer_hold: q.steer_hold.map(crate::composer_map::hold),
     }
 }

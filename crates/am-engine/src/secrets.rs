@@ -42,7 +42,8 @@ pub struct KeyringStore;
 
 #[cfg(windows)]
 fn entry(account: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(secretname::KEYRING_SERVICE, account).map_err(|e| format!("credential store: {e}"))
+    keyring::Entry::new(secretname::KEYRING_SERVICE, account)
+        .map_err(|e| format!("credential store: {e}"))
 }
 
 #[cfg(windows)]
@@ -181,11 +182,15 @@ impl Secrets {
             }
         }
         register_mask(value);
-        let mut st = self.load()?;
-        if !st.secret_names.iter().any(|n| n == name) {
-            st.secret_names.push(name.to_owned());
-            st.secret_names.sort();
-            st.save(&self.app_json).map_err(|e| e.to_string())?;
+        {
+            // S11: load, change and save under the app.json lock (the UI thread writes it too).
+            let _app_json = am_core::appstate::lock_app_json();
+            let mut st = self.load()?;
+            if !st.secret_names.iter().any(|n| n == name) {
+                st.secret_names.push(name.to_owned());
+                st.secret_names.sort();
+                st.save(&self.app_json).map_err(|e| e.to_string())?;
+            }
         }
         Ok(secretname::api_key_warning(name))
     }
@@ -197,6 +202,8 @@ impl Secrets {
             unregister_mask(&v);
         }
         self.store.delete(&account)?;
+        // S11: load, change and save under the app.json lock (the UI thread writes it too).
+        let _app_json = am_core::appstate::lock_app_json();
         let mut st = self.load()?;
         let n = st.secret_names.len();
         st.secret_names.retain(|x| x != name);

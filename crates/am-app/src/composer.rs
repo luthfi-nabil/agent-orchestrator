@@ -70,6 +70,17 @@ pub struct Draft {
     pub history_pristine: bool,
     /// Compact recent-prompts picker popover is open.
     pub history_open: bool,
+    /// Last cancelled turn offered for "Send again" / "Resume queue" (M23.7).
+    pub cancelled: Option<CancelledTurn>,
+}
+
+/// Summary of the most recent user-cancelled turn for this agent (M23.7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CancelledTurn {
+    pub item: Option<String>,
+    pub can_resend: bool,
+    pub preview: Option<String>,
+    pub input_warning: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -82,6 +93,8 @@ pub enum NoticeKind {
     Ok,
     Refused,
     Failed,
+    CancelRefused,
+    CancelFailed,
 }
 
 #[derive(Debug, Clone)]
@@ -116,6 +129,7 @@ pub enum ComposerMsg {
     Remove(usize),
     /// Files dropped on the window, or hovering over it.
     Dropped(PathBuf),
+    #[cfg(test)]
     DragOver(bool),
     /// Take the waiting Steer back (cancels its queue item).
     CancelSteer,
@@ -128,6 +142,12 @@ pub enum ComposerMsg {
     HistoryNext,
     HistoryToggle,
     HistoryPick(usize),
+    /// Cancel the currently running turn by sending the provider's cancel key once (M23.7).
+    CancelTurn,
+    /// "Send again" on a cancelled prompt or message batch (M23.7).
+    ResendCancelled(String),
+    /// Resume a queue paused after cancel from the composer notice (M23.7).
+    ResumeQueue,
 }
 
 /// Where a composer sends (plan-m7 M7-F01): an agent's queue, the chat, or one thread.
@@ -191,14 +211,60 @@ impl Draft {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComposerOrigin {
+    Main {
+        tab_key: TabKey,
+        floor: FloorId,
+    },
+    #[allow(dead_code)] // Constructed by M24b Step 2 (m24b-fe2) for reduced floor windows.
+    Moved {
+        win: iced::window::Id,
+        tab_key: TabKey,
+        floor: FloorId,
+    },
+    Popout {
+        win: iced::window::Id,
+        tab_key: TabKey,
+        floor: FloorId,
+    },
+}
+
+impl ComposerOrigin {
+    pub fn tab_key(self) -> TabKey {
+        match self {
+            Self::Main { tab_key, .. }
+            | Self::Moved { tab_key, .. }
+            | Self::Popout { tab_key, .. } => tab_key,
+        }
+    }
+
+    pub fn floor(self) -> FloorId {
+        match self {
+            Self::Main { floor, .. } | Self::Moved { floor, .. } | Self::Popout { floor, .. } => {
+                floor
+            }
+        }
+    }
+
+    pub fn win(self, main_win: Option<iced::window::Id>) -> Option<iced::window::Id> {
+        match self {
+            Self::Main { .. } => main_win,
+            Self::Moved { win, .. } | Self::Popout { win, .. } => Some(win),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct ComposerUi {
     /// Shown for an agent that has no draft yet.
     pub empty: Draft,
     /// Kept while the app runs, per tab and agent; not saved across a restart (plan 3.10 "Draft").
     pub drafts: HashMap<(TabKey, String), Draft>,
-    /// Something is being dragged over the window.
-    pub drag: bool,
+    /// Window currently hovered by a file/folder drag (`None` = none, M24b).
+    pub drag_win: Option<iced::window::Id>,
+    /// Fallback drag state when `main_win` is `None` in headless tests.
+    pub drag_fallback: bool,
     /// Per-(floor, target) prompt history, oldest first, newest last (M14.2).
     pub history: HashMap<(FloorId, String), Vec<String>>,
     /// Lazy-load tracker so each `(floor, target)` is requested once.
@@ -206,6 +272,14 @@ pub struct ComposerUi {
 }
 
 impl ComposerUi {
+    /// True if a file/folder drag is hovering over `win`.
+    pub fn drag_in(&self, win: Option<iced::window::Id>) -> bool {
+        match win {
+            Some(w) => self.drag_win == Some(w),
+            None => self.drag_fallback,
+        }
+    }
+
     /// Close any open history popover on `tab`. Returns `true` if one was open.
     pub fn close_history_popovers(&mut self, tab: TabKey) -> bool {
         let mut closed = false;
@@ -315,6 +389,20 @@ impl Draft {
         self.validate();
     }
 
+    /// Append attachments not already present (by path) and revalidate.
+    pub fn merge_attachments(&mut self, atts: Vec<AttachDraft>) {
+        for att in atts {
+            let dup = self
+                .chips
+                .iter()
+                .any(|c| Path::new(&c.att.path) == Path::new(&att.path));
+            if !dup {
+                self.chips.push(Chip { att, bad: None });
+            }
+        }
+        self.validate();
+    }
+
     pub fn has_bad(&self) -> bool {
         self.chips.iter().any(|c| c.bad.is_some())
     }
@@ -354,6 +442,7 @@ impl Draft {
         self.mode = SendMode::Send;
         self.reset_history_browsing();
         self.history_open = false;
+        self.cancelled = None;
     }
 
     pub fn reset_history_browsing(&mut self) {
@@ -521,9 +610,15 @@ mod tests {
 
     #[test]
     fn history_prev_and_next_step_and_restore_stashed_draft() {
-        let hist = vec!["first".to_string(), "second".to_string(), "third".to_string()];
-        let mut d = Draft::default();
-        d.text = text_editor::Content::with_text("live draft");
+        let hist = vec![
+            "first".to_string(),
+            "second".to_string(),
+            "third".to_string(),
+        ];
+        let mut d = Draft {
+            text: text_editor::Content::with_text("live draft"),
+            ..Draft::default()
+        };
 
         d.history_prev(&hist);
         assert_eq!(d.history_idx, Some(2));
@@ -560,8 +655,10 @@ mod tests {
 
     #[test]
     fn history_empty_is_noop_and_pick_closes_popover() {
-        let mut d = Draft::default();
-        d.text = text_editor::Content::with_text("keep me");
+        let mut d = Draft {
+            text: text_editor::Content::with_text("keep me"),
+            ..Draft::default()
+        };
         d.history_prev(&[]);
         assert_eq!(d.history_idx, None);
         assert_eq!(d.text_trimmed(), "keep me");

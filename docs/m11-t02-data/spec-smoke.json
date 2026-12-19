@@ -1,0 +1,11 @@
+{
+ "name": "smoke",
+ "target_seconds": 120,
+ "sentences": [
+  {"who":"others","kind":"filler","card":"","gap":30,"text":"Hello everyone, thanks for joining the call."},
+  {"who":"you","kind":"card","card":"AMN-1","gap":18,"text":"Before we continue, I think we still need to check the login page."},
+  {"who":"others","kind":"card","card":"AMN-3","gap":22,"text":"We should probably test the CSV export with a large file."},
+  {"who":"you","kind":"filler","card":"","gap":12,"text":"Okay, that is all for today."}
+ ],
+ "events": []
+}

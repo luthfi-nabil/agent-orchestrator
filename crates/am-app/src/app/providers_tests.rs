@@ -35,10 +35,7 @@ fn opencode_go_appears_in_providers_and_agent_form_with_filtered_models() {
     form.set_provider(Provider::OpenCodeGo, &app.providers);
     assert_eq!(form.provider, Provider::OpenCodeGo);
     let og_info = app.provider(Provider::OpenCodeGo).unwrap();
-    assert!(og_info
-        .models
-        .iter()
-        .all(|m| m.starts_with("opencode-go/")));
+    assert!(og_info.models.iter().all(|m| m.starts_with("opencode-go/")));
     assert!(!og_info.models.is_empty());
     let _ = crate::screens::form::view(&app, &form);
 }
@@ -105,4 +102,61 @@ fn env_editor_validation_blocks_save_and_discard_or_reset_restores() {
         app.prov_ui.skip_env_editor.text().trim(),
         r#"OPENCODE_CONFIG_CONTENT={"permission":"allow"}"#
     );
+}
+
+#[test]
+fn m23a_cancel_key_defaults_save_discard_reset_and_untested_enable() {
+    let mut app = app_with_floor();
+
+    // Verified providers start enabled + verified; untested and custom start off + unverified.
+    for (p, expected_key) in [
+        (Provider::ClaudeCode, "esc"),
+        (Provider::Antigravity, "esc"),
+        (Provider::OpenCode, "esc+esc"),
+        (Provider::OpenCodeGo, "esc+esc"),
+        (Provider::Codex, "esc"),
+    ] {
+        let info = app.provider(p).unwrap();
+        assert_eq!(info.cfg.cancel_key, expected_key, "{}", p.id());
+        assert!(info.cancel_verified, "{}", p.id());
+        assert!(info.cancel_enabled, "{}", p.id());
+    }
+    for p in [Provider::Gemini, Provider::Cursor, Provider::Custom] {
+        let info = app.provider(p).unwrap();
+        assert_eq!(info.cfg.cancel_key, "", "{}", p.id());
+        assert!(!info.cancel_verified, "{}", p.id());
+        assert!(!info.cancel_enabled, "{}", p.id());
+    }
+
+    // Discard restores untested provider's empty cancel key.
+    let _ = app.update(Message::Nav(Screen::Providers));
+    let _ = app.update(Message::ProvSelect(Provider::Gemini));
+    let _ = app.update(Message::ProvEdit(ProvField::CancelKey, "esc".into()));
+    assert_eq!(app.prov_ui.draft.as_ref().unwrap().cancel_key, "esc");
+    let _ = app.view(iced::window::Id::unique());
+    let _ = app.update(Message::ProvDiscard);
+    assert!(app.prov_ui.draft.is_none());
+    assert!(!app.provider(Provider::Gemini).unwrap().cancel_enabled);
+
+    // User-set key on an untested provider enables Cancel at once, marked unverified (section 11).
+    let _ = app.update(Message::ProvEdit(ProvField::CancelKey, "ctrl+c".into()));
+    let _ = app.update(Message::ProvSave);
+    for _ in 0..2 {
+        let _ = app.update(Message::Tick);
+    }
+    let gem = app.provider(Provider::Gemini).unwrap();
+    assert_eq!(gem.cfg.cancel_key, "ctrl+c");
+    assert!(gem.cancel_enabled);
+    assert!(!gem.cancel_verified);
+    let _ = app.view(iced::window::Id::unique());
+
+    // Reset restores off state for untested provider.
+    let _ = app.update(Message::ProvReset);
+    for _ in 0..2 {
+        let _ = app.update(Message::Tick);
+    }
+    let gem_reset = app.provider(Provider::Gemini).unwrap();
+    assert_eq!(gem_reset.cfg.cancel_key, "");
+    assert!(!gem_reset.cancel_enabled);
+    assert!(!gem_reset.cancel_verified);
 }

@@ -11,7 +11,9 @@ use iced::Task;
 use crate::app::*;
 use crate::attach;
 use crate::bridge::EngineCommand;
-use crate::composer::{ComposerMsg, Draft, Notice, NoticeKind, SendMode, Sending};
+use crate::composer::{
+    CancelledTurn, ComposerMsg, ComposerOrigin, Draft, Notice, NoticeKind, SendMode, Sending,
+};
 use crate::model::*;
 
 impl App {
@@ -19,63 +21,102 @@ impl App {
         self.tabs.get(self.active).map_or(0, |t| t.key)
     }
 
-    pub(crate) fn draft_mut(&mut self, agent: &str) -> &mut Draft {
-        let key = self.tab_key();
+    pub(crate) fn draft_mut_in(&mut self, tab_key: TabKey, agent: &str) -> &mut Draft {
         self.composer
             .drafts
-            .entry((key, agent.to_string()))
+            .entry((tab_key, agent.to_string()))
             .or_default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn draft_mut(&mut self, agent: &str) -> &mut Draft {
+        let key = self.tab_key();
+        self.draft_mut_in(key, agent)
+    }
+
+    /// Lazy-load persisted prompt history for `target` on `floor` (M14.2, M24b).
+    pub(crate) fn ensure_prompt_history_for(&mut self, floor: FloorId, target: &str) {
+        if !self
+            .tabs
+            .iter()
+            .find(|t| t.id == Some(floor))
+            .is_some_and(|t| t.ready)
+        {
+            return;
+        }
+        let target = crate::composer::history_target(target).to_string();
+        if self
+            .composer
+            .history_requested
+            .insert((floor, target.clone()))
+        {
+            self.backend
+                .send(floor, EngineCommand::PromptHistoryLoad(target));
+        }
     }
 
     /// Lazy-load persisted prompt history for `target` (agent id or `"chat"`, M14.2).
     pub(crate) fn ensure_prompt_history(&mut self, target: &str) {
-        let Some(fid) = self.active_floor_id() else {
-            return;
-        };
-        if !self.tabs.get(self.active).is_some_and(|t| t.ready) {
-            return;
-        }
-        let target = crate::composer::history_target(target).to_string();
-        if self.composer.history_requested.insert((fid, target.clone())) {
-            self.send(EngineCommand::PromptHistoryLoad(target));
+        if let Some(fid) = self.active_floor_id() {
+            self.ensure_prompt_history_for(fid, target);
         }
     }
 
     pub(crate) fn update_composer(&mut self, m: ComposerMsg) -> Task<Message> {
+        let floor = self.active_floor_id().unwrap_or(0);
+        let origin = ComposerOrigin::Main {
+            tab_key: self.tab_key(),
+            floor,
+        };
         // On the Chat screen the shared box takes drops and pastes.
         if self.screen == Screen::Chat {
-            return self.update_composer_for(crate::composer::CHAT_KEY.to_string(), m);
+            return self.update_composer_in(origin, crate::composer::CHAT_KEY.to_string(), m);
         }
         let Some(agent) = self.selected.clone() else {
             return Task::none();
         };
-        self.update_composer_for(agent, m)
+        self.update_composer_in(origin, agent, m)
     }
 
     /// One composer, by draft key: an agent id, `chat` or `thread:<post>` (`composer::Target`).
     pub(crate) fn update_composer_for(&mut self, agent: String, m: ComposerMsg) -> Task<Message> {
+        let origin = ComposerOrigin::Main {
+            tab_key: self.tab_key(),
+            floor: self.active_floor_id().unwrap_or(0),
+        };
+        self.update_composer_in(origin, agent, m)
+    }
+
+    /// Window- and floor-scoped composer update (M24b).
+    pub(crate) fn update_composer_in(
+        &mut self,
+        origin: ComposerOrigin,
+        agent: String,
+        m: ComposerMsg,
+    ) -> Task<Message> {
+        let tab_key = origin.tab_key();
+        let fid = origin.floor();
         let chat_target = !matches!(
             crate::composer::Target::from_key(&agent),
             crate::composer::Target::Agent(_)
         );
         match m {
             ComposerMsg::ToggleTo(who) => {
-                self.draft_mut(&agent).toggle_to(&who);
+                self.draft_mut_in(tab_key, &agent).toggle_to(&who);
                 return Task::none();
             }
             ComposerMsg::Picker(on) => {
-                self.draft_mut(&agent).picker = on;
+                self.draft_mut_in(tab_key, &agent).picker = on;
                 return Task::none();
             }
             _ => {}
         }
         let hist_target = crate::composer::history_target(&agent).to_string();
-        let fid = self.active_floor_id();
         match m {
             ComposerMsg::ToggleTo(_) | ComposerMsg::Picker(_) => {}
             ComposerMsg::Edit(action) => {
                 if action.is_edit() {
-                    self.voice.notes.remove(&agent);
+                    self.voice.notes.remove(&(tab_key, agent.clone()));
                 }
                 let is_cursor_action = matches!(
                     action,
@@ -87,7 +128,7 @@ impl App {
                         | text_editor::Action::SelectLine
                         | text_editor::Action::SelectAll
                 );
-                let d = self.draft_mut(&agent);
+                let d = self.draft_mut_in(tab_key, &agent);
                 // Read-only while the engine copies attachments.
                 if d.sending.is_none() || !action.is_edit() {
                     if action.is_edit() {
@@ -100,43 +141,49 @@ impl App {
                 }
             }
             ComposerMsg::HistoryPrev => {
-                let hist = fid
-                    .and_then(|f| self.composer.history.get(&(f, hist_target)))
+                let hist = self
+                    .composer
+                    .history
+                    .get(&(fid, hist_target))
                     .cloned()
                     .unwrap_or_default();
-                let d = self.draft_mut(&agent);
+                let d = self.draft_mut_in(tab_key, &agent);
                 if d.sending.is_none() {
                     d.history_prev(&hist);
                 }
             }
             ComposerMsg::HistoryNext => {
-                let hist = fid
-                    .and_then(|f| self.composer.history.get(&(f, hist_target)))
+                let hist = self
+                    .composer
+                    .history
+                    .get(&(fid, hist_target))
                     .cloned()
                     .unwrap_or_default();
-                let d = self.draft_mut(&agent);
+                let d = self.draft_mut_in(tab_key, &agent);
                 if d.sending.is_none() {
                     d.history_next(&hist);
                 }
             }
             ComposerMsg::HistoryToggle => {
-                let d = self.draft_mut(&agent);
+                let d = self.draft_mut_in(tab_key, &agent);
                 if d.sending.is_none() {
                     d.history_open = !d.history_open;
                 }
             }
             ComposerMsg::HistoryPick(idx) => {
-                let hist = fid
-                    .and_then(|f| self.composer.history.get(&(f, hist_target)))
+                let hist = self
+                    .composer
+                    .history
+                    .get(&(fid, hist_target))
                     .cloned()
                     .unwrap_or_default();
-                let d = self.draft_mut(&agent);
+                let d = self.draft_mut_in(tab_key, &agent);
                 if d.sending.is_none() {
                     d.history_pick(&hist, idx);
                 }
             }
             ComposerMsg::SetMode(mode) => {
-                let d = self.draft_mut(&agent);
+                let d = self.draft_mut_in(tab_key, &agent);
                 d.mode = mode;
                 d.notice = None;
             }
@@ -144,42 +191,43 @@ impl App {
                 if chat_target {
                     self.chat_send(&agent)
                 } else {
-                    self.composer_send(&agent)
+                    self.composer_send_in(tab_key, fid, &agent)
                 }
             }
             ComposerMsg::PickFiles => {
-                return Task::perform(attach::pick_files(), |v| {
-                    Message::Composer(ComposerMsg::Picked(v))
+                return Task::perform(attach::pick_files(), move |v| {
+                    Message::ComposerIn(origin, agent.clone(), ComposerMsg::Picked(v))
                 })
             }
             ComposerMsg::Picked(paths) => {
-                let d = self.draft_mut(&agent);
+                let d = self.draft_mut_in(tab_key, &agent);
                 for p in paths {
                     d.add_path(&p);
                 }
             }
             ComposerMsg::PickFolder => {
-                return Task::perform(attach::pick_folder(), |p| {
-                    Message::Composer(ComposerMsg::PickedFolder(p))
+                return Task::perform(attach::pick_folder(), move |p| {
+                    Message::ComposerIn(origin, agent.clone(), ComposerMsg::PickedFolder(p))
                 })
             }
             ComposerMsg::PickedFolder(p) => {
                 if let Some(p) = p {
-                    self.draft_mut(&agent).add_path(&p);
+                    self.draft_mut_in(tab_key, &agent).add_path(&p);
                 }
             }
             ComposerMsg::PasteKey => {
-                return Task::perform(attach::paste_image(), |p| {
-                    Message::Composer(ComposerMsg::PastedImage(p))
+                return Task::perform(attach::paste_image(), move |p| {
+                    Message::ComposerIn(origin, agent.clone(), ComposerMsg::PastedImage(p))
                 })
             }
-            ComposerMsg::PastedImage(Some(p)) => self.draft_mut(&agent).add_pasted(&p),
+            ComposerMsg::PastedImage(Some(p)) => self.draft_mut_in(tab_key, &agent).add_pasted(&p),
             ComposerMsg::PastedImage(None) => {
-                return iced::clipboard::read()
-                    .map(|s| Message::Composer(ComposerMsg::PastedText(s)))
+                return iced::clipboard::read().map(move |s| {
+                    Message::ComposerIn(origin, agent.clone(), ComposerMsg::PastedText(s))
+                })
             }
             ComposerMsg::PastedText(Some(s)) => {
-                let d = self.draft_mut(&agent);
+                let d = self.draft_mut_in(tab_key, &agent);
                 if d.sending.is_none() {
                     d.text
                         .perform(text_editor::Action::Edit(text_editor::Edit::Paste(
@@ -188,35 +236,71 @@ impl App {
                 }
             }
             ComposerMsg::PastedText(None) => {}
-            ComposerMsg::Remove(i) => self.draft_mut(&agent).remove(i),
+            ComposerMsg::Remove(i) => self.draft_mut_in(tab_key, &agent).remove(i),
             ComposerMsg::Dropped(p) => {
-                self.composer.drag = false;
-                self.draft_mut(&agent).add_path(&p);
+                match origin.win(self.main_win) {
+                    Some(w) if self.composer.drag_win == Some(w) => {
+                        self.composer.drag_win = None;
+                    }
+                    None => self.composer.drag_fallback = false,
+                    _ => {}
+                }
+                self.draft_mut_in(tab_key, &agent).add_path(&p);
             }
-            ComposerMsg::DragOver(on) => self.composer.drag = on,
+            #[cfg(test)]
+            ComposerMsg::DragOver(on) => match origin.win(self.main_win) {
+                Some(w) => {
+                    if on {
+                        self.composer.drag_win = Some(w);
+                    } else if self.composer.drag_win == Some(w) {
+                        self.composer.drag_win = None;
+                    }
+                }
+                None => self.composer.drag_fallback = on,
+            },
             ComposerMsg::CancelSteer => {
                 // The waiting Steer is the first open item that was sent as a Steer.
                 let item = self
-                    .floor
-                    .as_ref()
+                    .floor_snapshot_by_id(fid)
                     .and_then(|f| f.queues.get(&agent))
                     .and_then(|q| q.items.iter().find(|i| i.steer))
                     .map(|i| i.id.clone());
                 if let Some(item) = item {
-                    self.send(EngineCommand::QueueCancel { agent, item });
+                    self.backend
+                        .send(fid, EngineCommand::QueueCancel { agent, item });
+                }
+            }
+            ComposerMsg::CancelTurn => {
+                if !chat_target {
+                    self.draft_mut_in(tab_key, &agent).notice = None;
+                    self.backend.send(fid, EngineCommand::CancelTurn(agent));
+                }
+            }
+            ComposerMsg::ResendCancelled(item) => {
+                if !chat_target {
+                    self.backend
+                        .send(fid, EngineCommand::ResendCancelled { agent, item });
+                }
+            }
+            ComposerMsg::ResumeQueue => {
+                if !chat_target {
+                    self.draft_mut_in(tab_key, &agent).cancelled = None;
+                    self.backend.send(fid, EngineCommand::QueueResume(agent));
                 }
             }
         }
         Task::none()
     }
 
-    fn composer_send(&mut self, agent: &str) {
-        let waiting = self.agent(agent).map_or(0, |a| a.queue.waiting as usize);
+    fn composer_send_in(&mut self, tab_key: TabKey, fid: FloorId, agent: &str) {
+        let waiting = self
+            .agent_in_floor(fid, agent)
+            .map_or(0, |a| a.queue.waiting as usize);
         let off = self
-            .agent(agent)
+            .agent_in_floor(fid, agent)
             .and_then(crate::composer::off_reason)
             .is_some();
-        let d = self.draft_mut(agent);
+        let d = self.draft_mut_in(tab_key, agent);
         if off || d.sending.is_some() || !d.can_send() {
             return;
         }
@@ -238,11 +322,14 @@ impl App {
                 .count(),
         });
         let agent = agent.to_string();
-        self.send(if steer {
-            crate::cmd::queue_steer(agent, text, &attachments)
-        } else {
-            crate::cmd::queue_add(agent, text, false, &attachments)
-        });
+        self.backend.send(
+            fid,
+            if steer {
+                crate::cmd::queue_steer(agent, text, &attachments)
+            } else {
+                crate::cmd::queue_add(agent, text, false, &attachments)
+            },
+        );
     }
 
     /// The engine's answer to a Send or Steer.
@@ -291,6 +378,60 @@ impl App {
                 }
                 d.mode = SendMode::Steer;
                 d.notice = Some(Notice::new(NoticeKind::Failed, reason));
+            }
+            ComposerNote::TurnCancelled {
+                item,
+                can_resend,
+                text,
+                attachments: _,
+                input_warning,
+            } => {
+                d.sending = None;
+                d.notice = None;
+                d.cancelled = Some(CancelledTurn {
+                    item,
+                    can_resend,
+                    preview: text,
+                    input_warning,
+                });
+            }
+            ComposerNote::PromptRestored { text, attachments } => {
+                let had_draft = !d.text_trimmed().is_empty() || !d.chips.is_empty();
+                d.sending = None;
+                d.cancelled = None;
+                if had_draft {
+                    let existing = d.text.text();
+                    if !text.trim().is_empty() {
+                        let next_text = if existing.trim().is_empty() {
+                            text
+                        } else {
+                            format!("{}\n\n{}", existing.trim_end(), text)
+                        };
+                        d.text = text_editor::Content::with_text(&next_text);
+                    }
+                    d.merge_attachments(attachments);
+                } else {
+                    d.text = text_editor::Content::with_text(&text);
+                    d.set_attachments(attachments);
+                }
+                d.text
+                    .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+                d.reset_history_browsing();
+                d.history_open = false;
+                d.notice = Some(Notice::new(
+                    NoticeKind::Ok,
+                    if had_draft {
+                        "Cancelled prompt merged into your draft; queue resumed."
+                    } else {
+                        "Cancelled prompt loaded into the box to edit; queue resumed."
+                    },
+                ));
+            }
+            ComposerNote::CancelRefused { reason } => {
+                d.notice = Some(Notice::new(NoticeKind::CancelRefused, reason));
+            }
+            ComposerNote::CancelFailed { reason } => {
+                d.notice = Some(Notice::new(NoticeKind::CancelFailed, reason));
             }
         }
     }
@@ -489,5 +630,202 @@ mod tests {
         let _ = app.update(Message::Composer(ComposerMsg::HistoryPick(0)));
         assert!(!app.draft_mut("api-dev").history_open);
         assert_eq!(app.draft_mut("api-dev").history_idx, Some(0));
+    }
+
+    #[test]
+    fn m23a_cancel_turn_pauses_allows_steer_and_send_again_restores_prompt() {
+        let mut app = app_with_floor();
+        // Make api-dev active on a user prompt turn (n1 in demo is Delivered on api-dev).
+        if let Some(a) = app
+            .floor
+            .as_mut()
+            .and_then(|f| f.agents.iter_mut().find(|a| a.id == "api-dev"))
+        {
+            a.state = AgentState::Active;
+        }
+        let waiting_before = app.floor.as_ref().unwrap().queues["api-dev"].items.len();
+
+        let _ = app.update(Message::Composer(ComposerMsg::CancelTurn));
+        tick(&mut app);
+
+        let a = app.agent("api-dev").unwrap();
+        assert_eq!(a.state, AgentState::Idle);
+        let q = &app.floor.as_ref().unwrap().queues["api-dev"];
+        assert_eq!(q.pause, QueuePause::AfterCancel);
+
+        // Steer stays allowed during QueuePause::AfterCancel (M23a.7f) and renders cleanly.
+        let _ = app.update(Message::Composer(ComposerMsg::SetMode(SendMode::Steer)));
+        let _ = app.view(iced::window::Id::unique());
+
+        let cancelled = app
+            .draft_mut("api-dev")
+            .cancelled
+            .clone()
+            .expect("cancelled notice");
+        assert!(cancelled.can_resend);
+        let item_id = cancelled.item.expect("cancelled item id");
+
+        // Send again on a cancelled user prompt returns text to the box without sending & lifts pause.
+        let _ = app.update(Message::Composer(ComposerMsg::ResendCancelled(item_id)));
+        tick(&mut app);
+        let d = app.draft_mut("api-dev");
+        assert!(d.cancelled.is_none());
+        assert!(!d.text_trimmed().is_empty());
+        assert_eq!(
+            app.floor.as_ref().unwrap().queues["api-dev"].pause,
+            QueuePause::Running
+        );
+        assert_eq!(
+            app.floor.as_ref().unwrap().queues["api-dev"].items.len(),
+            waiting_before,
+            "prompt was returned to the box to edit, not sent yet"
+        );
+
+        // CancelRefused and CancelFailed notes render cleanly; Agent messages re-queue via Queued.
+        let fid = app.active_floor_id().unwrap();
+        app.apply_composer_note(
+            fid,
+            "api-dev",
+            ComposerNote::CancelRefused {
+                reason: "Agent is idle".into(),
+            },
+        );
+        assert_eq!(
+            app.draft_mut("api-dev").notice.as_ref().map(|n| n.kind),
+            Some(NoticeKind::CancelRefused)
+        );
+        let _ = app.view(iced::window::Id::unique());
+
+        app.apply_composer_note(
+            fid,
+            "api-dev",
+            ComposerNote::CancelFailed {
+                reason: "did not stop within 10 s".into(),
+            },
+        );
+        assert_eq!(
+            app.draft_mut("api-dev").notice.as_ref().map(|n| n.kind),
+            Some(NoticeKind::CancelFailed)
+        );
+        let _ = app.view(iced::window::Id::unique());
+    }
+
+    #[test]
+    fn m23a_composer_cancel_renders_across_floor_detail_popout_assist_and_chat() {
+        let mut app = app_with_floor();
+        // Floor Agents screen (docked pane)
+        let _ = app.update(Message::Nav(Screen::Agents));
+        let _ = app.view(iced::window::Id::unique());
+        // Detail screen (normal active agent + cancelling agent + meeting assistant)
+        if let Some(f) = app.floor.as_mut() {
+            if let Some(a) = f.agents.iter_mut().find(|a| a.id == "api-dev") {
+                a.state = AgentState::Active;
+            }
+            if let Some(a) = f.agents.iter_mut().find(|a| a.id == "ui-dev") {
+                a.state = AgentState::Active;
+                a.cancelling = true;
+            }
+            if let Some(a) = f.agents.iter_mut().find(|a| a.id == "qa") {
+                a.assist = true;
+                a.state = AgentState::Active;
+            }
+        }
+        for id in ["api-dev", "ui-dev", "qa"] {
+            let _ = app.update(Message::OpenDetail(id.into()));
+            let _ = app.view(iced::window::Id::unique());
+        }
+        // Chat screen (no Cancel button)
+        let _ = app.update(Message::Nav(Screen::Chat));
+        let _ = app.view(iced::window::Id::unique());
+        // Queue screen with AfterCancel pause
+        if let Some(q) = app.floor.as_mut().and_then(|f| f.queues.get_mut("api-dev")) {
+            q.pause = QueuePause::AfterCancel;
+        }
+        let _ = app.update(Message::OpenQueue("api-dev".into()));
+        let _ = app.view(iced::window::Id::unique());
+    }
+
+    #[test]
+    fn prompt_restored_loads_empty_draft_and_merges_non_empty_draft_without_wiping() {
+        let mut app = app_with_floor();
+        let fid = app.active_floor_id().unwrap();
+        let tmp = std::env::temp_dir();
+        let att_a = AttachDraft {
+            kind: AttKind::File,
+            name: "a.txt".into(),
+            path: tmp.join("m23a_s1_a.txt").display().to_string(),
+            size: Some(12),
+            pasted: false,
+        };
+        let att_b = AttachDraft {
+            kind: AttKind::File,
+            name: "b.txt".into(),
+            path: tmp.join("m23a_s1_b.txt").display().to_string(),
+            size: Some(24),
+            pasted: false,
+        };
+
+        // Empty draft: restores text and attachments directly.
+        app.apply_composer_note(
+            fid,
+            "api-dev",
+            ComposerNote::PromptRestored {
+                text: "cancelled prompt".into(),
+                attachments: vec![att_a.clone()],
+            },
+        );
+        {
+            let d = app.draft_mut("api-dev");
+            assert_eq!(d.text_trimmed(), "cancelled prompt");
+            assert_eq!(d.chips.len(), 1);
+            assert_eq!(d.chips[0].att.path, att_a.path);
+            assert_eq!(
+                d.notice.as_ref().map(|n| n.text.as_str()),
+                Some("Cancelled prompt loaded into the box to edit; queue resumed.")
+            );
+        }
+
+        // Non-empty draft with text and chips: preserves existing text & chips, appends restored text
+        // after a blank line, and merges unique attachments without duplicating att_a.
+        app.draft_mut("api-dev").text = text_editor::Content::with_text("new draft");
+        app.draft_mut("api-dev")
+            .set_attachments(vec![att_a.clone()]);
+        app.apply_composer_note(
+            fid,
+            "api-dev",
+            ComposerNote::PromptRestored {
+                text: "old cancelled".into(),
+                attachments: vec![att_a.clone(), att_b.clone()],
+            },
+        );
+        {
+            let d = app.draft_mut("api-dev");
+            assert_eq!(d.text_trimmed(), "new draft\n\nold cancelled");
+            assert_eq!(d.chips.len(), 2);
+            assert_eq!(d.chips[0].att.path, att_a.path);
+            assert_eq!(d.chips[1].att.path, att_b.path);
+            assert_eq!(
+                d.notice.as_ref().map(|n| n.text.as_str()),
+                Some("Cancelled prompt merged into your draft; queue resumed.")
+            );
+        }
+
+        // Chips-only draft (no text): keeps existing chip and loads restored text.
+        app.draft_mut("api-dev").text = text_editor::Content::new();
+        app.draft_mut("api-dev")
+            .set_attachments(vec![att_b.clone()]);
+        app.apply_composer_note(
+            fid,
+            "api-dev",
+            ComposerNote::PromptRestored {
+                text: "restored text".into(),
+                attachments: vec![att_a.clone()],
+            },
+        );
+        let d = app.draft_mut("api-dev");
+        assert_eq!(d.text_trimmed(), "restored text");
+        assert_eq!(d.chips.len(), 2);
+        assert_eq!(d.chips[0].att.path, att_b.path);
+        assert_eq!(d.chips[1].att.path, att_a.path);
     }
 }

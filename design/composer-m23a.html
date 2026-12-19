@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Composer &amp; Cancel (M23a) — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m10.css">
+<link rel="stylesheet" href="styles-m23a.css">
+<style>
+  .ctl-row { display: flex; flex-direction: column; gap: 4px; }
+  .rules td { white-space: normal; height: auto; padding-top: var(--sp-2); padding-bottom: var(--sp-2); vertical-align: top; }
+  .rules td:first-child { white-space: nowrap; color: var(--text-muted); width: 200px; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="folder-chip">invoice-service</span>
+    <span class="grow"></span>
+    <span class="tag m23-tag-new">M23a · Quick fixes</span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle title="Toggle dark / light theme">◐</button>
+  </header>
+
+  <nav class="sidebar">
+    <div class="nav-label">M23a mockups</div>
+    <a class="nav-item active" href="composer-m23a.html"><span class="glyph">✎</span><span class="grow">Composer &amp; Cancel</span></a>
+    <a class="nav-item" href="folder-tabs-m23a.html"><span class="glyph">▤</span><span class="grow">Folder tabs</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#live"><span class="grow">1 · Live Cancel &amp; composer</span></a>
+    <a class="nav-item" href="#widths"><span class="grow">2 · Wide / Medium / Narrow</span></a>
+    <a class="nav-item" href="#chat-popout"><span class="grow">3 · Chat &amp; Popout</span></a>
+    <a class="nav-item" href="#cancel-states"><span class="grow">4 · Cancel states</span></a>
+    <a class="nav-item" href="#providers"><span class="grow">5 · Providers: Cancel key</span></a>
+    <a class="nav-item" href="#rules"><span class="grow">6 · Rules &amp; questions</span></a>
+    <div class="nav-label">Previous mockups</div>
+    <a class="nav-item" href="composer.html"><span class="glyph">↗</span><span class="grow">composer.html (M6)</span></a>
+    <a class="nav-item" href="providers.html"><span class="glyph">↗</span><span class="grow">providers.html (M2/M6)</span></a>
+    <div class="sidebar-foot">Card AMN-72 · M23.4 (width) + M23.7 (Cancel). Original mockups unchanged.</div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Composer width &amp; Cancel button · M23a</h1>
+        <span class="muted small">Fixes the right-hand gap in Floor, Detail, Popout and Chat composers (M23.4, G14), adds the Cancel button and post-cancel queue states (M23.7, G3/G4/G16), and shows the per-provider Cancel key in Providers settings.</span>
+      </div>
+      <span class="grow"></span>
+      <a class="btn" href="folder-tabs-m23a.html">Folder tabs M23a ↗</a>
+    </div>
+
+    <div class="page-body">
+
+      <!-- ============ 1. LIVE INTERACTIVE STAGE ============ -->
+      <section class="col gap-3" id="live">
+        <div class="row">
+          <h2>1 · Try it: composer &amp; Cancel flow</h2>
+          <span class="muted small">Click <b>■ Cancel</b> while working to walk through <i>cancelling…</i> → <i>cancelled</i> (queue paused + Send again). Switch provider, state, width or cancel outcome on the right.</span>
+        </div>
+        <div class="cmp-stage">
+          <div class="col gap-3" style="min-width:0;overflow-x:auto">
+            <div class="cmp-frame" id="live-frame" style="width:820px;max-width:100%">
+              <div class="term-bar">
+                <span class="avatar" style="width:20px;height:20px">AD</span>
+                <b>api-dev</b>
+                <span class="badge state-active" id="live-badge"><span class="dot"></span>active</span>
+                <span class="faint mono xs ellipsis" id="live-prov">Claude Code · v2.1.352 · cancel: Esc</span>
+                <span class="grow"></span>
+                <span class="faint xs" id="live-w-readout">820 px · wide</span>
+              </div>
+              <div class="terminal" id="live-term"></div>
+              <div class="term-foot">
+                <span>● Keys typed in the terminal go straight to the CLI and skip the queue</span>
+                <span class="grow"></span>
+                <span>PTY pid 18310 · ConPTY</span>
+              </div>
+              <div id="live-cmp"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><h3 class="grow">Situation</h3><button class="btn sm" id="live-reset">Reset</button></div>
+            <div class="panel-body cmp-ctl" id="live-ctl">
+              <div class="ctl-row">
+                <span class="section-label">Agent state</span>
+                <div class="seg" data-k="agentState">
+                  <button data-v="working">Working</button>
+                  <button data-v="idle">Idle</button>
+                  <button data-v="sleeping">Sleeping</button>
+                  <button data-v="permission">Permission prompt</button>
+                  <button data-v="stopped">Stopped</button>
+                </div>
+              </div>
+              <div class="ctl-row">
+                <span class="section-label">Provider (cancel key)</span>
+                <div class="seg" data-k="provider">
+                  <button data-v="claude">Claude · Esc</button>
+                  <button data-v="antigravity">Antigravity · Esc</button>
+                  <button data-v="opencode">OpenCode · untested</button>
+                  <button data-v="custom">Custom · Ctrl+C</button>
+                </div>
+              </div>
+              <div class="ctl-row">
+                <span class="section-label">Pane width</span>
+                <div class="seg" data-k="width">
+                  <button data-v="820">Wide · 820</button>
+                  <button data-v="540">Medium · 540</button>
+                  <button data-v="340">Narrow · 340</button>
+                </div>
+              </div>
+              <div class="ctl-row">
+                <span class="section-label">Mode</span>
+                <div class="seg" data-k="mode">
+                  <button data-v="send">Send</button>
+                  <button data-v="steer">Steer</button>
+                </div>
+              </div>
+              <div class="ctl-row">
+                <span class="section-label">When you click Cancel, simulate</span>
+                <div class="seg" data-k="cancelOutcome">
+                  <button data-v="clean">Clean cancel</button>
+                  <button data-v="stuck">Did not end turn</button>
+                  <button data-v="leftover">Leftover input text</button>
+                </div>
+              </div>
+              <div class="ctl-row">
+                <span class="section-label">Queue pause</span>
+                <div class="seg" data-k="pause">
+                  <button data-v="">None</button>
+                  <button data-v="after-cancel">After cancel</button>
+                  <button data-v="user">By you</button>
+                  <button data-v="delivery-failed">Failed delivery</button>
+                </div>
+              </div>
+              <span class="hint">Hover a disabled <b>■ Cancel</b> button to see its tooltip. Under <b>After cancel</b>, your own Send or Steer lifts the pause (G16); under <b>By you</b> or <b>Failed delivery</b>, Steer is still refused.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 2. RESPONSIVE WIDTHS (M23.4) ============ -->
+      <section class="col gap-3" id="widths">
+        <div class="row">
+          <h2>2 · Composer widths: Wide, Medium, Narrow (M23.4, G14)</h2>
+          <span class="muted small">Iced 0.14 cannot put a fill spacer inside a wrapping row, so the layout picks by pane width: one row with tools left and controls right when wide, stacked cleanly when medium or narrow.</span>
+        </div>
+
+        <div class="w-bar">
+          <span class="label">Interactive resize:</span>
+          <div class="seg">
+            <button type="button" data-w-kind="agent" class="on">Agent composer</button>
+            <button type="button" data-w-kind="chat">Chat composer</button>
+            <button type="button" data-w-kind="popout">Popout window</button>
+          </div>
+          <div class="seg">
+            <button type="button" data-w-preset="820" class="on">Wide · 820 px</button>
+            <button type="button" data-w-preset="540">Medium · 540 px</button>
+            <button type="button" data-w-preset="340">Narrow · 340 px</button>
+          </div>
+          <input class="w-slider" id="w-slider" type="range" min="300" max="920" step="10" value="820">
+          <span class="mono xs muted" id="w-readout">820 px</span>
+        </div>
+        <div style="overflow-x:auto">
+          <div class="w-pane" id="w-live-pane" style="width:820px"></div>
+        </div>
+
+        <h3 style="margin-top:var(--sp-2)">Agent composer snapshots (Floor &amp; Detail)</h3>
+        <div class="col gap-4" id="matrix-agent" style="overflow-x:auto"></div>
+      </section>
+
+      <!-- ============ 3. CHAT & POPOUT ============ -->
+      <section class="col gap-3" id="chat-popout">
+        <div class="row">
+          <h2>3 · Chat composer &amp; Popout terminal window</h2>
+          <span class="muted small">Chat (<span class="mono">screens/chat.rs</span>) uses the same width switch without Cancel or Steer. Popout (<span class="mono">screens/popout.rs</span>) reuses the agent composer directly.</span>
+        </div>
+        <h3>Chat composer · Wide, Medium, Narrow</h3>
+        <div class="col gap-4" id="matrix-chat" style="overflow-x:auto"></div>
+
+        <h3 style="margin-top:var(--sp-2)">Popout terminal window · Wide &amp; Narrow</h3>
+        <div id="matrix-popout" style="overflow-x:auto"></div>
+      </section>
+
+      <!-- ============ 4. CANCEL BUTTON & POST-CANCEL STATES ============ -->
+      <section class="col gap-3" id="cancel-states">
+        <div class="row">
+          <h2>4 · Cancel button &amp; post-cancel states (M23.7, G3, G4, G16)</h2>
+          <span class="muted small">Tooltips are pinned open on shots 1–5 so every enabled/disabled reason is visible without hovering.</span>
+        </div>
+        <div class="m23-gallery" id="cancel-gallery"></div>
+      </section>
+
+      <!-- ============ 5. PROVIDERS SETTINGS: CANCEL KEY ============ -->
+      <section class="col gap-3" id="providers">
+        <div class="row">
+          <h2>5 · Providers settings: per-provider Cancel key</h2>
+          <span class="muted small">Sits directly under "During a turn (Steer)" in the Launch column of <span class="mono">screens/providers.rs</span>. Click any provider to inspect its key and status.</span>
+        </div>
+        <div class="pv-split">
+          <div class="panel">
+            <div class="panel-head"><h3 class="grow">Providers</h3><span class="faint xs">Cancel key</span></div>
+            <div class="pv-list" id="pv-list"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-body" id="pv-detail"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 6. RULES & OPEN QUESTIONS ============ -->
+      <section class="col gap-3" id="rules">
+        <h2>6 · Layout &amp; behaviour rules</h2>
+        <div class="panel"><table class="table rules"><tbody>
+          <tr><td>Width breakpoints (M23.4)</td><td>Agent composer: <b>Wide</b> (&ge; 760 px): one row, tools flush left, <code>Space::Fill</code>, controls flush right. <b>Medium</b> (460–759 px): tools on row 1, controls flush right on row 2. <b>Narrow</b> (&lt; 460 px): tools wrap on row 1, controls wrap flush right on row 2 (never clipped or crushed). Chat composer uses the same rule with a narrower wide breakpoint (&ge; 580 px) because it only has <b>Post</b> / <b>Reply</b>.</td></tr>
+          <tr><td>Cancel button placement</td><td>In the right controls group, left of <b>Send | Steer</b> and <b>Send</b>, height 32 px (<code>H_CONTROL</code>), <code>Btn::Danger</code>. Keeping <b>Send</b> at the far right preserves muscle memory.</td></tr>
+          <tr><td>When Cancel is enabled</td><td>Only when: (1) agent is working (in a turn), (2) no permission prompt is on screen, (3) provider has a tested/active cancel key, and (4) a cancel is not already in flight. Otherwise disabled with a tooltip naming the reason (idle, sleeping, stopped, permission prompt, or untested provider key).</td></tr>
+          <tr><td>Single-press safety (G4)</td><td>The app presses the cancel key <b>once</b> and locks the button to <i>Cancelling…</i>. It never auto-repeats Esc (two Esc in <code>agy</code> open Rewind Conversation). If the turn does not end within the timeout, it shows <i>Cancel did not end the turn</i> and lets the user inspect the terminal before trying again.</td></tr>
+          <tr><td>After cancel (G3, G16, D5)</td><td>The cancelled message is <b>not</b> re-queued automatically (Decision 5 default). The queue pauses with its own <code>after-cancel</code> reason; a <b>Send</b> or <b>Steer</b> by the user lifts that pause, while other queued items wait for <b>Resume queue</b>. The notice offers <b>Send again</b> and <b>Resume queue</b>.</td></tr>
+          <tr><td>Input box check (G4)</td><td>Before allowing the queue to continue after a cancel, the engine checks that the CLI input box is empty (Claude can restore prompt text if Esc arrives right after Enter). If text remains, the notice warns the user and keeps the queue paused.</td></tr>
+        </tbody></table></div>
+
+        <div class="callout info">
+          <span>?</span>
+          <div class="col gap-1">
+            <b>Open questions for the user (before UI code starts)</b>
+            <ol class="q-list">
+              <li><b>"Send again" behaviour:</b> Should clicking <b>Send again</b> put the cancelled message back into the composer box so you can edit it first, or queue and send it immediately? (Recommended: load into the composer box if empty, or queue immediately — tell us which you prefer.)</li>
+              <li><b>Manual cancel key on an untested provider:</b> If you type a custom cancel key (e.g. <code>esc</code>) in Providers settings for an untested CLI (OpenCode, Gemini, Codex, Cursor) and press Save, should that enable the Cancel button right away with an "unverified" tag, or keep Cancel off until a key test passes? (Recommended: enable once you save your own key, marked "custom · unverified".)</li>
+              <li><b>Cancel button label:</b> Keep <b>■ Cancel</b> (with 32 px button height matching Send), or prefer a shorter icon-only button at narrow widths?</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script src="mock.js"></script>
+<script src="composer-m23a.js"></script>
+</body>
+</html>

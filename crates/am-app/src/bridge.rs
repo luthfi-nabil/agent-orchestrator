@@ -105,6 +105,11 @@ pub enum EngineEvent {
         floor: FloorId,
         note: crate::activity::ActivityNote,
     },
+    /// Project workflow file status, open, save, conflict, or save error (M24a).
+    Workflow {
+        floor: FloorId,
+        note: crate::workflow::WorkflowNote,
+    },
     /// Recording and speech settings, models, levels and the meetings of a floor (milestone 10).
     Media(crate::media::MediaEvent),
     Error(String),
@@ -175,6 +180,9 @@ pub trait Backend {
     fn providers(&self) -> Vec<ProviderInfo>;
     /// Bring a floor's tab to the front: a floor opened in the background starts its sessions now.
     fn activate_floor(&mut self, floor: FloorId);
+    /// Start a background-restored floor's sessions now without changing the saved front tab (M24b).
+    #[allow(dead_code)] // Called by M24b Step 2 (m24b-fe2) when moving an unstarted background tab.
+    fn start_floor(&mut self, _floor: FloorId) {}
     /// Drag a tab: the tab at index `from` moves to index `to` (the engine saves the order).
     fn move_floor(&mut self, from: usize, to: usize);
     /// Reopen the tabs the last run left open, in order, front floor first. The engine owns the
@@ -214,12 +222,7 @@ pub trait Backend {
         Default::default()
     }
     /// Save one provider/model value at once; it applies at the next start attempt.
-    fn set_ignore_limit(
-        &mut self,
-        _provider: crate::model::Provider,
-        _model: &str,
-        _ignore: bool,
-    ) {
+    fn set_ignore_limit(&mut self, _provider: crate::model::Provider, _model: &str, _ignore: bool) {
     }
     /// The webhook listener and the port saved for it (machine wide; M8).
     fn listener(&self) -> (crate::automations::Listener, u16) {
@@ -262,6 +265,10 @@ pub trait Backend {
     }
     /// Short label shown in the title bar (for example "demo data").
     fn mode_label(&self) -> Option<&'static str> {
+        None
+    }
+    #[cfg(test)]
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         None
     }
 }

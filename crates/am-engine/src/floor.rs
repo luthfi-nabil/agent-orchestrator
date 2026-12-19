@@ -50,6 +50,8 @@ pub struct Floor {
     pub(crate) qdirty: BTreeSet<String>,
     /// Composer state: attachment copy jobs and Steer holds (milestone 6).
     pub(crate) composer: crate::composer::Composer,
+    /// Pending user turn cancellations and dirty-input guards (M23a).
+    pub(crate) cancels: crate::cancel::Cancels,
     /// Task board and plan board state (milestone 3).
     pub(crate) board: crate::board::BoardState,
     /// The shared chat (milestone 7).
@@ -71,6 +73,12 @@ pub struct Floor {
     pub(crate) activity: crate::activity::Activity,
     /// Recordings and their final pass (milestone 10).
     pub(crate) meetings: crate::meeting::Meetings,
+    /// The meeting assistant of a Realtime recording (milestone 11, `assist.rs`).
+    pub(crate) assist: crate::assist::Assist,
+    /// Non-blocking temp teardown state across ticks (AMN-68, review-m11 S4).
+    pub(crate) teardowns: crate::teardown::Teardowns,
+    /// Project workflow file (`AGENTS.md` / `CLAUDE.md`) scan & dismiss state (M24a).
+    pub(crate) workflow: crate::workflow::WorkflowState,
     pub(crate) tick_n: u64,
     /// When memory and handoff files were last trimmed (`None`: not yet since open).
     pub(crate) last_memory_check: Option<Instant>,
@@ -132,12 +140,14 @@ impl Floor {
         recovery
             .steps
             .extend(crate::recovery::sweep_orphan_copies(&layout, &registry).steps);
+        let login_ttl = cfg.login_cache_ttl;
         let providers = ProviderRegistry::new(cfg.provider_settings.clone());
         let budgets = crate::budget::BudgetState::load(&layout);
         let limits = crate::limits::LimitsState::load(cfg.limits_path.clone());
         let mut breaker = am_core::breaker::BreakerTracker::default();
         breaker.rules = settings.breaker_rules;
         let automations = crate::automations::Automations::open(&layout, &cfg);
+        let workflow = crate::workflow::WorkflowState::new(&project, &cfg);
         let chat = crate::chat::Chat::load(&layout);
         let settings_activity_on = settings.activity_on;
         let mut f = Floor {
@@ -151,7 +161,7 @@ impl Floor {
             terminals,
             index,
             providers,
-            login: Arc::new(LoginCache::new()),
+            login: Arc::new(LoginCache::with_ttl(login_ttl)),
             login_pending: vec![],
             login_tests: vec![],
             brief_tests: vec![],
@@ -159,6 +169,7 @@ impl Floor {
             qdirty: BTreeSet::new(),
             activity: crate::activity::Activity::new(settings_activity_on),
             composer: Default::default(),
+            cancels: Default::default(),
             board: Default::default(),
             chat,
             budgets,
@@ -172,6 +183,9 @@ impl Floor {
             last_view: None,
             automations,
             meetings: Default::default(),
+            assist: Default::default(),
+            teardowns: Default::default(),
+            workflow,
             tick_n: 0,
             last_memory_check: None,
             _lock: Some(lock),
@@ -245,11 +259,13 @@ impl Floor {
         f.chat_warn_reserved();
         f.scan_board();
         f.meetings_open();
+        f.assist_sweep();
         let ids: Vec<String> = f.registry.agents.iter().map(|a| a.id.clone()).collect();
         for id in ids {
             f.ensure_runtime(&id);
             f.qdirty.insert(id);
         }
+        f.scan_workflow(false);
         if start {
             f.start_all();
         }
@@ -290,6 +306,7 @@ impl Floor {
             self.stop_session(id);
             self.qdirty.insert(id.clone());
         }
+        self.drain_teardowns_on_close();
         self.flush_queues();
         self.flush_budgets(true);
         self.flush_fleet(true);
@@ -427,6 +444,7 @@ impl Floor {
                     } else {
                         None
                     },
+                    cancelling: self.cancels.is_pending(&rec.id),
                     record: rec.clone(),
                     state,
                     running,
@@ -460,9 +478,10 @@ impl Floor {
             agents,
             held: self.held.clone(),
             settings: self.settings.clone(),
-            running_temps: self.registry.active_temps().count(),
+            running_temps: self.running_temp_count(),
             chat_unread: self.chat.unread(),
-            meeting: self.meetings.view(),
+            meeting: self.assist_meeting_view(),
+            workflow: self.workflow.status.summary.clone(),
         }
     }
 
@@ -506,6 +525,7 @@ impl Floor {
             }
         }
         self.qdirty.remove(id);
+        self.cancels.remove_agent(id);
         self.index_drop_agent(id);
         self.terminals.lock().unwrap().remove(id);
         self.activity.watched.remove(id);
@@ -611,6 +631,7 @@ impl Floor {
                 Ok(rec) => {
                     self.ensure_runtime(&rec.id);
                     self.start_session(&rec.id, None);
+                    self.scan_workflow(false);
                 }
                 Err(e) => self.fault(
                     "floor.agent_create",
@@ -640,6 +661,16 @@ impl Floor {
             | EngineCommand::VoiceStop
             | EngineCommand::VoiceCancel
             | EngineCommand::MediaTest { .. }) => self.meeting_command(c),
+            // The meeting assistant (milestone 11): `assist.rs` (M11-B04) answers these two.
+            EngineCommand::AssistRestart => self.assist_restart(),
+            EngineCommand::AssistPause { on } => self.assist_pause(on),
+            EngineCommand::AssistMark {
+                meeting,
+                seq,
+                state,
+            } => self.assist_mark(&meeting, seq, state),
+            EngineCommand::AssistClear { meeting } => self.assist_clear(&meeting),
+            EngineCommand::AssistAsk { meeting, text } => self.assist_ask(&meeting, &text),
             EngineCommand::EditAgent { id, patch } => {
                 // A model the user sets in the edit dialog is newer than the default: a restart
                 // keeps it.
@@ -660,11 +691,18 @@ impl Floor {
                         self.save_lead_flag();
                     }
                 }
+                self.scan_workflow(false);
             }
             EngineCommand::ArchiveAgent(id) => {
+                if self.teardowns.is_tearing_down(&id) {
+                    return;
+                }
                 self.stop_session(&id);
                 match self.registry.archive(&self.layout, &id) {
-                    Ok(()) => self.log(EventKind::Archive, Some(&id), json!({})),
+                    Ok(()) => {
+                        self.log(EventKind::Archive, Some(&id), json!({}));
+                        self.scan_workflow(false);
+                    }
                     Err(e) => self.fault(
                         "floor.agent_archive",
                         Some(&id),
@@ -672,12 +710,16 @@ impl Floor {
                     ),
                 }
             }
-            EngineCommand::RemoveAgent(id) => self.remove_agent(&id),
+            EngineCommand::RemoveAgent(id) => {
+                self.remove_agent(&id);
+                self.scan_workflow(false);
+            }
             EngineCommand::RestoreAgent(id) => match self.registry.restore(&self.layout, &id) {
                 Ok(()) => {
                     self.log(EventKind::Restore, Some(&id), json!({}));
                     self.ensure_runtime(&id);
                     self.start_session(&id, None);
+                    self.scan_workflow(false);
                 }
                 Err(e) => self.fault(
                     "floor.agent_restore",
@@ -686,7 +728,11 @@ impl Floor {
                 ),
             },
             EngineCommand::RestartAgent(id) => {
-                if self.registry.get(&id).is_some_and(|r| !r.archived) {
+                if self.assist_owns_agent(&id) {
+                    self.assist_restart();
+                } else if !self.teardowns.is_tearing_down(&id)
+                    && self.registry.get(&id).is_some_and(|r| !r.archived)
+                {
                     self.stop_session(&id);
                     if id == am_core::layout::LEAD_ID {
                         self.apply_lead_defaults();
@@ -697,7 +743,11 @@ impl Floor {
                 }
             }
             EngineCommand::StartFreshAgent(id) => {
-                if self.registry.get(&id).is_some_and(|r| !r.archived) {
+                if self.assist_owns_agent(&id) {
+                    self.assist_restart();
+                } else if !self.teardowns.is_tearing_down(&id)
+                    && self.registry.get(&id).is_some_and(|r| !r.archived)
+                {
                     self.stop_session(&id);
                     // Without the delete the next start would resume the same session.
                     if !self.forget_session(&id) {
@@ -715,7 +765,11 @@ impl Floor {
                     self.start_session(&id, None);
                 }
             }
-            EngineCommand::ClearAgent(id) => self.clear_agent(&id),
+            EngineCommand::ClearAgent(id) => {
+                if !self.teardowns.is_tearing_down(&id) {
+                    self.clear_agent(&id);
+                }
+            }
             EngineCommand::ReadMemory(id) => {
                 if self.registry.get(&id).is_some() {
                     self.emit_memory(&id);
@@ -991,14 +1045,23 @@ impl Floor {
             EngineCommand::ResendAnswer { card, index } => self.resend_answer(&card, index),
             EngineCommand::QueuePause(agent) => self.queue_pause(&agent),
             EngineCommand::QueueSteer { agent, text } => self.queue_steer(&agent, &text),
+            EngineCommand::CancelTurn(agent) => self.cancel_turn(&agent),
+            EngineCommand::ResendCancelled { agent, item } => self.resend_cancelled(&agent, &item),
             EngineCommand::PromptHistoryLoad(target) => self.prompt_history_load(&target),
             EngineCommand::QueueResume(agent) => self.queue_resume(&agent),
             EngineCommand::QueueRetry { agent, item } => self.queue_retry(&agent, &item),
             EngineCommand::Guard(cmd) => self.handle_guard(cmd),
+            EngineCommand::WorkflowStatus => self.scan_workflow(true),
+            EngineCommand::WorkflowDismissFlag { dismissed } => {
+                self.workflow_dismiss_flag(dismissed)
+            }
+            EngineCommand::WorkflowOpen { target } => self.workflow_open(target),
+            EngineCommand::WorkflowSave(req) => self.workflow_save(*req),
             EngineCommand::Refresh => {
                 for id in self.rts.keys().cloned().collect::<Vec<_>>() {
                     self.qdirty.insert(id);
                 }
+                self.scan_workflow(true);
                 self.emit_board();
                 self.emit_view(true);
                 self.emit_guard(true);
@@ -1061,11 +1124,14 @@ impl Floor {
         self.poll_login();
         self.poll_brief_tests();
         self.poll_copies();
+        self.teardown_tick();
         self.chat_sweep();
         self.meetings_tick();
+        self.assist_tick();
         let ids: Vec<String> = self.rts.keys().cloned().collect();
         for id in &ids {
             self.update_runtime(id);
+            self.cancel_tick(id);
             self.advance_clear(id);
         }
         if self
@@ -1080,6 +1146,9 @@ impl Floor {
                 .map(|a| a.id.clone())
                 .collect::<Vec<_>>()
             {
+                if self.teardowns.is_tearing_down(&id) {
+                    continue;
+                }
                 // An agent that is writing is left alone; the next check trims (M4-R5).
                 if self
                     .rts
@@ -1105,7 +1174,11 @@ impl Floor {
         }
         self.tick_automations();
         self.emit_automations(false);
+        self.tick_workflow();
         for id in &ids {
+            if self.teardowns.is_tearing_down(id) {
+                continue;
+            }
             self.try_deliver(id);
             self.composer_note_hold(id);
         }
@@ -1134,6 +1207,10 @@ impl Floor {
     }
 
     pub(crate) fn running_temp_count(&self) -> usize {
-        self.registry.active_temps().count()
+        // The meeting assistant (milestone 11) and temps currently tearing down do not hold slots.
+        self.registry
+            .active_temps()
+            .filter(|a| !a.is_assist() && !self.teardowns.is_tearing_down(&a.id))
+            .count()
     }
 }

@@ -459,7 +459,12 @@ mod tests {
         assert!(ids.len() >= 10);
         for id in ids {
             r.open(&id);
-            for tab in [MTab::Summary, MTab::Transcript, MTab::Notes] {
+            for tab in [
+                MTab::Summary,
+                MTab::Transcript,
+                MTab::Notes,
+                MTab::Suggestions,
+            ] {
                 let _ = r.app.update_media(MediaMsg::Tab(tab));
                 let _ = crate::screens::meeting::view(&r.app);
             }
@@ -483,6 +488,124 @@ mod tests {
         d.wait = Some(Wait::Paused);
         r.app.media.detail = Some(d);
         let _ = crate::screens::meeting::view(&r.app);
+    }
+
+    // ---- M11-F06: past Realtime meetings (F19.5b) ----
+
+    #[test]
+    fn a_past_realtime_meeting_has_a_suggestions_tab_with_every_suggestion() {
+        let mut r = Rig::new();
+        r.open("standup");
+        let d = r.detail();
+        assert_eq!(
+            d.tabs(),
+            vec![
+                MTab::Summary,
+                MTab::Transcript,
+                MTab::Notes,
+                MTab::Suggestions
+            ]
+        );
+        assert_eq!(d.suggestions.len(), 5, "dismissed ones are listed too");
+        assert!(d.suggestions.iter().any(|s| s.dismissed));
+        assert!(d.topic.is_some());
+        r.go(MediaMsg::Tab(MTab::Suggestions));
+        let _ = crate::screens::meeting::view(&r.app);
+    }
+
+    #[test]
+    fn a_meeting_after_finished_has_no_suggestions_tab() {
+        let mut r = Rig::new();
+        r.open("weekly");
+        assert!(!r.detail().tabs().contains(&MTab::Suggestions));
+        assert!(r.detail().pinned().is_empty());
+    }
+
+    #[test]
+    fn a_realtime_meeting_without_suggestions_still_has_the_tab() {
+        let mut r = Rig::new();
+        r.open("weekly");
+        let mut d = r.detail().clone();
+        d.realtime = true;
+        assert!(d.tabs().contains(&MTab::Suggestions));
+        r.app.media.page.tab = MTab::Suggestions;
+        r.app.media.detail = Some(d);
+        let _ = crate::screens::meeting::view(&r.app);
+    }
+
+    #[test]
+    fn no_suggestions_tab_while_the_meeting_is_still_recording() {
+        let mut r = Rig::new();
+        r.open("standup");
+        let mut d = r.detail().clone();
+        d.row.state = MeetingState::Recording;
+        assert!(!d.has_suggestions_tab());
+    }
+
+    #[test]
+    fn the_pinned_suggestions_are_kept_in_the_summary() {
+        let mut r = Rig::new();
+        r.open("standup");
+        let d = r.detail();
+        let pinned: Vec<u32> = d.pinned().iter().map(|s| s.seq).collect();
+        assert_eq!(pinned, vec![2, 3]);
+        assert!(d.suggestions.iter().all(|s| !(s.pinned && s.dismissed)));
+        // The summary draws the panel for it and for a Realtime meeting with nothing pinned.
+        let _ = crate::screens::meeting::view(&r.app);
+        let mut d = d.clone();
+        for s in &mut d.suggestions {
+            s.pinned = false;
+        }
+        assert!(d.pinned().is_empty() && d.realtime);
+        r.app.media.detail = Some(d);
+        let _ = crate::screens::meeting::view(&r.app);
+    }
+
+    #[test]
+    fn show_in_the_transcript_jumps_to_the_line_at_that_time() {
+        let mut r = Rig::new();
+        r.open("standup");
+        let s = r.detail().suggestions[0].clone();
+        r.go(MediaMsg::Tab(MTab::Suggestions));
+        r.go(MediaMsg::JumpTo(s.jump));
+        assert_eq!(r.app.media.page.tab, MTab::Transcript);
+        let d = r.detail();
+        assert_eq!(r.app.media.page.hit, line_at(&d.lines, s.jump));
+        assert!(r.app.media.page.hit.is_some());
+        let _ = crate::screens::meeting::view(&r.app);
+    }
+
+    #[test]
+    fn a_suggestion_with_card_keys_is_cut_into_text_and_links() {
+        let mut r = Rig::new();
+        r.open("standup");
+        let s = &r.detail().suggestions[0];
+        let p = crate::assist::pieces(&s.text, &s.cards);
+        assert!(p.contains(&crate::assist::Piece::Card("INV-12".into())));
+        let (mark, name) = crate::assist::kind_words(s.kind);
+        assert_eq!((mark, name), ("i", "From the floor"));
+    }
+
+    #[test]
+    fn the_assistant_row_carries_the_duty_mark() {
+        let mut a = crate::fake::agent(
+            "assist",
+            "Meeting assistant",
+            "assist",
+            crate::model::AgentKind::Temp,
+            crate::model::Provider::ClaudeCode,
+            "claude-sonnet-5-5",
+            "D:/x",
+        );
+        assert!(!a.assist);
+        a.assist = true;
+        let (mut app, _) = App::new(Box::new(FakeBackend::new()));
+        let _ = app.update(Message::Tick);
+        let b = crate::screens::floor::assist_badge(&app.t, &a);
+        assert!(b.is_some());
+        a.assist = false;
+        assert!(crate::screens::floor::assist_badge(&app.t, &a).is_none());
+        assert_eq!(crate::assist::DUTY_WORDS, "meeting assistant");
     }
 
     #[test]

@@ -1,0 +1,232 @@
+﻿{
+    "voices":  {
+                   "you":  "Microsoft Zira Desktop",
+                   "others":  "Microsoft David Desktop"
+               },
+    "events":  [
+                   {
+                       "t":  150,
+                       "do":  "chat_done",
+                       "text":  "The staging deploy script is finished and verified on the staging server."
+                   },
+                   {
+                       "t":  300,
+                       "do":  "board_done",
+                       "card":  "AMN-14"
+                   }
+               ],
+    "seconds":  554,
+    "name":  "en",
+    "sentences":  [
+                      {
+                          "id":  1,
+                          "who":  "others",
+                          "kind":  "filler",
+                          "card":  "",
+                          "text":  "Hello everyone, thanks for joining the weekly planning call.",
+                          "start":  6,
+                          "end":  10.39,
+                          "n":  1
+                      },
+                      {
+                          "id":  2,
+                          "who":  "you",
+                          "kind":  "filler",
+                          "card":  "",
+                          "text":  "Hi, can everybody hear me properly?",
+                          "start":  20.39,
+                          "end":  23.76,
+                          "n":  2
+                      },
+                      {
+                          "id":  3,
+                          "who":  "others",
+                          "kind":  "card",
+                          "card":  "AMN-1",
+                          "text":  "Before we continue, I think we still need to check the login page.",
+                          "start":  47.76,
+                          "end":  52.6,
+                          "n":  3
+                      },
+                      {
+                          "id":  4,
+                          "who":  "you",
+                          "kind":  "filler",
+                          "card":  "",
+                          "text":  "Let me share the agenda for today.",
+                          "start":  74.6,
+                          "end":  77.16,
+                          "n":  4
+                      },
+                      {
+                          "id":  5,
+                          "who":  "others",
+                          "kind":  "card",
+                          "card":  "AMN-2",
+                          "text":  "Somebody should make sure the dark mode toggle works on mobile as well.",
+                          "start":  103.16,
+                          "end":  107.63,
+                          "n":  5
+                      },
+                      {
+                          "id":  6,
+                          "who":  "you",
+                          "kind":  "card",
+                          "card":  "AMN-3",
+                          "text":  "We should probably test the CSV export with a large file.",
+                          "start":  127.63,
+                          "end":  131.97,
+                          "n":  6
+                      },
+                      {
+                          "id":  7,
+                          "who":  "others",
+                          "kind":  "filler",
+                          "card":  "",
+                          "text":  "The weather is really nice today, by the way.",
+                          "start":  149.97,
+                          "end":  153.38,
+                          "n":  7
+                      },
+                      {
+                          "id":  8,
+                          "who":  "you",
+                          "kind":  "who",
+                          "card":  "AMN-11",
+                          "text":  "Who is working on the onboarding tour right now?",
+                          "start":  181.38,
+                          "end":  184.46,
+                          "n":  8
+                      },
+                      {
+                          "id":  9,
+                          "who":  "others",
+                          "kind":  "card",
+                          "card":  "AMN-4",
+                          "text":  "Let us review the password reset email again, maybe the wording is wrong.",
+                          "start":  206.46,
+                          "end":  211.8,
+                          "n":  9
+                      },
+                      {
+                          "id":  10,
+                          "who":  "you",
+                          "kind":  "card",
+                          "card":  "AMN-5",
+                          "text":  "I am worried that the search filters are not finished yet.",
+                          "start":  237.8,
+                          "end":  241.48,
+                          "n":  10
+                      },
+                      {
+                          "id":  11,
+                          "who":  "others",
+                          "kind":  "filler",
+                          "card":  "",
+                          "text":  "Okay, let us take a short break and get some coffee.",
+                          "start":  261.48,
+                          "end":  265.56,
+                          "n":  11
+                      },
+                      {
+                          "id":  12,
+                          "who":  "you",
+                          "kind":  "card",
+                          "card":  "AMN-6",
+                          "text":  "Can someone verify the notification settings before the release?",
+                          "start":  295.56,
+                          "end":  299.84,
+                          "n":  12
+                      },
+                      {
+                          "id":  13,
+                          "who":  "others",
+                          "kind":  "card",
+                          "card":  "AMN-7",
+                          "text":  "We still need to start on the invoice PDF generator.",
+                          "start":  323.84,
+                          "end":  327.73,
+                          "n":  13
+                      },
+                      {
+                          "id":  14,
+                          "who":  "you",
+                          "kind":  "chat",
+                          "card":  "",
+                          "text":  "Did anyone finish the staging deploy script?",
+                          "start":  349.73,
+                          "end":  353.04,
+                          "n":  14
+                      },
+                      {
+                          "id":  15,
+                          "who":  "others",
+                          "kind":  "card",
+                          "card":  "AMN-8",
+                          "text":  "I think the avatar upload still needs some work.",
+                          "start":  381.04,
+                          "end":  384.5,
+                          "n":  15
+                      },
+                      {
+                          "id":  16,
+                          "who":  "you",
+                          "kind":  "filler",
+                          "card":  "",
+                          "text":  "I will send the meeting notes after this call.",
+                          "start":  402.5,
+                          "end":  405.54,
+                          "n":  16
+                      },
+                      {
+                          "id":  17,
+                          "who":  "others",
+                          "kind":  "card",
+                          "card":  "AMN-9",
+                          "text":  "Let us check whether rate limiting is implemented already.",
+                          "start":  429.54,
+                          "end":  433.34,
+                          "n":  17
+                      },
+                      {
+                          "id":  18,
+                          "who":  "you",
+                          "kind":  "change",
+                          "card":  "AMN-14",
+                          "text":  "What is the status of the billing webhooks?",
+                          "start":  459.34,
+                          "end":  462.28,
+                          "n":  18
+                      },
+                      {
+                          "id":  19,
+                          "who":  "others",
+                          "kind":  "card",
+                          "card":  "AMN-10",
+                          "text":  "Someone has to look at the database backup job, I am not sure it exists.",
+                          "start":  484.28,
+                          "end":  489.61,
+                          "n":  19
+                      },
+                      {
+                          "id":  20,
+                          "who":  "you",
+                          "kind":  "warn",
+                          "card":  "AMN-12",
+                          "text":  "So we can ship the audit log viewer on Friday, right?",
+                          "start":  517.61,
+                          "end":  521.82,
+                          "n":  20
+                      },
+                      {
+                          "id":  21,
+                          "who":  "others",
+                          "kind":  "filler",
+                          "card":  "",
+                          "text":  "That is all for the agenda, thank you everyone.",
+                          "start":  541.82,
+                          "end":  545.52,
+                          "n":  21
+                      }
+                  ]
+}

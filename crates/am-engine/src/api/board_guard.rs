@@ -42,7 +42,12 @@ pub struct PlanView {
 // ---- guardrails (milestone 5) ---------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
-#[serde(tag = "type", content = "data", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum GuardCommand {
     Period(am_core::budget::BudgetPeriod),
     FloorLimit(u64),

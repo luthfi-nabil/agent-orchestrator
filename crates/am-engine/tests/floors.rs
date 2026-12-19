@@ -438,3 +438,96 @@ fn a_tab_change_keeps_secret_names_and_approval_written_by_the_floor() {
         "the engine's own keys are still written"
     );
 }
+
+#[test]
+fn start_floor_starts_background_floor_without_changing_saved_active_tab() {
+    let app = tmp("m24b-start").join("app.json");
+    let (pa, pb, pc, pd) = (
+        named_project("sfa"),
+        named_project("sfb"),
+        named_project("sfc"),
+        named_project("sfd"),
+    );
+    {
+        let mut r = Rig::new(&app);
+        let fa = r.e.open_folder(&pa).unwrap();
+        let fb = r.e.open_folder(&pb).unwrap();
+        let fc = r.e.open_folder(&pc).unwrap();
+        let fd = r.e.open_folder(&pd).unwrap();
+        r.e.activate(&fa);
+        r.wait("all initial views", |r| {
+            r.has_view(&fa) && r.has_view(&fb) && r.has_view(&fc) && r.has_view(&fd)
+        });
+        r.e.shutdown();
+    }
+
+    let mut cfg = floor_cfg();
+    cfg.tick = Duration::from_secs(2);
+    let (e, rx) = Engine::start_with_state(cfg, app.clone()).unwrap();
+    let mut r = Rig {
+        e,
+        rx,
+        events: vec![],
+    };
+    let back = r.e.restore_tabs();
+    assert_eq!(back.len(), 4);
+    assert!(back.iter().all(|b| b.floor.is_ok()));
+
+    let tabs = r.e.floors();
+    let fa = tabs[0].floor.clone();
+    let fd = tabs[3].floor.clone();
+    assert_eq!(r.e.active_floor().as_deref(), Some(fa.as_str()));
+
+    // Start the 4th (background-restored) floor as if moved to its own window, plus idempotent
+    // repeat and unknown floor id checks.
+    r.e.start_floor(&fd);
+    r.e.start_floor(&fd);
+    r.e.start_floor("unknown-floor");
+
+    r.wait("active and started background floor running", |r| {
+        r.running(&fa, "lead") && r.running(&fd, "lead")
+    });
+
+    assert_eq!(r.e.active_floor().as_deref(), Some(fa.as_str()));
+    let saved = AppState::load(&app).unwrap();
+    assert!(am_core::appstate::same_folder(
+        saved.active.as_deref().unwrap(),
+        &std::fs::canonicalize(&pa).unwrap().to_string_lossy()
+    ));
+    r.e.shutdown();
+}
+
+#[test]
+fn tab_store_save_preserves_moved_windows() {
+    use am_core::appstate::MovedWinPlace;
+    let app = tmp("m24b-mw").join("app.json");
+    let (pa, pb) = (named_project("mwa"), named_project("mwb"));
+    let r = Rig::new(&app);
+    let fa = r.e.open_folder(&pa).unwrap();
+    let fb = r.e.open_folder(&pb).unwrap();
+
+    let expected = MovedWinPlace {
+        w: 980.0,
+        h: 720.0,
+        x: Some(40.0),
+        y: Some(50.0),
+        maximized: false,
+    };
+    {
+        let _g = am_core::appstate::lock_app_json();
+        let mut st = AppState::load(&app).unwrap();
+        st.set_moved_window(&pa.to_string_lossy(), expected);
+        st.save(&app).unwrap();
+    }
+
+    r.e.activate(&fa);
+    r.e.move_floor(1, 0).unwrap();
+    r.e.close_floor(&fb).unwrap();
+
+    let after = AppState::load(&app).unwrap();
+    assert_eq!(
+        after.moved_window_for(&pa.to_string_lossy()),
+        Some(expected)
+    );
+    assert_eq!(after.tabs.len(), 1);
+}

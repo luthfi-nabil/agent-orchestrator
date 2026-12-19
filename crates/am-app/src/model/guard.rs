@@ -35,6 +35,7 @@ pub enum PauseReason {
     DeliveryFailed,
     Constrain,
     User,
+    Cancelled,
 }
 
 impl PauseReason {
@@ -47,6 +48,7 @@ impl PauseReason {
             "delivery-failed" => Self::DeliveryFailed,
             "constrain" => Self::Constrain,
             "user" => Self::User,
+            "cancelled" => Self::Cancelled,
             _ => return None,
         })
     }
@@ -59,6 +61,7 @@ impl PauseReason {
             Self::DeliveryFailed => "delivery failed",
             Self::Constrain => "constrain",
             Self::User => "by you",
+            Self::Cancelled => "cancelled",
         }
     }
 
@@ -71,6 +74,7 @@ impl PauseReason {
             Self::DeliveryFailed => "paused · delivery failed",
             Self::Constrain => "constrained",
             Self::User => "paused · by you",
+            Self::Cancelled => "paused · cancelled",
         }
     }
 }

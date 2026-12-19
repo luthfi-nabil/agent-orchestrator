@@ -193,9 +193,12 @@ impl Backend for DynBackend {
     }
 }
 
-/// The backend of a build without a speech engine: every load says so.
+/// The backend of a build without a speech engine: every load says so. Only built without the
+/// `whisper` feature (with it, `default_backend` makes the real one and this is never used).
+#[cfg(not(feature = "whisper"))]
 struct NoEngine;
 
+#[cfg(not(feature = "whisper"))]
 impl Backend for NoEngine {
     fn load(&mut self, _req: &LoadRequest) -> am_media::Result<LoadInfo> {
         Err(MediaError::Speech(

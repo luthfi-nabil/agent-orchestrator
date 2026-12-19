@@ -180,6 +180,7 @@ mod tests {
             command: None,
             allow_api_keys: false,
             skip_permissions: ov,
+            duty: String::new(),
             created_at: String::new(),
         }
     }

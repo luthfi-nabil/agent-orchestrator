@@ -445,10 +445,7 @@ mod tests {
             effective_models_with_live("opencode", &custom, &live),
             vec!["my/custom".to_owned()]
         );
-        assert_eq!(
-            effective_models_with_live("opencode", &[], &live),
-            live
-        );
+        assert_eq!(effective_models_with_live("opencode", &[], &live), live);
         assert_eq!(
             effective_models_with_live("opencode", &[], &[]),
             vec!["provider default".to_owned()]

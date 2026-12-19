@@ -276,7 +276,11 @@ pub fn view<'a>(app: &'a App, id: &'a str) -> Element<'a, Message> {
     .style(move |_| fill(t.bg_surface));
 
     let body: Element<'a, Message> = match app.detail_tab {
-        DetailTab::Terminal if super::popout::is_popped(app, &a.id) => {
+        DetailTab::Terminal
+            if app
+                .active_floor_id()
+                .is_some_and(|fid| super::popout::is_popped(app, fid, &a.id)) =>
+        {
             super::popout::popped_panel(app, a)
         }
         DetailTab::Terminal => {

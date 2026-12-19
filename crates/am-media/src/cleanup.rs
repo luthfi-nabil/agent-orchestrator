@@ -40,7 +40,9 @@ pub fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn normalized(text: &str) -> String {
+/// The words of a text as one lower case line: two sentences that differ only in case or
+/// punctuation are equal.
+pub fn normalized(text: &str) -> String {
     words(text).join(" ")
 }
 

@@ -570,6 +570,189 @@ fn notes_panel<'a>(t: &Tokens, d: &'a MediaData) -> El<'a> {
     )
 }
 
+/// The "Meeting assistant" group (plan-m11.md 2.10; mockup `media-settings.html`). No turn cap, no
+/// budget and no cost setting exists, by decision (F19.6b).
+fn assist_panel<'a>(t: &Tokens, app: &'a App) -> El<'a> {
+    use crate::assist::*;
+    let a = &app.media.data.settings.assist;
+    let orch = orchestrator_of(app.floor.as_ref());
+    let opts = app.assistant_options();
+    let labels: Vec<String> = opts.iter().map(|o| o.label.clone()).collect();
+    let cur = current_label(&opts, a.assistant, saved_pick(a).as_ref());
+    let target = resolve(a.assistant, saved_pick(a).as_ref(), orch.as_ref());
+    let assistant = column![
+        picker(t, labels, cur, |l| m(MediaMsg::AssistAssistant(l))),
+        label(provider_line(target.as_ref()), TS_XS, t.text_faint),
+    ]
+    .spacing(SP_1);
+    let bopts = backup_options(
+        &app.providers,
+        a.backup_provider
+            .as_deref()
+            .map(|p| (p, a.backup_model.as_deref().unwrap_or(""))),
+    );
+    let bcur = match &a.backup_provider {
+        Some(p) => current_label(
+            &bopts,
+            AssistantMode::Pick,
+            Some(&(p.clone(), a.backup_model.clone().unwrap_or_default())),
+        ),
+        None => NO_BACKUP_LABEL.to_owned(),
+    };
+    let backup = column![
+        picker(
+            t,
+            bopts.iter().map(|o| o.label.clone()).collect(),
+            bcur,
+            |l| m(MediaMsg::AssistBackup(l))
+        ),
+        label(
+            "Takes over once when the assistant stops at its provider's usage limit.",
+            TS_XS,
+            t.text_faint
+        ),
+    ]
+    .spacing(SP_1);
+    let kind = |k: SuggestionKind, word: &'static str| -> El<'a> {
+        switch_row(t, a.shows(k), word, move |on| MediaMsg::AssistKind(k, on))
+    };
+    let kinds = column![
+        kind(
+            SuggestionKind::Info,
+            "Info: a fact from the board that answers what was said"
+        ),
+        kind(SuggestionKind::Suggest, "Suggest: something to say or ask"),
+        kind(
+            SuggestionKind::Warn,
+            "Warn: what was said does not match the board"
+        ),
+        kind(SuggestionKind::Action, "Action: a follow-up for the notes"),
+    ]
+    .spacing(SP_1);
+    group(
+        t,
+        "Meeting assistant",
+        "Realtime meetings",
+        vec![
+            setting(
+                t,
+                "At the start of a recording, propose",
+                Some("The last choice in the start dialog is remembered."),
+                false,
+                seg(
+                    t,
+                    vec![
+                        ("After finished", Assist::After),
+                        ("Realtime", Assist::Realtime),
+                    ],
+                    a.propose,
+                    MediaMsg::AssistPropose,
+                ),
+            ),
+            setting(
+                t,
+                "Assistant",
+                Some("Default of the start dialog. The text of the meeting goes to its provider."),
+                false,
+                assistant,
+            ),
+            setting(t, "Backup assistant", None, false, backup),
+            setting(
+                t,
+                "Pace",
+                Some("How often the assistant reads along."),
+                false,
+                seg(
+                    t,
+                    vec![
+                        ("Fast: at every pause", AssistPace::Fast),
+                        ("Calm: once a minute", AssistPace::Calm),
+                    ],
+                    a.pace,
+                    MediaMsg::AssistPace,
+                ),
+            ),
+            setting(
+                t,
+                "Kinds shown",
+                Some("Answers to your questions are always shown."),
+                false,
+                kinds,
+            ),
+            setting(
+                t,
+                "Hide the suggestions window from screen sharing and recordings",
+                Some("Off by default: the window can be seen when you share your screen."),
+                false,
+                switch_row(
+                    t,
+                    a.hide_overlay_from_capture,
+                    if a.hide_overlay_from_capture {
+                        "On"
+                    } else {
+                        "Off"
+                    },
+                    MediaMsg::AssistHideOverlay,
+                ),
+            ),
+            setting(
+                t,
+                "Hide the whole Agent Monitor window while a Realtime meeting runs",
+                Some(if app.app_capture_refused() {
+                    "⚠ Windows refused: this window can still be seen when you share your screen."
+                } else {
+                    "Also the terminal window. Put back when the meeting ends."
+                }),
+                false,
+                switch_row(
+                    t,
+                    a.hide_app_from_capture,
+                    if a.hide_app_from_capture { "On" } else { "Off" },
+                    MediaMsg::AssistHideApp,
+                ),
+            ),
+            setting(
+                t,
+                "Suggestions window: see-through level",
+                Some("40 to 100 %. Text stays solid."),
+                false,
+                stepper(t, a.overlay_opacity as u8, "%", MediaMsg::AssistOpacity),
+            ),
+            setting(
+                t,
+                "Suggestions window: how many it shows",
+                Some("1 to 8."),
+                false,
+                stepper(t, a.overlay_rows as u8, "suggestions", MediaMsg::AssistRows),
+            ),
+            setting(
+                t,
+                "Suggestions window: also show the last line of live text",
+                None,
+                false,
+                switch_row(
+                    t,
+                    a.overlay_live_line,
+                    if a.overlay_live_line { "On" } else { "Off" },
+                    MediaMsg::AssistLiveLine,
+                ),
+            ),
+            setting(
+                t,
+                "Suggestions window: open by itself when a Realtime recording starts",
+                None,
+                false,
+                switch_row(
+                    t,
+                    a.overlay_auto_open,
+                    if a.overlay_auto_open { "On" } else { "Off" },
+                    MediaMsg::AssistAutoOpen,
+                ),
+            ),
+        ],
+    )
+}
+
 fn key_field<'a>(t: &Tokens, app: &'a App) -> El<'a> {
     let ui = &app.media.ui;
     let (bg, line) = (
@@ -748,6 +931,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         video_panel(&t, d),
         sound_panel(&t, d),
         notes_panel(&t, d),
+        assist_panel(&t, app),
         voice_panel(&t, app),
         storage_panel(&t, d),
         row![

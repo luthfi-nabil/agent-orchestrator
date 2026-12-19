@@ -1,0 +1,303 @@
+/* =====================================================================
+   M23a mockups (AMN-72): composer responsive width + Cancel button +
+   Providers cancel key + folder tab working/idle mark.
+   Loaded after styles.css and m10.css.
+   Uses existing theme.rs / styles.css tokens only; Iced-friendly flat
+   surfaces, 1 px borders, no gradients or shadows.
+   ===================================================================== */
+
+/* ---------- M23a composer grip & responsive toolbar (M23.4) ---------- */
+.cmp-grip {
+  display: flex; align-items: center; justify-content: center;
+  height: 10px; width: 100%; cursor: ns-resize; flex: none;
+}
+.cmp-grip::after {
+  content: ""; width: 36px; height: 3px; border-radius: 2px;
+  background: var(--border-strong);
+}
+.cmp-grip:hover::after { background: var(--accent); }
+
+/* Outer toolbar chooses layout by pane width (Iced 0.14: no Fill spacer inside .wrap()) */
+.m23-bar {
+  display: flex; align-items: center; gap: var(--sp-2); min-height: 32px;
+}
+.m23-bar .m23-tools {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); min-width: 0;
+}
+.m23-bar .m23-controls {
+  display: flex; align-items: center; gap: var(--sp-2); flex: none;
+}
+/* Wide: tools flush left, controls flush right on one row, no empty gap */
+.m23-bar.w-wide {
+  flex-direction: row; justify-content: space-between; flex-wrap: nowrap;
+}
+.m23-bar.w-wide .m23-tools { flex: 1 1 auto; }
+/* Medium: tools full width on row 1, controls right-aligned on row 2 */
+.m23-bar.w-med {
+  flex-direction: column; align-items: stretch; gap: var(--sp-2);
+}
+.m23-bar.w-med .m23-controls { justify-content: flex-end; }
+/* Narrow: tools wrap cleanly on row 1; controls wrap if needed, never clipped or overlapping */
+.m23-bar.w-narrow {
+  flex-direction: column; align-items: stretch; gap: var(--sp-2);
+}
+.m23-bar.w-narrow .m23-controls {
+  flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2);
+}
+
+/* Broken-today comparison (for M23.4 before/after reference only) */
+.m23-bar.w-broken {
+  flex-direction: row; flex-wrap: wrap; justify-content: flex-start; align-items: flex-end; gap: var(--sp-2);
+}
+.m23-bar.w-broken .m23-tools { flex: 0 1 auto; }
+.m23-bar.w-broken .m23-controls { flex: 0 0 auto; }
+
+.m23-effect {
+  font-size: var(--ts-sm); color: var(--text-muted); line-height: 1.35;
+}
+.m23-effect b { color: var(--text); font-weight: var(--fw-semibold); }
+.cmp.steer .m23-effect b { color: var(--steer); }
+
+/* History button matches screens/composer.rs */
+.cmp-add.on {
+  background: var(--bg-selected); color: var(--text); border-color: var(--border);
+}
+
+/* Voice pill matches screens/composer.rs::mic */
+.m23-voice { display: inline-flex; align-items: center; gap: var(--sp-2); flex: none; }
+.m23-ptt { font-size: var(--ts-xs); color: var(--text-faint); white-space: nowrap; }
+
+/* Send button fixed 100 px width to match screens/composer.rs:422 & chat.rs:1258 */
+.m23-send { width: 100px; flex: none; }
+
+/* ---------- Cancel button (M23.7) ---------- */
+.m23-cancel {
+  height: var(--h-control); padding: 0 var(--sp-3);
+  border-radius: var(--r-md); border: 1px solid var(--border-strong);
+  background: var(--bg-raised); color: var(--danger);
+  font: inherit; font-size: var(--ts-sm); font-weight: var(--fw-semibold);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  cursor: pointer; white-space: nowrap; flex: none;
+}
+.m23-cancel:hover { border-color: var(--danger); background: var(--danger-weak); }
+.m23-cancel:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.m23-cancel.busy {
+  color: var(--warn); border-color: var(--warn); background: var(--state-paused-weak);
+  cursor: default;
+}
+.m23-cancel.disabled,
+.m23-cancel[disabled] {
+  opacity: .45; cursor: not-allowed;
+}
+.m23-cancel.disabled:hover,
+.m23-cancel[disabled]:hover {
+  border-color: var(--border-strong); background: var(--bg-raised);
+}
+/* Wrapper keeps hover tooltip working when button is disabled */
+.tip-wrap { position: relative; display: inline-flex; flex: none; }
+.tip-box {
+  display: none; position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 30;
+  max-width: 280px; width: max-content; padding: 4px 8px;
+  background: var(--bg-raised); color: var(--text); border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm); font-size: var(--ts-xs); font-weight: var(--fw-regular);
+  line-height: 1.35; white-space: normal; pointer-events: none;
+}
+.tip-wrap:hover .tip-box,
+.tip-wrap.show-tip .tip-box { display: block; }
+.tip-wrap.tip-below .tip-box { bottom: auto; top: calc(100% + 6px); left: 0; right: auto; }
+.tip-wrap.tip-static .tip-box { display: block; position: static; margin-top: 6px; }
+
+/* Post-cancel notice variants (under the composer box) */
+.cmp-line.cancel-ok { color: var(--warn); }
+.cmp-line .quote {
+  font-family: var(--font-mono); font-size: var(--ts-xs); color: var(--text-muted);
+  background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--r-sm);
+  padding: 0 6px; max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: inline-block; vertical-align: bottom;
+}
+.cmp-line.wrap-acts { flex-wrap: wrap; align-items: center; }
+
+/* Sleeping badge (for disabled Cancel preview) */
+.badge.state-sleeping { color: var(--text-muted); background: var(--bg-raised); border: 1px dashed var(--border-strong); }
+
+/* ---------- Width demo frames ---------- */
+.w-stage { display: flex; flex-direction: column; gap: var(--sp-4); }
+.w-bar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4); background: var(--bg-surface);
+  border: 1px solid var(--border); border-radius: var(--r-lg);
+}
+.w-slider { width: 220px; accent-color: var(--accent); }
+.w-pane {
+  border: 1px solid var(--border-strong); border-radius: var(--r-lg);
+  overflow: hidden; background: var(--bg-surface);
+  display: flex; flex-direction: column; max-width: 100%;
+}
+.w-pane-head {
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: 6px var(--sp-3); background: var(--bg-app); border-bottom: 1px solid var(--border);
+  font-size: var(--ts-xs); color: var(--text-muted);
+}
+.w-pane-head b { color: var(--text); }
+.w-grid { display: flex; flex-wrap: wrap; gap: var(--sp-4); align-items: flex-start; }
+
+/* Chat target strip (matches screens/chat.rs above the composer) */
+.chat-to {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  font-size: var(--ts-xs); color: var(--text-muted);
+}
+.chat-chip {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px;
+  border-radius: var(--r-pill); border: 1px solid var(--accent); background: var(--accent-weak);
+  color: var(--text); font-size: var(--ts-xs); font-weight: var(--fw-semibold);
+}
+
+/* Popout window frame (matches screens/popout.rs) */
+.popout-win {
+  border: 1px solid var(--border-strong); border-radius: var(--r-lg); overflow: hidden;
+  background: var(--bg-app); display: flex; flex-direction: column; max-width: 100%;
+}
+.popout-title {
+  display: flex; align-items: center; gap: var(--sp-2); height: 30px; padding: 0 var(--sp-3);
+  background: var(--bg-app); border-bottom: 1px solid var(--border);
+  font-size: var(--ts-xs); color: var(--text-muted);
+}
+.popout-win .terminal { height: 112px; flex: none; }
+
+/* ---------- Providers settings Cancel key section ---------- */
+.pv-split { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
+@media (max-width: 960px) { .pv-split { grid-template-columns: 1fr; } }
+.pv-list { display: flex; flex-direction: column; }
+.pv-row {
+  display: flex; align-items: center; gap: var(--sp-2); padding: 8px var(--sp-3);
+  border-bottom: 1px solid var(--border); cursor: pointer; font-size: var(--ts-sm);
+}
+.pv-row:last-child { border-bottom: 0; }
+.pv-row:hover { background: var(--bg-raised); }
+.pv-row.selected { background: var(--bg-selected); box-shadow: inset 3px 0 0 var(--accent); }
+.pv-subpanel {
+  border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--bg-surface);
+}
+.pv-subpanel .panel-head { min-height: 40px; padding: var(--sp-2) var(--sp-4); }
+.pv-subpanel .panel-body { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); }
+.pv-key-row { display: flex; align-items: center; gap: var(--sp-2); }
+.pv-key-row .input { max-width: 240px; }
+
+/* ---------- M23.6 Folder tabs: working / idle mark + M17 combined notify ---------- */
+:root { --h-tabbar-m23: 40px; --w-tab-m23: 214px; }
+.shell.with-tabs.m23-tabs { grid-template-rows: var(--h-titlebar) var(--h-tabbar-m23) 1fr; }
+.ftabs-m23 {
+  grid-column: 1 / 3; display: flex; align-items: flex-end; gap: 2px;
+  height: var(--h-tabbar-m23); background: var(--bg-app);
+  border-bottom: 1px solid var(--border); padding: 0 var(--sp-2); min-width: 0;
+}
+.ftstrip {
+  display: flex; align-items: flex-end; gap: 2px;
+  overflow-x: auto; overflow-y: hidden; min-width: 0; flex: 0 1 auto;
+  scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent;
+}
+.ftstrip::-webkit-scrollbar { height: 4px; }
+.ftstrip::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 2px; }
+
+.ft23 {
+  width: var(--w-tab-m23); flex: 0 0 auto; height: 35px;
+  display: flex; flex-direction: column;
+  background: var(--bg-app); border: 1px solid var(--border); border-bottom: 0;
+  color: var(--text-muted); cursor: pointer; user-select: none; position: relative;
+}
+.ft23.rec-wide { width: calc(var(--w-tab-m23) + 84px); }
+.ft23:hover { background: var(--bg-raised); color: var(--text); }
+.ft23.active { background: var(--bg-surface); color: var(--text); }
+.ft23-accent { height: 2px; width: 100%; background: transparent; flex: none; }
+.ft23.active .ft23-accent { background: var(--accent); }
+.ft23-in {
+  flex: 1 1 auto; display: flex; align-items: center; gap: 4px;
+  padding: 0 4px 0 8px; min-width: 0;
+}
+.ft23-name {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--ts-sm);
+}
+.ft23.starting .ft23-name { color: var(--text-faint); }
+.ft23-x {
+  width: 22px; height: 22px; flex: none; border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--text-faint); font-size: 11px;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.ft23-x:hover { background: var(--bg-selected); color: var(--text); }
+
+/* New M23.6 status pill: working vs idle */
+.tb.work {
+  color: var(--state-active); background: var(--state-active-weak);
+  padding: 0 6px; height: 18px; font-size: var(--ts-xs); font-weight: var(--fw-semibold);
+}
+.tb.idle {
+  color: var(--state-idle); background: var(--state-idle-weak);
+  padding: 0 6px; height: 18px; font-size: var(--ts-xs); font-weight: var(--fw-regular);
+}
+.ft23:not(.active) .tb.idle {
+  color: var(--text-faint); background: var(--bg-raised);
+}
+/* M17 combined notification pill */
+.tb.notify-accent {
+  color: var(--accent); background: var(--accent-weak);
+  padding: 0 6px; height: 18px; font-size: var(--ts-xs); font-weight: 700;
+}
+.tb.notify-danger {
+  color: var(--danger); background: var(--danger-weak);
+  padding: 0 6px; height: 18px; font-size: var(--ts-xs); font-weight: 700;
+}
+/* M10 recording pill (kept) */
+.tb.rec23 {
+  color: var(--danger); background: var(--danger-weak);
+  padding: 0 6px; height: 18px; font-size: var(--ts-xs); font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+/* Starting text (kept) */
+.tb-start {
+  font-size: var(--ts-xs); color: var(--text-faint); white-space: nowrap; flex: none;
+}
+
+/* Sample tab bar strips inside page body */
+.sample23 {
+  display: flex; align-items: flex-end; gap: 2px; height: var(--h-tabbar-m23);
+  background: var(--bg-app); border: 1px solid var(--border); border-radius: var(--r-md);
+  padding: 0 var(--sp-2); overflow-x: auto;
+}
+.state-sw { display: flex; flex-wrap: wrap; gap: 6px; }
+.state-sw .btn.sm.on {
+  background: var(--accent-weak); border-color: var(--accent); color: var(--text);
+  font-weight: var(--fw-semibold);
+}
+
+/* Static tooltip preview card (matches Iced tooltip box style) */
+.iced-tip {
+  display: inline-flex; flex-direction: column; gap: 2px;
+  padding: 4px 8px; background: var(--bg-raised); border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm); font-size: var(--ts-xs); color: var(--text);
+  max-width: 340px;
+}
+.iced-tip .sub { color: var(--text-muted); }
+
+/* Floating hover tooltip for the live tab bar */
+.live-tip {
+  position: fixed; z-index: 80; pointer-events: none; display: none;
+  padding: 5px 9px; background: var(--bg-raised); border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm); font-size: var(--ts-xs); color: var(--text);
+  max-width: 360px; line-height: 1.4;
+}
+.live-tip .sub { color: var(--text-muted); display: block; }
+
+/* Open questions list */
+.q-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: var(--ts-sm); }
+.q-list li b { color: var(--text); }
+
+/* Gallery helpers */
+.m23-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
+@media (max-width: 1080px) { .m23-gallery { grid-template-columns: 1fr; } }
+.m23-shot { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.m23-shot.wide { grid-column: 1 / -1; }
+.m23-shot .cap { display: flex; align-items: baseline; gap: var(--sp-2); font-size: var(--ts-sm); flex-wrap: wrap; }
+.m23-shot .cmp-wrap { border: 1px solid var(--border); border-radius: var(--r-lg); padding-top: var(--sp-2); }
+.m23-tag-old { color: var(--text-faint); border-style: dashed; }
+.m23-tag-new { color: var(--ok); border-color: var(--ok); }

@@ -13,8 +13,9 @@ use crate::theme::*;
 use crate::ui::*;
 
 pub const H_TABBAR: f32 = 40.0;
-const TAB_W: f32 = 190.0;
+const TAB_W: f32 = 214.0;
 const TAB_GAP: f32 = 2.0;
+const DOTS_W: f32 = 20.0;
 const CLOSE_W: f32 = 22.0;
 const TAB_SCROLLBAR_H: f32 = 4.0;
 /// Space the bar keeps for the "⋯", "＋" buttons and the tab counter.
@@ -26,6 +27,21 @@ pub fn pill<'a>(s: String, fg: Color, bg: Color) -> Element<'a, Message> {
         .padding(Padding::from([1.0, 6.0]))
         .style(move |_| boxed(bg, bg, R_PILL))
         .into()
+}
+
+/// Faint muted pill for the `idle` tab mark (regular weight, per M23a mockup).
+pub fn faint_pill<'a>(s: String, fg: Color, bg: Color) -> Element<'a, Message> {
+    container(label(s, TS_XS, fg))
+        .padding(Padding::from([1.0, 6.0]))
+        .style(move |_| boxed(bg, bg, R_PILL))
+        .into()
+}
+
+/// True iff any non-archived agent (regular, lead, temp, or meeting assistant) is in a turn (M23.6).
+pub(crate) fn floor_is_working(f: &FloorSnapshot) -> bool {
+    f.agents
+        .iter()
+        .any(|a| !a.is_archived() && a.state == AgentState::Active)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -94,21 +110,90 @@ pub(crate) fn combine_notifications(s: TabStats) -> Option<CombinedNotify> {
 }
 
 /// Character budget for a tab title so the close button stays pinned on the right (M17).
+#[cfg(test)]
 pub(crate) fn tab_title_max_chars(has_notify: bool, ready: bool) -> usize {
-    if !ready || has_notify {
-        10
+    tab_title_max_chars_with_workflow(has_notify, false, ready)
+}
+
+/// Character budget accounting for the optional M24a workflow flag mark and M24b `⋯` button.
+pub(crate) fn tab_title_max_chars_with_workflow(
+    has_notify: bool,
+    has_wf_mark: bool,
+    ready: bool,
+) -> usize {
+    if !ready {
+        8
+    } else if has_notify && has_wf_mark {
+        6
+    } else if has_notify {
+        8
+    } else if has_wf_mark {
+        9
     } else {
-        14
+        12
     }
 }
 
-/// Counts for the badges of tab `i`: agents running, open questions (milestone 3) and things
+fn workflow_mark<'a>(
+    t: &Tokens,
+    wf: &crate::workflow::WorkflowSummary,
+    with_tip: bool,
+) -> Option<Element<'a, Message>> {
+    if !(wf.flagged || (wf.half_covered && !wf.dismissed)) {
+        return None;
+    }
+    let tt = *t;
+    let bg = if wf.flagged {
+        tt.state_paused_weak
+    } else {
+        Color::TRANSPARENT
+    };
+    let fg = tt.warn;
+    let mark = container(
+        label("⚑", 10.0, fg)
+            .font(UI_BOLD)
+            .wrapping(iced::widget::text::Wrapping::None),
+    )
+    .padding(Padding::from([0.0, 5.0]))
+    .height(Length::Fixed(18.0))
+    .center_y(Length::Fixed(18.0))
+    .style(move |_| boxed(bg, fg, R_SM));
+
+    if !with_tip {
+        return Some(mark.into());
+    }
+    let tip_text = if wf.flagged {
+        "No CLAUDE.md or AGENTS.md in this folder".to_owned()
+    } else {
+        format!(
+            "{} only · Read by: {}",
+            wf.primary_name.as_deref().unwrap_or("Workflow"),
+            crate::workflow::format_reach_inline(&wf.reach)
+        )
+    };
+    Some(
+        tooltip(
+            mark,
+            label(tip_text, TS_XS, tt.text),
+            tooltip::Position::Bottom,
+        )
+        .style(move |_| boxed(tt.bg_raised, tt.border_strong, R_SM))
+        .padding(SP_1)
+        .into(),
+    )
+}
+
+/// Counts for the badges of tab `i`: active agents in a turn, open questions (milestone 3) and things
 /// that need the user: a failed queue item, brief unconfirmed, not logged in.
 fn stats(app: &App, i: usize) -> TabStats {
     let Some(f) = app.tab_snapshot(i) else {
         return TabStats::default();
     };
-    let running = f.agents.iter().filter(|a| !a.is_archived()).count();
+    let running = f
+        .agents
+        .iter()
+        .filter(|a| !a.is_archived() && a.state == AgentState::Active)
+        .count();
     let failed = f
         .agents
         .iter()
@@ -126,9 +211,96 @@ fn stats(app: &App, i: usize) -> TabStats {
     }
 }
 
-fn badges<'a>(app: &'a App, i: usize) -> iced::widget::Row<'a, Message> {
+/// Summary line for a tab's hover tooltip (M23.6, `folder-tabs-m23a.html`).
+pub(crate) fn tab_status_summary(app: &App, i: usize) -> String {
+    let tab = &app.tabs[i];
+    if !tab.ready {
+        return "Starting… restoring floor in the background".to_string();
+    }
+    let mut parts = Vec::new();
+    if app.records_in(i) {
+        if let Some(rec) = &app.media.data.recording {
+            parts.push(format!("Recording {}", crate::media::clock(rec.seconds)));
+        }
+    }
+    if let Some(f) = app.tab_snapshot(i) {
+        let non_archived: Vec<&AgentInfo> = f.agents.iter().filter(|a| !a.is_archived()).collect();
+        let active: Vec<&str> = non_archived
+            .iter()
+            .filter(|a| a.state == AgentState::Active)
+            .map(|a| a.name.as_str())
+            .collect();
+        if !active.is_empty() {
+            parts.push(format!(
+                "Working · {} of {} agents in a turn ({})",
+                active.len(),
+                non_archived.len(),
+                active.join(", ")
+            ));
+        } else if tab.is_working() {
+            parts.push("Working · holding after last turn (anti-flicker)".to_string());
+        } else if non_archived.is_empty() {
+            parts.push("Idle · no agents".to_string());
+        } else {
+            parts.push(format!("Idle · all {} agents idle", non_archived.len()));
+        }
+    } else if tab.is_working() {
+        parts.push("Working".to_string());
+    } else {
+        parts.push("Idle".to_string());
+    }
+    parts.join(" · ")
+}
+
+fn tab_tooltip<'a>(app: &'a App, i: usize) -> Element<'a, Message> {
     let t = app.t;
     let tab = &app.tabs[i];
+    let s = stats(app, i);
+    let mut col = column![
+        row![
+            bold(tab.name.clone(), TS_XS, t.text),
+            mono(tab.path.display().to_string(), TS_XS, t.text_faint),
+        ]
+        .spacing(SP_2)
+        .align_y(Alignment::Center),
+        label(tab_status_summary(app, i), TS_XS, t.text_muted),
+    ]
+    .spacing(2);
+    if let Some(notify) = combine_notifications(s) {
+        let fg = match notify.severity {
+            NotifySeverity::Danger => t.danger,
+            NotifySeverity::Accent => t.accent,
+        };
+        col = col.push(label(notify.tooltip, TS_XS, fg));
+    }
+    if tab.ready {
+        if let Some(f) = app.tab_snapshot(i) {
+            if f.workflow.flagged {
+                col = col.push(label(
+                    "No CLAUDE.md or AGENTS.md in this folder",
+                    TS_XS,
+                    t.warn,
+                ));
+            } else if f.workflow.half_covered && !f.workflow.dismissed {
+                col = col.push(label(
+                    format!(
+                        "{} only · Read by: {}",
+                        f.workflow.primary_name.as_deref().unwrap_or("Workflow"),
+                        crate::workflow::format_reach_inline(&f.workflow.reach)
+                    ),
+                    TS_XS,
+                    t.warn,
+                ));
+            }
+        }
+    }
+    col.into()
+}
+
+fn badges<'a>(app: &'a App, i: usize, with_notify_tip: bool) -> iced::widget::Row<'a, Message> {
+    let t = app.t;
+    let tab = &app.tabs[i];
+    let front = i == app.active;
     let mut r = row![].spacing(SP_1).align_y(Alignment::Center);
     if !tab.ready {
         return r.push(label("starting…", TS_XS, t.text_faint));
@@ -139,28 +311,37 @@ fn badges<'a>(app: &'a App, i: usize) -> iced::widget::Row<'a, Message> {
         }
     }
     let s = stats(app, i);
-    r = r.push(if s.running > 0 {
-        pill(
-            format!("● {}", s.running),
-            t.state_active,
-            t.state_active_weak,
-        )
+    r = r.push(if tab.is_working() {
+        pill("● working".into(), t.state_active, t.state_active_weak)
+    } else if front {
+        faint_pill("idle".into(), t.state_idle, t.state_idle_weak)
     } else {
-        pill("● 0".into(), t.text_faint, t.bg_raised)
+        faint_pill("idle".into(), t.text_faint, t.bg_raised)
     });
+    if let Some(wf) = app
+        .tab_snapshot(i)
+        .and_then(|f| workflow_mark(&t, &f.workflow, with_notify_tip))
+    {
+        r = r.push(wf);
+    }
     if let Some(notify) = combine_notifications(s) {
         let (fg, bg) = match notify.severity {
             NotifySeverity::Danger => (t.danger, t.danger_weak),
             NotifySeverity::Accent => (t.accent, t.accent_weak),
         };
-        let tip = tooltip(
-            pill(notify.badge_text, fg, bg),
-            label(notify.tooltip, TS_XS, t.text),
-            tooltip::Position::Bottom,
-        )
-        .style(move |_| boxed(t.bg_raised, t.border_strong, R_SM))
-        .padding(SP_1);
-        r = r.push(tip);
+        let badge = pill(notify.badge_text, fg, bg);
+        if with_notify_tip {
+            let tip = tooltip(
+                badge,
+                label(notify.tooltip, TS_XS, t.text),
+                tooltip::Position::Bottom,
+            )
+            .style(move |_| boxed(t.bg_raised, t.border_strong, R_SM))
+            .padding(SP_1);
+            r = r.push(tip);
+        } else {
+            r = r.push(badge);
+        }
     }
     r
 }
@@ -230,13 +411,36 @@ pub fn bar(app: &App) -> Element<'_, Message> {
         };
         let s = stats(app, i);
         let has_notify = combine_notifications(s).is_some();
-        let max_chars = tab_title_max_chars(has_notify, tab.ready);
+        let has_wf_mark = tab.ready
+            && app.tab_snapshot(i).is_some_and(|f| {
+                f.workflow.flagged || (f.workflow.half_covered && !f.workflow.dismissed)
+            });
+        let max_chars = tab_title_max_chars_with_workflow(has_notify, has_wf_mark, tab.ready);
         let title = container(
             label(ellipsize(&tab.name, max_chars), TS_SM, fg)
                 .wrapping(iced::widget::text::Wrapping::None),
         )
         .width(Length::Fill)
         .clip(true);
+        let menu_open = app.tab_menu == Some(TabMenu::Tab(key));
+        let dots = button(
+            container(label(
+                "⋯",
+                TS_XS,
+                if menu_open { t.accent } else { t.text_faint },
+            ))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+        )
+        .width(Length::Fixed(DOTS_W))
+        .height(Length::Fixed(22.0))
+        .padding(0)
+        .style(move |_, s| {
+            let mut st = button_style(&t, if menu_open { Btn::Selected } else { Btn::Ghost }, s);
+            st.border.width = 0.0;
+            st
+        })
+        .on_press(Message::TabMenu(Some(TabMenu::Tab(key))));
         let close = button(
             container(label("✕", TS_XS, t.text_faint))
                 .center_x(Length::Fill)
@@ -251,7 +455,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
             st
         })
         .on_press(Message::TabClose(key));
-        let inner = row![title, badges(app, i), close]
+        let inner = row![title, badges(app, i, false), dots, close]
             .spacing(SP_1)
             .width(Length::Fill)
             .align_y(Alignment::Center);
@@ -271,7 +475,14 @@ pub fn bar(app: &App) -> Element<'_, Message> {
         let cell = container(body)
             .width(Length::Fixed(w))
             .style(move |_| boxed(bg, line, 0.0));
-        tabs_row = tabs_row.push(crate::app::tab_area(cell, key));
+        let tab_btn = tooltip(
+            crate::app::tab_area(cell, key),
+            tab_tooltip(app, i),
+            tooltip::Position::Bottom,
+        )
+        .style(move |_| boxed(t.bg_raised, t.border_strong, R_SM))
+        .padding(SP_1);
+        tabs_row = tabs_row.push(tab_btn);
     }
 
     let mut r = row![].spacing(TAB_GAP).align_y(Alignment::End);
@@ -374,7 +585,7 @@ pub fn menu_layer(app: &App, menu: TabMenu) -> Element<'_, Message> {
                     row![
                         label(format!("{prefix}{}", tab.name), TS_SM, t.text),
                         grow(),
-                        badges(app, i)
+                        badges(app, i, true)
                     ]
                     .spacing(SP_2)
                     .align_y(Alignment::Center),
@@ -420,6 +631,80 @@ pub fn menu_layer(app: &App, menu: TabMenu) -> Element<'_, Message> {
                     Some(Message::ReopenClosed(p.clone())),
                 ));
             }
+            (left, c.into())
+        }
+        TabMenu::Tab(key) => {
+            let Some(i) = app.tabs.iter().position(|x| x.key == key) else {
+                return container(Space::new()).into();
+            };
+            let tab = &app.tabs[i];
+            let offset: f32 = (0..i).map(|j| tab_width(app, j) + TAB_GAP).sum();
+            let strip_room = (max_strip_width(app) - TAB_W).max(0.0);
+            let left = (SP_2 + offset.min(strip_room))
+                .min((app.window_w - 330.0).max(SP_2))
+                .max(SP_2);
+            let can_move = app.main_visible_tab_count() > 1;
+            let move_item: Element<'_, Message> = if can_move {
+                menu_item(
+                    &t,
+                    row![
+                        bold("Move to new window", TS_SM, t.text),
+                        grow(),
+                        label("⧉", TS_XS, t.text_faint),
+                    ]
+                    .align_y(Alignment::Center),
+                    Some(Message::MoveTabToWindow(key)),
+                )
+            } else {
+                let disabled_row = menu_item(
+                    &t,
+                    row![
+                        label("Move to new window", TS_SM, t.text_faint),
+                        grow(),
+                        label("disabled", TS_XS, t.text_faint),
+                    ]
+                    .align_y(Alignment::Center),
+                    None,
+                );
+                tooltip(
+                    disabled_row,
+                    label(
+                        "Only tab open — open another folder to move one out",
+                        TS_XS,
+                        t.text,
+                    ),
+                    tooltip::Position::Right,
+                )
+                .style(move |_| boxed(t.bg_raised, t.border_strong, R_SM))
+                .padding(SP_1)
+                .into()
+            };
+            let c = column![
+                container(label(tab.name.clone(), TS_XS, t.text_faint))
+                    .padding(Padding::from([SP_2, SP_3])),
+                move_item,
+                menu_item(
+                    &t,
+                    row![
+                        label("Close tab", TS_SM, t.text),
+                        grow(),
+                        label("Ctrl+W", TS_XS, t.text_faint),
+                    ]
+                    .align_y(Alignment::Center),
+                    Some(Message::TabClose(key)),
+                ),
+                hline(&t),
+                menu_item(
+                    &t,
+                    label("Copy folder path", TS_SM, t.text),
+                    Some(Message::TabCopyPath(key)),
+                ),
+                menu_item(
+                    &t,
+                    label("Show in Explorer", TS_SM, t.text),
+                    Some(Message::TabShowInExplorer(key)),
+                ),
+            ];
             (left, c.into())
         }
     };
@@ -736,9 +1021,9 @@ mod tests {
 
     #[test]
     fn tab_title_budget_shrinks_when_notified_or_starting() {
-        assert_eq!(tab_title_max_chars(false, true), 14);
-        assert_eq!(tab_title_max_chars(true, true), 10);
-        assert_eq!(tab_title_max_chars(false, false), 10);
+        assert_eq!(tab_title_max_chars(false, true), 12);
+        assert_eq!(tab_title_max_chars(true, true), 8);
+        assert_eq!(tab_title_max_chars(false, false), 8);
     }
 
     #[test]
@@ -749,7 +1034,10 @@ mod tests {
         let mut t1 = Tab::new(1, std::path::PathBuf::from(long_name));
         t1.id = Some(1);
         t1.ready = true;
-        let mut t2 = Tab::new(2, std::path::PathBuf::from("second-very-long-project-folder"));
+        let mut t2 = Tab::new(
+            2,
+            std::path::PathBuf::from("second-very-long-project-folder"),
+        );
         t2.id = Some(2);
         t2.ready = true;
         let mut snap = FloorSnapshot {
@@ -771,6 +1059,7 @@ mod tests {
             guard: GuardData::default(),
             chat_unread: (4, 0),
             chat_confirm: false,
+            workflow: Default::default(),
         };
         snap.agents.push(AgentInfo {
             id: "api-dev".into(),
@@ -785,6 +1074,7 @@ mod tests {
             skip_override: None,
             skip_effective: true,
             skip_launched: Some(true),
+            assist: false,
             state: AgentState::Idle,
             state_age_min: Some(0),
             last_tool: None,
@@ -802,6 +1092,7 @@ mod tests {
             },
             health: Health::Ok,
             session_missing: false,
+            cancelling: false,
         });
         snap.board.asks.push(AskItem {
             card: "APP-1".into(),
@@ -848,7 +1139,10 @@ mod tests {
         app.window_w = 1200.0;
         app.tabs = (0..MAX_TABS)
             .map(|i| {
-                let mut t = Tab::new((i + 1) as TabKey, std::path::PathBuf::from(format!("proj-{i}")));
+                let mut t = Tab::new(
+                    (i + 1) as TabKey,
+                    std::path::PathBuf::from(format!("proj-{i}")),
+                );
                 t.id = Some((i + 1) as FloorId);
                 t.ready = true;
                 t
@@ -884,5 +1178,170 @@ mod tests {
         let _ = app2.update(Message::CapStep(1));
         let _ = app2.update(Message::Tick);
         assert_eq!(app2.floor.as_ref().unwrap().temps.cap, 15);
+    }
+
+    fn mk_agent(id: &str, kind: AgentKind, state: AgentState, assist: bool) -> AgentInfo {
+        AgentInfo {
+            id: id.into(),
+            name: id.into(),
+            role: "dev".into(),
+            goal: String::new(),
+            kind,
+            provider: Provider::ClaudeCode,
+            model: "sonnet-5.5".into(),
+            cwd: ".".into(),
+            permission: PermissionMode::Ask,
+            skip_override: None,
+            skip_effective: true,
+            skip_launched: Some(true),
+            assist,
+            state,
+            state_age_min: Some(0),
+            last_tool: None,
+            tokens: Some(0),
+            cost_usd: Some(0.0),
+            context_pct: Some(0),
+            branch: None,
+            objective: None,
+            from: None,
+            inbox_waiting: 0,
+            queue: QueueSummary::default(),
+            health: Health::Ok,
+            session_missing: false,
+            cancelling: false,
+        }
+    }
+
+    fn mk_floor(name: &str, agents: Vec<AgentInfo>) -> FloorSnapshot {
+        FloorSnapshot {
+            folder_name: name.into(),
+            folder_path: std::path::PathBuf::from(name),
+            ticket_prefix: "APP".into(),
+            agents,
+            messages: vec![],
+            temps: TempSettings {
+                allowed: true,
+                cap: 3,
+            },
+            held: vec![],
+            finished: vec![],
+            tokens_today: 0,
+            queues: std::collections::HashMap::new(),
+            board: BoardData::default(),
+            plan: PlanData::default(),
+            guard: GuardData::default(),
+            chat_unread: (0, 0),
+            chat_confirm: false,
+            workflow: Default::default(),
+        }
+    }
+
+    #[test]
+    fn m23_6_floor_is_working_includes_temps_and_assistant_and_ignores_archived_or_idle() {
+        assert_eq!(TAB_W, 214.0);
+        assert!(!floor_is_working(&mk_floor("empty", vec![])));
+        assert!(!floor_is_working(&mk_floor(
+            "all-idle",
+            vec![
+                mk_agent("lead", AgentKind::Lead, AgentState::Idle, false),
+                mk_agent("dev", AgentKind::Agent, AgentState::Paused, false),
+                mk_agent("old", AgentKind::Temp, AgentState::Archived, false),
+            ]
+        )));
+        assert!(floor_is_working(&mk_floor(
+            "lead-active",
+            vec![mk_agent("lead", AgentKind::Lead, AgentState::Active, false)]
+        )));
+        assert!(floor_is_working(&mk_floor(
+            "temp-active",
+            vec![
+                mk_agent("lead", AgentKind::Lead, AgentState::Idle, false),
+                mk_agent("temp-1", AgentKind::Temp, AgentState::Active, false),
+            ]
+        )));
+        assert!(floor_is_working(&mk_floor(
+            "assist-active",
+            vec![
+                mk_agent("lead", AgentKind::Lead, AgentState::Idle, false),
+                mk_agent("assist", AgentKind::Temp, AgentState::Active, true),
+            ]
+        )));
+    }
+
+    #[test]
+    fn m23_6_tab_hold_keeps_working_for_3s_and_expires_cleanly() {
+        use std::time::{Duration, Instant};
+
+        let mut tab = Tab::new(1, std::path::PathBuf::from("proj"));
+        let t0 = Instant::now();
+        assert!(!tab.is_working_at(t0));
+
+        tab.observe_working(true, t0);
+        assert!(tab.working_now);
+        assert!(tab.is_working_at(t0));
+
+        let t1 = t0 + Duration::from_secs(5);
+        tab.observe_working(false, t1);
+        assert!(!tab.working_now);
+        assert!(tab.working_hold_until.is_some());
+        assert!(tab.is_working_at(t1 + Duration::from_millis(2900)));
+        assert!(!tab.is_working_at(t1 + Duration::from_secs(3)));
+
+        tab.expire_working_hold(t1 + Duration::from_millis(2900));
+        assert!(tab.working_hold_until.is_some());
+        tab.expire_working_hold(t1 + Duration::from_secs(3));
+        assert!(tab.working_hold_until.is_none());
+
+        // New turn during hold clears hold and resumes working immediately.
+        tab.observe_working(true, t1);
+        tab.observe_working(false, t1 + Duration::from_secs(1));
+        assert!(tab.is_working_at(t1 + Duration::from_secs(2)));
+        tab.observe_working(true, t1 + Duration::from_secs(2));
+        assert!(tab.working_now);
+        assert!(tab.working_hold_until.is_none());
+    }
+
+    #[test]
+    fn m23_6_background_tab_updates_live_and_idle_or_paused_not_marked_failed() {
+        let (mut app, _) = App::new(Box::new(FakeBackend::new()));
+        let mut t0 = Tab::new(1, std::path::PathBuf::from("front"));
+        t0.id = Some(10);
+        t0.ready = true;
+        let mut t1 = Tab::new(2, std::path::PathBuf::from("bg"));
+        t1.id = Some(20);
+        t1.ready = true;
+        app.tabs = vec![t0, t1];
+        app.active = 0;
+
+        // Background tab receives a working snapshot without becoming active.
+        let bg_work = mk_floor(
+            "bg",
+            vec![
+                mk_agent("lead", AgentKind::Lead, AgentState::Idle, false),
+                mk_agent("temp-1", AgentKind::Temp, AgentState::Active, false),
+            ],
+        );
+        app.apply_floor(20, bg_work);
+        assert_eq!(app.active, 0);
+        assert!(app.tabs[1].working_now);
+        assert!(app.tabs[1].is_working());
+        assert_eq!(stats(&app, 1).running, 1);
+        assert_eq!(stats(&app, 1).failed, 0);
+        assert!(tab_status_summary(&app, 1).contains("Working · 1 of 2 agents in a turn (temp-1)"));
+
+        // Paused / idle agents never count as failed.
+        let paused_snap = mk_floor(
+            "bg",
+            vec![
+                mk_agent("lead", AgentKind::Lead, AgentState::Paused, false),
+                mk_agent("dev", AgentKind::Agent, AgentState::Idle, false),
+            ],
+        );
+        app.apply_floor(20, paused_snap);
+        assert!(!app.tabs[1].working_now);
+        assert_eq!(stats(&app, 1).running, 0);
+        assert_eq!(stats(&app, 1).failed, 0);
+        let _ = bar(&app);
+        let _ = menu_layer(&app, TabMenu::More);
     }
 }

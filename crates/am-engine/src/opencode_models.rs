@@ -162,7 +162,10 @@ mod tests {
                 Some("opencode-go/claude-haiku-5-5\nollama/llama3.2:1b\n".into())
             })
             .unwrap();
-        assert_eq!(first, vec!["opencode-go/claude-haiku-5-5", "ollama/llama3.2:1b"]);
+        assert_eq!(
+            first,
+            vec!["opencode-go/claude-haiku-5-5", "ollama/llama3.2:1b"]
+        );
         assert_eq!(runs.load(Ordering::SeqCst), 1);
 
         // Within TTL: cached value returned without running fetch.
@@ -207,7 +210,9 @@ mod tests {
         );
 
         // Failure on refresh clears cache and falls back to provider default.
-        assert!(c.get_or_fetch_with("opencode", true, t0, |_| None).is_none());
+        assert!(c
+            .get_or_fetch_with("opencode", true, t0, |_| None)
+            .is_none());
         assert_eq!(
             c.effective_models("opencode", "opencode", &[], t0),
             vec!["provider default"]

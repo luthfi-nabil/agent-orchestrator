@@ -16,6 +16,9 @@ impl Floor {
     /// the files, trims them and resets the context. An agent that is not running gets a fresh
     /// session at its next start instead (no reset can be typed).
     pub(crate) fn clear_agent(&mut self, id: &str) {
+        if self.teardowns.is_tearing_down(id) {
+            return;
+        }
         let Some(rec) = self.registry.get(id).cloned() else {
             return;
         };
@@ -24,6 +27,17 @@ impl Floor {
         }
         if self.rts.get(id).is_some_and(|r| r.clear_flow.is_some()) {
             return; // already clearing
+        }
+        if self.is_question_waiting(id, None) {
+            self.fault(
+                "clear.question_waiting",
+                Some(id),
+                format!(
+                    "cannot clear {}: a question is waiting in the terminal",
+                    rec.name
+                ),
+            );
+            return;
         }
         let (alive, paused) = self
             .rts
@@ -81,6 +95,14 @@ impl Floor {
 
     /// Move a pending clear along: reset once the summary turn is over, given up, or timed out.
     pub(crate) fn advance_clear(&mut self, id: &str) {
+        if self.teardowns.is_tearing_down(id) {
+            return;
+        }
+        if self.rts.get(id).is_some_and(|r| r.clear_flow.is_some())
+            && self.is_question_waiting(id, None)
+        {
+            return;
+        }
         let timeout = self.cfg.clear_summary_timeout;
         let Some(rt) = self.rts.get_mut(id) else {
             return;
@@ -239,7 +261,12 @@ impl Floor {
             None => {
                 self.stop_session(id);
                 self.forget_session(id);
-                self.start_session(id, Some(protocol::start_prompt(&self.layout, &rec)));
+                self.scan_workflow(false);
+                let wf = self.workflow_path_for_agent(&rec);
+                self.start_session(
+                    id,
+                    Some(protocol::start_prompt(&self.layout, &rec, wf.as_deref())),
+                );
                 // Done follows when the restarted session's brief is in (M4-RR2).
                 if let Some(rt) = self.rts.get_mut(id) {
                     rt.clear_brief_wait = 1;

@@ -115,6 +115,8 @@ pub struct MediaSettings {
     pub max_hours: u8,
     pub notice_seen: bool,
     pub last_source: Option<String>,
+    /// The "Meeting assistant" group (milestone 11, plan-m11.md 2.10).
+    pub assist: am_core::assist::AssistSettings,
 }
 
 impl Default for MediaSettings {
@@ -136,6 +138,7 @@ impl Default for MediaSettings {
             max_hours: 4,
             notice_seen: false,
             last_source: None,
+            assist: Default::default(),
         }
     }
 }
@@ -554,6 +557,12 @@ pub struct StartForm {
     /// Index into the source list (displays, then windows); video mode only.
     pub source: Option<usize>,
     pub notes: bool,
+    /// After finished or Realtime (F19.1a); proposed from the last choice.
+    pub assist: crate::assist::Assist,
+    /// Which AI gets the meeting's text in a Realtime meeting; proposed from the settings.
+    pub assistant: crate::assist::AssistantMode,
+    /// Provider id and model, with `AssistantMode::Pick`.
+    pub pick: Option<(String, String)>,
     /// Date and time shown in the folder preview, set when the dialog opens.
     pub date: String,
     pub time: String,
@@ -578,6 +587,9 @@ impl StartForm {
             mode: RecMode::Video,
             source,
             notes: s.notes,
+            assist: s.assist.propose,
+            assistant: s.assist.assistant,
+            pick: crate::assist::saved_pick(&s.assist),
             date,
             time,
         }
@@ -691,6 +703,10 @@ pub enum MediaCmd {
         mode: RecMode,
         source: Option<String>,
         notes: bool,
+        /// After finished or Realtime (milestone 11).
+        assist: crate::assist::Assist,
+        /// The assistant picked for this meeting; only used with Realtime.
+        assistant: crate::assist::AssistPick,
     },
     /// One meeting with its first page of transcript and its notes.
     MeetingOpen(String),
@@ -723,6 +739,20 @@ pub enum MediaCmd {
     },
     VoiceStop,
     VoiceCancel,
+    // Meeting assist panel (milestone 11, M11-F04): the running meeting is the one meant.
+    /// Pin, dismiss or restore one suggestion.
+    AssistMark {
+        seq: u32,
+        state: crate::assist::MarkState,
+    },
+    /// "Clear all".
+    AssistClear,
+    /// The "Ask the assistant" box.
+    AssistAsk(String),
+    /// "Pause suggestions" (`true`) and "Resume" (`false`).
+    AssistPause(bool),
+    /// "Start again" after a stall.
+    AssistRestart,
 }
 
 /// What the engine tells the screens.
@@ -747,6 +777,14 @@ pub enum MediaEvent {
     Detail(Box<MeetingDetail>),
     /// Voice input.
     Voice(crate::voice::VoiceEvent),
+    /// A line of live text of a Realtime meeting (`t0` and `t1` in seconds from the start).
+    LiveLine {
+        line: SegLine,
+        /// End of the line, for a skipped stretch.
+        t1: u32,
+    },
+    /// News of the meeting assistant.
+    Assist(crate::assist::AssistEv),
 }
 
 // ------------------------------------------------------------------------------ messages and state
@@ -777,12 +815,28 @@ pub enum MediaMsg {
     KeyReset,
     /// A key pressed while no text box took it (only used while the shortcut box listens).
     RawKey {
+        win: Option<iced::window::Id>,
         key: iced::keyboard::Key,
         modifiers: iced::keyboard::Modifiers,
     },
     VoiceMax(i8),
     MaxHours(i8),
     OpenModelDir,
+    // "Meeting assistant" group (milestone 11, plan-m11.md 2.10)
+    AssistPropose(crate::assist::Assist),
+    /// A label of the assistant list.
+    AssistAssistant(String),
+    /// A label of the backup list.
+    AssistBackup(String),
+    AssistPace(crate::assist::AssistPace),
+    AssistKind(crate::assist::SuggestionKind, bool),
+    AssistHideOverlay(bool),
+    AssistHideApp(bool),
+    /// Steps of 5 percent, 40 to 100.
+    AssistOpacity(i8),
+    AssistRows(i8),
+    AssistLiveLine(bool),
+    AssistAutoOpen(bool),
     // meetings
     StartOpen,
     StartClose,
@@ -790,6 +844,10 @@ pub enum MediaMsg {
     DMode(RecMode),
     DSource(usize),
     DNotes(bool),
+    /// After finished or Realtime (F19.1a).
+    DAssist(crate::assist::Assist),
+    /// A label of the assistant list in the dialog.
+    DAssistant(String),
     DRefresh,
     DStart,
     /// "Change devices" on the dialog: opens the settings.
@@ -823,6 +881,33 @@ pub enum MediaMsg {
     MoreLines,
     /// A "said at" link: show the transcript at this time.
     JumpTo(u32),
+    // Live panel of a Realtime meeting (milestone 11, M11-F04)
+    /// The "Ask the assistant" box was edited.
+    AssistAskEdit(String),
+    /// "Ask": send the box.
+    AssistAskSend,
+    AssistPin(u32),
+    AssistDismiss(u32),
+    AssistCopy(u32),
+    AssistClear,
+    /// "Pause suggestions".
+    AssistPause,
+    /// "Resume".
+    AssistResume,
+    /// "Start again".
+    AssistRestart,
+    /// "Pick another AI…": the provider settings.
+    AssistPickOther,
+    /// A card key in a suggestion: opens the card.
+    AssistCard(String),
+    /// "Detach": a request for the suggestions window (M11-F05 opens it).
+    AssistDetach,
+    /// The chip on the recording bar: the page of the meeting that records.
+    AssistOpenPanel,
+    /// The live text was scrolled; `true` when it is at the end.
+    AssistScrolled(bool),
+    /// "Latest": jump to the end of the live text.
+    AssistLatest,
     /// The window's close button.
     QuitRequested,
     /// "Stop and save, then quit".
@@ -857,6 +942,8 @@ pub struct MediaState {
     /// The open meeting's page data and state.
     pub detail: Option<MeetingDetail>,
     pub page: MeetingUi,
+    /// The live panel of a Realtime meeting (milestone 11).
+    pub assist: crate::assist::AssistPanel,
 }
 
 /// Agents that can write the notes, as the settings list shows them.

@@ -467,7 +467,7 @@ impl Floor {
                 {
                     self.fail_outbox(&sender, &path, &why);
                     if is_temp_done {
-                        self.remove_temp(&sender, "done");
+                        self.teardown_delivery_finished(&sender);
                     }
                 }
             }
@@ -618,7 +618,7 @@ impl Floor {
             );
             self.fail_outbox(sender, path, &why);
             if is_temp_done {
-                self.remove_temp(sender, "done");
+                self.teardown_delivery_finished(sender);
             }
         }
     }
@@ -637,6 +637,9 @@ impl Floor {
         let is_question = post.tag == Tag::Question;
         if !self.chat_append(post) {
             self.fail_outbox(sender, path, "the chat could not be written");
+            if is_temp_done {
+                self.teardown_delivery_finished(sender);
+            }
             return;
         }
         if is_question {
@@ -650,7 +653,7 @@ impl Floor {
         }
         self.on_outbox_routed(sender, USER, act, &subject, &body, reply.as_deref());
         if is_temp_done {
-            self.remove_temp(sender, "done");
+            self.teardown_delivery_finished(sender);
         }
     }
 

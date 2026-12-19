@@ -46,7 +46,9 @@ fn prompt_history_persists_across_reopen_for_send_steer_and_chat() {
         top: false,
     });
     r.wait("second prompt history", |r| {
-        history_events(r, "ann").last().is_some_and(|v| v.len() == 2)
+        history_events(r, "ann")
+            .last()
+            .is_some_and(|v| v.len() == 2)
     });
     // Steer with duplicate of first prompt moves it to most recent.
     r.h.send(EngineCommand::QueueAdd {
@@ -57,15 +59,21 @@ fn prompt_history_persists_across_reopen_for_send_steer_and_chat() {
         top: false,
     });
     r.wait("steer dedup moves first to most recent", |r| {
-        history_events(r, "ann")
-            .last()
-            .is_some_and(|v| v == &vec!["echo SECOND_HIST".to_string(), "echo FIRST_HIST".to_string()])
+        history_events(r, "ann").last().is_some_and(|v| {
+            v == &vec![
+                "echo SECOND_HIST".to_string(),
+                "echo FIRST_HIST".to_string(),
+            ]
+        })
     });
 
     // Wait for queue to finish delivering before closing.
     r.wait("ann settled", |r| {
-        r.queue("ann")
-            .is_some_and(|q| q.items.iter().all(|i| i.item.state != ItemState::Delivering))
+        r.queue("ann").is_some_and(|q| {
+            q.items
+                .iter()
+                .all(|i| i.item.state != ItemState::Delivering)
+        })
     });
 
     // 2. Chat post + thread reply
@@ -100,7 +108,10 @@ fn prompt_history_persists_across_reopen_for_send_steer_and_chat() {
     });
     assert_eq!(
         history_events(&mut r2, "ann").last().unwrap(),
-        &vec!["echo SECOND_HIST".to_string(), "echo FIRST_HIST".to_string()]
+        &vec![
+            "echo SECOND_HIST".to_string(),
+            "echo FIRST_HIST".to_string()
+        ]
     );
     assert_eq!(
         history_events(&mut r2, "chat").last().unwrap(),

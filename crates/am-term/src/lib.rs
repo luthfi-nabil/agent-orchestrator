@@ -14,5 +14,5 @@ mod snapshot;
 pub mod stream;
 
 pub use session::{PtySession, SpawnConfig, TermError, TermEvent};
+pub use snapshot::{Cell, Color, MouseEncoding, MouseMode, Snapshot};
 pub use stream::{OutputReceiver, OutputStream};
-pub use snapshot::{Cell, Color, Snapshot};

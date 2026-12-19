@@ -789,7 +789,8 @@ mod tests {
     #[test]
     fn kill_ends_the_whole_process_group() {
         let mut cfg = shell();
-        cfg.args.extend(["-c".into(), "sleep 60 & sleep 60; wait".into()]);
+        cfg.args
+            .extend(["-c".into(), "sleep 60 & sleep 60; wait".into()]);
         let s = PtySession::spawn(cfg).unwrap();
         std::thread::sleep(Duration::from_millis(500));
         assert_eq!(s.job_process_count(), Some(1));

@@ -24,7 +24,8 @@ mod imp {
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HWND};
     use windows_sys::Win32::System::Threading::CreateMutexW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowTextW, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE,
+        EnumWindows, GetWindowTextW, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow,
+        SW_RESTORE,
     };
 
     fn wide(s: &str) -> Vec<u16> {
@@ -65,11 +66,14 @@ mod imp {
     }
 
     unsafe extern "system" fn each(hwnd: HWND, lparam: isize) -> i32 {
+        if IsWindowVisible(hwnd) == 0 {
+            return 1;
+        }
         let s = &mut *(lparam as *mut Search);
         let mut buf = [0u16; 256];
         let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
         let n = (n.max(0) as usize).min(buf.len());
-        if n >= s.prefix.len() && buf[..n].windows(s.prefix.len()).any(|w| w == &s.prefix[..]) {
+        if super::title_matches_prefix(&buf[..n], &s.prefix) {
             s.found = hwnd;
             return 0;
         }
@@ -106,13 +110,18 @@ mod imp {
     }
 }
 
+/// Pure helper for matching a window title against the expected main-window prefix.
+pub(crate) fn title_matches_prefix(title: &[u16], prefix: &[u16]) -> bool {
+    !prefix.is_empty() && title.len() >= prefix.len() && &title[..prefix.len()] == prefix
+}
+
 /// Take the app-wide mutex `name`.
 pub fn acquire(name: &str) -> Instance {
     imp::acquire(name)
 }
 
-/// Bring the window whose title contains `title_prefix` to the front. Returns whether one
-/// was found.
+/// Bring the visible window whose title starts with `title_prefix` to the front. Returns whether
+/// one was found.
 pub fn focus_window(title_prefix: &str) -> bool {
     imp::focus_window(title_prefix)
 }
@@ -132,5 +141,29 @@ mod tests {
         assert!(matches!(acquire(&name), Instance::Already));
         drop(guard);
         assert!(matches!(acquire(&name), Instance::First(_)));
+    }
+
+    #[test]
+    fn title_matches_prefix_matches_main_and_rejects_moved_popout_usage_overlay() {
+        let prefix: Vec<u16> = "Agent Monitor".encode_utf16().collect();
+        let matches = |title: &str| {
+            let t: Vec<u16> = title.encode_utf16().collect();
+            title_matches_prefix(&t, &prefix)
+        };
+
+        assert!(matches("Agent Monitor 0.1.0 (abc) — mobile-app"));
+        assert!(matches("Agent Monitor 0.1.0 (abc)"));
+        assert!(matches("Agent Monitor"));
+
+        assert!(!matches("invoice-service — Agent Monitor"));
+        assert!(!matches("lead — terminal · Agent Monitor"));
+        assert!(!matches("Usage · Agent Monitor"));
+        assert!(!matches("Suggestions · Agent Monitor"));
+        assert!(!matches("Agent"));
+        assert!(!matches(""));
+
+        let empty_prefix: Vec<u16> = vec![];
+        let main_title: Vec<u16> = "Agent Monitor".encode_utf16().collect();
+        assert!(!title_matches_prefix(&main_title, &empty_prefix));
     }
 }

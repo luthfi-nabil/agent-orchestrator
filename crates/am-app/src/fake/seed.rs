@@ -400,25 +400,31 @@ pub(super) fn demo_providers() -> Vec<ProviderInfo> {
               brief: BriefResult,
               adapter: AdapterLevel,
               brief_how: &str,
-              caps: Vec<(&str, Cap)>| ProviderInfo {
-        cfg: ProviderConfig::defaults(p),
-        version: version.map(String::from),
-        path: path.map(String::from),
-        login,
-        login_detail: login_detail.into(),
-        brief,
-        adapter,
-        agents: 0,
-        models: if matches!(p, Provider::OpenCode | Provider::OpenCodeGo) {
-            am_core::models::filter_opencode_models(p.id(), &demo_opencode_models())
-        } else {
-            p.default_models()
-        },
-        caps: caps.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
-        brief_how: brief_how.into(),
-        login_running: false,
-        brief_running: None,
-        checked_at: "10:41".into(),
+              caps: Vec<(&str, Cap)>| {
+        let mut info = ProviderInfo {
+            cfg: ProviderConfig::defaults(p),
+            version: version.map(String::from),
+            path: path.map(String::from),
+            login,
+            login_detail: login_detail.into(),
+            brief,
+            adapter,
+            agents: 0,
+            models: if matches!(p, Provider::OpenCode | Provider::OpenCodeGo) {
+                am_core::models::filter_opencode_models(p.id(), &demo_opencode_models())
+            } else {
+                p.default_models()
+            },
+            caps: caps.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            brief_how: brief_how.into(),
+            login_running: false,
+            brief_running: None,
+            checked_at: "10:41".into(),
+            cancel_verified: false,
+            cancel_enabled: false,
+        };
+        info.sync_cancel();
+        info
     };
     let unver = |n: &[&'static str]| -> Vec<(&'static str, Cap)> {
         n.iter().map(|k| (*k, cap('u', ""))).collect()

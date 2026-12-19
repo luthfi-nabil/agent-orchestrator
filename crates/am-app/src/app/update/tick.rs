@@ -32,8 +32,8 @@ impl App {
                         agent,
                         snapshot,
                     } => {
-                        if Some(floor) == active_id {
-                            self.terms.insert(agent, *snapshot);
+                        if self.is_floor_visible(floor) {
+                            self.terms.insert((floor, agent), *snapshot);
                         }
                     }
                     EngineEvent::Providers(v) => self.apply_providers(v),
@@ -123,6 +123,9 @@ impl App {
                     EngineEvent::Activity { floor, note } => {
                         tasks.push(self.apply_activity_note(floor, note));
                     }
+                    EngineEvent::Workflow { floor, note } => {
+                        self.apply_workflow_note(floor, note);
+                    }
                     EngineEvent::Chat { floor, note } => {
                         tasks.push(self.apply_chat_note(floor, note));
                     }
@@ -132,6 +135,10 @@ impl App {
                     EngineEvent::EngineStopped(m) => self.faults.stopped = Some(m),
                     EngineEvent::Recovered { summary } => self.faults.recovery = Some(summary),
                 }
+            }
+            let now = std::time::Instant::now();
+            for tab in &mut self.tabs {
+                tab.expire_working_hold(now);
             }
             if let (Some(fid), Some(f)) = (active_id, self.floor.as_ref()) {
                 let u = f.chat_unread;

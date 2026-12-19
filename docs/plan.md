@@ -429,7 +429,7 @@ Renumbered 2026-11-12: a new milestone 2 was inserted, the old milestones 2, 3, 
 | 8 | Automations and connections (was 6) | 10 | Missions (with "pending" after a closed app), webhooks on 127.0.0.1, the approval setting, secrets. Slack is not in version 1; plan: plan-m8.md (replaces older automations text) |
 | 9 | Hardening and release (was 7) | all | Full regression, release build, user docs; plan: plan-m9.md |
 | 10 | Meeting recorder (user review gate) | 18, composer voice (F16.8) | Screen, system audio and microphone recorded; local Whisper transcript; plan: plan-m10.md |
-| 11 | Meeting assist (user review gate) | 19 | Realtime or after-finished suggestions; plan: plan-m11.md |
+| 11 | Meeting assist (user review gate; built 2026-12-16) | 19 | Realtime or after-finished suggestions; plan: plan-m11.md (sections 3 and 4 hold the tasks and mockups; merged pointers in section 2.6 below) |
 | 12 | Agent activity log (added 2026-11-16; built after 9, before 10 and 11) | 20 | Per-agent Activity tab: turns, tool calls, messages, queue, files changed, guardrail events; from the hook events already captured; plan: plan-m12.md |
 | 13 | Skip-permissions config per model (added 2026-11-18 at the user's request) | 21 | A per-provider, per-model "skip permissions" setting, true for all on the first run, applied to new agents and temps, overridable per agent; plan: plan-m13.md (written 2026-11-18) |
 
@@ -852,3 +852,14 @@ Milestone 1 (done):
 - Frontend Developer starts M1-F01 when M1-B01 and M1-D01 are done.
 - Tester prepares the fake provider for M1-T02 once M1-B01 lands.
 - Build and run steps: `docs\run.md`.
+
+## 2.6 Milestone 11 additions (merged from `plan-m11.md` section 10, M11-B07, 2026-12-16)
+
+- 2.1: no new crate. `am-app` gains `windows-sys` features `Win32_Foundation`, `Win32_Graphics_Gdi`, `Win32_UI_WindowsAndMessaging` (windows only, `win.rs`). `am-app` starts with `iced::daemon` from milestone 11.
+- 2.2: module rows `live` (the live pass on milestone 10's `AudioTap`, `Speech`, `Chunker`), `assist`, `assist_updates`, `assist_intake` (`struct Assist` owned by `Floor`: the assistant agent, updates, suggestions); off build `assist_off.rs`. See `architecture.md` section 10.
+- 2.3: screens "Meeting live: panel" (`meeting-live.html`) and "Suggestions overlay: second window" (`overlay.html`).
+- 2.4: `suggestions.jsonl` in the meeting folder; live lines in `transcript.jsonl`; the `live` block of `meeting.json`; `media.json` group `assist`; `app.json` key `overlay`.
+- 2.5: agent record field `duty`; reserved address and name `meeting`; queue item kind `meeting`; outbox fields `topic` and `suggestions` (only for `to: "meeting"`).
+- 3.9 event log, group "meeting": `assist-start`, `assist-stop`, `assist-suggestion`, `assist-stalled`, `assist-refresh`, `live-behind`. An agent with `duty: "assist"` is exempt from token budgets and from the `loop`, `repeat` and `spend` rules, and is not counted to the floor budget.
+- Section 5 "Milestones 10 and 11": tasks and criteria F19.1 to F19.8 are in `plan-m11.md` sections 3 and 5. With the `media` feature off, Realtime is refused with "built without recording" (F19.8e).
+- Build and run: `run.md` section "Realtime meeting assist".

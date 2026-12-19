@@ -2,7 +2,9 @@
 //! tab. Per provider: launch command, skip-permission flag, default model, extra arguments,
 //! login check with "Test login", brief-delivery check with "Test brief", capability record.
 
-use iced::widget::{button, column, container, pick_list, row, scrollable, text_editor, text_input};
+use iced::widget::{
+    button, column, container, pick_list, row, scrollable, text_editor, text_input,
+};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 use crate::app::{App, Message, ProvEnvKind, ProvField};
@@ -383,6 +385,7 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
         ),
         super::skip::section(app, info),
         steer_panel(&t, &cfg, prov, &text),
+        cancel_panel(&t, &cfg, info, prov, &text),
         skills_field(&t, &cfg, &text),
         column![
             bold("Removed from the agent's environment", TS_SM, t.text),
@@ -718,6 +721,160 @@ where
     )
 }
 
+#[derive(Clone, Copy)]
+enum CancelNoteTone {
+    Ok,
+    Warn,
+    Faint,
+}
+
+fn cancel_panel_copy(
+    cfg: &ProviderConfig,
+    info: &ProviderInfo,
+    prov: Provider,
+) -> (String, CancelNoteTone, String, CancelNoteTone) {
+    let dirty_key = cfg.cancel_key != info.cfg.cancel_key;
+    let key_valid = ProviderConfig::cancel_key_valid(&cfg.cancel_key);
+    let explicitly_disabled = {
+        let k = info.cfg.cancel_key.trim();
+        k.eq_ignore_ascii_case("none") || k.eq_ignore_ascii_case("off")
+    };
+    let (mark, mark_tone) = if dirty_key {
+        ("unsaved · changed by you".to_string(), CancelNoteTone::Warn)
+    } else if info.cancel_verified {
+        ("verified".to_string(), CancelNoteTone::Ok)
+    } else if info.cancel_enabled {
+        (
+            "unverified · enabled by you".to_string(),
+            CancelNoteTone::Warn,
+        )
+    } else if prov == Provider::Custom {
+        ("off".to_string(), CancelNoteTone::Faint)
+    } else if prov.cancel_verified_builtin() || explicitly_disabled {
+        ("off · disabled by you".to_string(), CancelNoteTone::Faint)
+    } else {
+        (
+            "unverified · button off by default".to_string(),
+            CancelNoteTone::Warn,
+        )
+    };
+
+    let (note, note_tone) = if prov == Provider::Antigravity && info.cancel_verified && !dirty_key {
+        (
+            "Pressed once only (two Esc at idle open Rewind Conversation).".to_string(),
+            CancelNoteTone::Faint,
+        )
+    } else if prov == Provider::Codex && info.cancel_verified && !dirty_key {
+        (
+            "Pressed once only (two Esc at idle open Browsing transcript · ↵ rewind).".to_string(),
+            CancelNoteTone::Faint,
+        )
+    } else if !info.cancel_verified && (key_valid || info.cancel_enabled) {
+        (
+            "Marked unverified — Cancel button is enabled using your saved key.".to_string(),
+            CancelNoteTone::Warn,
+        )
+    } else if !info.cancel_enabled && !key_valid {
+        let candidate = prov.default_cancel_key();
+        let msg = if prov.cancel_verified_builtin() || explicitly_disabled {
+            format!(
+                "Cancel button is disabled for {} until you save a key (built-in: {candidate}).",
+                prov.name()
+            )
+        } else if candidate.is_empty() {
+            "Cancel button is off until you save a key (e.g. esc or ctrl+c).".to_string()
+        } else {
+            format!(
+                "Cancel button is off for {} until verified or you save a key (candidate: {candidate}).",
+                prov.name()
+            )
+        };
+        (msg, CancelNoteTone::Warn)
+    } else if cfg.cancel_key.trim().eq_ignore_ascii_case("esc+esc") {
+        (
+            "Stops a running turn on click (sends Esc twice, checking the screen before the second Esc)."
+                .to_string(),
+            CancelNoteTone::Faint,
+        )
+    } else {
+        (
+            "Stops a running turn on click. Never pressed twice automatically.".to_string(),
+            CancelNoteTone::Faint,
+        )
+    };
+    (mark, mark_tone, note, note_tone)
+}
+
+/// "Cancel a running turn": per-provider cancel key and verification status (M23.7).
+fn cancel_panel<'a, F>(
+    t: &Tokens,
+    cfg: &ProviderConfig,
+    info: &ProviderInfo,
+    prov: Provider,
+    text: &F,
+) -> Element<'a, Message>
+where
+    F: Fn(&'static str, &str, ProvField, bool, bool) -> iced::widget::TextInput<'a, Message>,
+{
+    let t = *t;
+    let tone_color = |tone: CancelNoteTone| match tone {
+        CancelNoteTone::Ok => t.ok,
+        CancelNoteTone::Warn => t.warn,
+        CancelNoteTone::Faint => t.text_faint,
+    };
+    let (mark, mark_tone, note_text, note_tone) = cancel_panel_copy(cfg, info, prov);
+    let mark_color = tone_color(mark_tone);
+    let quick = |lbl: &'static str, val: &'static str| {
+        btn_sm(
+            &t,
+            lbl,
+            Btn::Default,
+            Some(Message::ProvEdit(ProvField::CancelKey, val.into())),
+        )
+    };
+    let note = label(note_text, TS_XS, tone_color(note_tone));
+    let body = column![
+        label("Cancel key", TS_SM, t.text),
+        row![
+            container(text("none", &cfg.cancel_key, ProvField::CancelKey, true, true))
+                .width(Length::Fixed(220.0)),
+            quick("esc", "esc"),
+            quick("esc+esc", "esc+esc"),
+            quick("ctrl+c", "ctrl+c"),
+            btn_sm(
+                &t,
+                "Clear",
+                Btn::Ghost,
+                Some(Message::ProvEdit(ProvField::CancelKey, String::new())),
+            ),
+        ]
+        .spacing(SP_2)
+        .align_y(Alignment::Center),
+        label(
+            "Key sent to cancel a running turn: esc, esc+esc, ctrl+c, alt+k, or none to disable. Saved with the provider (Save).",
+            TS_XS,
+            t.text_faint
+        ),
+        note,
+    ]
+    .spacing(SP_2);
+    panel(
+        &t,
+        column![
+            panel_head(
+                &t,
+                row![
+                    bold("Cancel a running turn", TS_MD, t.text),
+                    grow(),
+                    label(mark, TS_XS, mark_color),
+                ]
+                .align_y(Alignment::Center)
+            ),
+            container(body).padding(Padding::from([SP_3, SP_4])),
+        ],
+    )
+}
+
 /// "Skills folder": where this CLI reads skills, with the support mark and the date of the check
 /// (M9-F06; mockup `design/providers.html`). Editable; empty means what the app found.
 fn skills_field<'a, F>(t: &Tokens, cfg: &ProviderConfig, text: &F) -> Element<'a, Message>
@@ -763,4 +920,44 @@ where
         )
         .into(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::App;
+    use crate::fake::FakeBackend;
+
+    #[test]
+    fn cancel_panel_copy_covers_codex_rewind_opencode_esc_esc_and_disabled_verified() {
+        let (app, _) = App::new(Box::new(FakeBackend::new()));
+
+        let codex = app.provider(Provider::Codex).unwrap();
+        let (mark, _, note, _) = cancel_panel_copy(&codex.cfg, codex, Provider::Codex);
+        assert_eq!(mark, "verified");
+        assert!(note.contains("Browsing transcript · ↵ rewind"), "{note}");
+
+        let agy = app.provider(Provider::Antigravity).unwrap();
+        let (_, _, note_agy, _) = cancel_panel_copy(&agy.cfg, agy, Provider::Antigravity);
+        assert!(note_agy.contains("Rewind Conversation"), "{note_agy}");
+
+        let opencode = app.provider(Provider::OpenCode).unwrap();
+        let (mark_op, _, note_op, _) =
+            cancel_panel_copy(&opencode.cfg, opencode, Provider::OpenCode);
+        assert_eq!(mark_op, "verified");
+        assert!(note_op.contains("Esc twice"), "{note_op}");
+        assert!(!note_op.contains("Never pressed twice"), "{note_op}");
+
+        let claude = app.provider(Provider::ClaudeCode).unwrap();
+        let (_, _, note_cl, _) = cancel_panel_copy(&claude.cfg, claude, Provider::ClaudeCode);
+        assert!(note_cl.contains("Never pressed twice"), "{note_cl}");
+
+        let mut claude_none = claude.clone();
+        claude_none.cfg.cancel_key = "none".into();
+        claude_none.sync_cancel();
+        let (mark_dis, _, note_dis, _) =
+            cancel_panel_copy(&claude_none.cfg, &claude_none, Provider::ClaudeCode);
+        assert_eq!(mark_dis, "off · disabled by you");
+        assert!(note_dis.contains("disabled for Claude Code"), "{note_dis}");
+    }
 }

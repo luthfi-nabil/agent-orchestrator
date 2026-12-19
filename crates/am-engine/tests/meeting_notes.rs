@@ -238,6 +238,7 @@ impl World {
                 assist,
                 source: None,
                 notes: false,
+                assistant: None,
             },
         );
     }
@@ -286,6 +287,7 @@ fn start_with_notes(w: &World, floor: &str, title: &str, notes: bool) {
             assist: Assist::After,
             source: None,
             notes,
+            assistant: None,
         },
     );
 }

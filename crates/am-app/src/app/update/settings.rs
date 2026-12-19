@@ -20,10 +20,7 @@ impl App {
             .or_else(|| self.provider(self.prov_ui.selected).map(|p| &p.cfg))
             .cloned();
         let (cli_text, skip_text) = match cfg {
-            Some(c) => (
-                format_env_lines(&c.cli_env),
-                format_env_lines(&c.skip_env),
-            ),
+            Some(c) => (format_env_lines(&c.cli_env), format_env_lines(&c.skip_env)),
             None => (String::new(), String::new()),
         };
         self.prov_ui.cli_env_editor = iced::widget::text_editor::Content::with_text(&cli_text);
@@ -58,6 +55,7 @@ impl App {
                             }
                         }
                         ProvField::SendKey => d.send_key = s,
+                        ProvField::CancelKey => d.cancel_key = s,
                         ProvField::SkillsDir => d.skills_dir = s,
                     }
                 }

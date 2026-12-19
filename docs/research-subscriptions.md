@@ -113,3 +113,46 @@ Codex and Cursor rows are from general knowledge, not from this PC. They must be
 - Codex and Cursor agent CLIs (not installed).
 - Hook or status-line support in `agy`, `gemini`, `opencode`.
 - Logins of `gemini` and `opencode`.
+
+## 7. Project instruction files per provider (2026-12-18, M24)
+
+Scope review (`app\docs\review-m24-scope.md` G1–G2, 2026-12-18) and spike `M24a-S01` (2026-12-19). All CLI probes ran in fresh scratch folders under `%TEMP%` (no `CLAUDE.md` or `AGENTS.md` in any parent folder up to `C:\`), then deleted.
+
+### 7.1 Claude Code `CLAUDE.md` vs `AGENTS.md` (G1, 2026-12-18)
+
+Probed with Claude Code `2.1.352` (`claude -p` using Haiku, each case in its own `%TEMP%` scratch folder) and checked against `claude.exe` strings (`instructionFiles` defaults to `claude-md-or-agents-md`):
+
+| Folder contents | Did Claude see the codeword written in `AGENTS.md`? | Label |
+|---|---|---|
+| `AGENTS.md` only | Yes | V |
+| `AGENTS.md` + `CLAUDE.md` (without an import) | **No** | V |
+| `AGENTS.md` + `CLAUDE.md` holding only the line `@AGENTS.md` | Yes | V |
+| `AGENTS.md` in the parent folder, run in a child folder | Yes (parent folders are read) | V |
+| `CLAUDE.md` in the parent folder, `AGENTS.md` in the run folder | **No** (the parent's `CLAUDE.md` turns `AGENTS.md` off) | V |
+
+Conclusion: Creating `AGENTS.md` alone does not reach Claude Code when any parent folder (such as `D:\Koding\CLAUDE.md`) has a `CLAUDE.md`. A local `@AGENTS.md` import in the project's own `CLAUDE.md` bridges it without modifying any parent folder. [V]
+
+### 7.2 Instruction files read per provider (G2, 2026-12-18; CLI versions re-checked 2026-12-19)
+
+| Provider (installed version) | Reads at start | Evidence & label |
+|---|---|---|
+| Claude Code `2.1.352` (`2.1.353` on 2026-12-19) | `CLAUDE.md`, `CLAUDE.local.md`, `.claude\CLAUDE.md` (folder and parents). `AGENTS.md` only when no `CLAUDE.md` exists. Supports `@file` import | Probe (5 G1 cases) and binary strings [V] |
+| `agy` `1.6.0` | `AGENTS.md`. **Does not read `CLAUDE.md`.** Also `GEMINI.md` | Probe: `agy --no-server -p` saw `AGENTS.md` and missed `CLAUDE.md` [V]; `GEMINI.md` from binary strings (`GEMINI.md AGENTS.md`) [I] |
+| Gemini CLI `0.71.1` (`0.74.1` on 2026-12-19) | `GEMINI.md` (`DEFAULT_CONTEXT_FILENAME`; `context.fileName` can name others); has import processor (`importFormat`) | Binary strings [I]; `@AGENTS.md` import inside `GEMINI.md` blocked by login refusal in `S01b` [U] |
+| OpenCode `2.3.2` | `AGENTS.md`. Also `CLAUDE.md` when Claude compatibility is on, dropped when `AGENTS.md` exists (`J0e`/`z0e` in binary) | Binary strings [I] |
+| Codex `0.172.0` (`codex-cli 0.172.0`) | `AGENTS.override.md`, then `AGENTS.md` (`codex-home\src\instructions`) | Binary strings [I] |
+| Cursor (`cursor-agent`) | Not installed (docs say `AGENTS.md` and `.cursor\rules`) | `cursor-agent` absent on PC (`S01c`) [U] |
+
+### 7.3 Spike `M24a-S01` results (2026-12-19)
+
+| Probe | CLI & version | Exact commands & setup | Result | Label |
+|---|---|---|---|---|
+| **S01a — Claude `--resume`** | `claude` `2.1.353 (Claude Code)` | Scratch folder with `CLAUDE.md` (`@AGENTS.md`) + `AGENTS.md` (`Codeword: ALPHA`):<br>1. `claude --model claude-haiku-5-5 --permission-mode bypassPermissions --tools "" -p "What is the codeword in AGENTS.md? Reply with just the codeword." --output-format json < nul` → captured `session_id` and `ALPHA` (1 turn).<br>2. Updated `AGENTS.md` to `Codeword: BETA`.<br>3. `claude --model claude-haiku-5-5 --permission-mode bypassPermissions --tools "" --resume <id> -p "What is the codeword in AGENTS.md? Reply with just the codeword." --output-format json < nul` | **Re-reads `CLAUDE.md` and `@AGENTS.md` on `--resume`:** replied `BETA` in 1 turn with all tools disabled (`--tools ""`). Also re-confirmed without `--tools ""` (`num_turns=1`, `BETA`). | V |
+| **S01a — Claude `/clear`** | `claude` `2.1.353 (Claude Code)` | Interactive Windows ConPTY (`CreatePseudoConsole`) in a scratch folder with `CLAUDE.md` (`@AGENTS.md`) + `AGENTS.md` (`Codeword: ALPHA`):<br>1. Spawned `claude.exe --model claude-haiku-5-5 --permission-mode bypassPermissions --tools ""`.<br>2. Sent `"What is the codeword in AGENTS.md? Reply with just the codeword."` → saw `ALPHA`.<br>3. Updated `AGENTS.md` to `Codeword: BETA`, sent `/clear`, then sent `"What is the codeword in AGENTS.md? Reply with just the codeword."` | **Re-reads `CLAUDE.md` and `@AGENTS.md` on `/clear`:** Turn 2 after `/clear` replied `BETA` with all tools disabled (`--tools ""`). | V |
+| **S01b — Gemini `@` import** | `gemini.cmd` `0.74.1` | Scratch folder with `AGENTS.md` (`Codeword: GAMMA`) + `GEMINI.md` (`@AGENTS.md`). Note: plain `gemini.cmd -p ...` failed folder trust first; re-ran once with:<br>`gemini.cmd --skip-trust -p "What is the codeword? Reply with just the codeword." < nul` | **Login / client refused:** `An unexpected critical error occurred: This client is no longer supported for Gemini Code Assist for individuals. To continue using Gemini, please migrate to the Antigravity suite of products: https://antigravity.google`. `@AGENTS.md` import remains unverified (`GEMINI_IMPORT_VERIFIED = false`). | U |
+| **S01c — Cursor CLI** | Not installed | Checked `Get-Command cursor-agent`, `where.exe cursor-agent`, and `%LOCALAPPDATA%\Programs\cursor`, `%USERPROFILE%\.local\bin`, `%APPDATA%\npm`. | **`cursor-agent` is not installed.** Only the editor launcher (`C:\Users\Luthfi\AppData\Local\Programs\cursor\resources\app\bin\cursor.cmd` / `Cursor.exe`) exists. `cursor` reach remains `Unverified`. | U |
+
+Plan impact from `M24a-S01`:
+- **S01a:** Save Review for running Claude agents can note that `--resume` and `/clear` re-read `CLAUDE.md`/`@AGENTS.md`, while keeping the queued re-read note (default on) for already-running sessions without restart/clear.
+- **S01b:** Keep `GEMINI_IMPORT_VERIFIED = false` in `am-core/src/workflow.rs` (the `GEMINI.md` bridge stays disabled per D11; Gemini agents rely on the start-brief `Project rules:` line).
+- **S01c:** Keep `cursor` as `ReachState::Unverified` (`"cursor-agent not verified [U]"`) in `am-core/src/workflow.rs`.

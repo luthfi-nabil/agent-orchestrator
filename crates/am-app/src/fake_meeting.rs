@@ -139,6 +139,13 @@ impl Details {
             MeetingState::Failed(FailedStep::Notes) => Some("the notes agent did not report done within 20 minutes and was stopped.".to_owned()),
             _ => None,
         };
+        // "Standup" is the demo's past Realtime meeting; the others ran After finished.
+        let (realtime, topic, suggestions) = if r.id == "standup" {
+            let (topic, sugs) = crate::fake_assist::past_demo();
+            (true, Some(topic), sugs)
+        } else {
+            (false, None, Vec::new())
+        };
         MeetingDetail {
             row: r.clone(),
             source: if r.mode == RecMode::Video {
@@ -188,6 +195,9 @@ impl Details {
             lines,
             total_lines: if transcript { e.total_lines } else { 0 },
             dropped: 14,
+            realtime,
+            topic,
+            suggestions,
         }
     }
 

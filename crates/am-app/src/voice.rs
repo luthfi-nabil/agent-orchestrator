@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 
 use iced::keyboard::{key::Named, Key, Modifiers};
 
+use crate::app::TabKey;
+use crate::model::FloorId;
+
 /// A hold shorter than this does nothing (F16.8h).
 pub const MIN_HOLD: Duration = Duration::from_millis(300);
 /// A press and release inside this time is a click: recording goes on until the second click.
@@ -23,12 +26,21 @@ pub enum Via {
     Mouse,
 }
 
+/// Which window, tab, floor, and composer box owns a voice input session (M24b).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceTarget {
+    pub win: Option<iced::window::Id>,
+    pub tab_key: TabKey,
+    pub floor: FloorId,
+    pub key: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum Stage {
     Idle,
     /// The microphone is open. `latched`: started by a click, stopped by the next one.
     Held {
-        target: String,
+        target: VoiceTarget,
         via: Via,
         latched: bool,
         since: Instant,
@@ -37,11 +49,11 @@ pub enum Stage {
     },
     /// The speech model is being loaded (first use after idle).
     Loading {
-        target: String,
+        target: VoiceTarget,
     },
     /// The sound is being transcribed.
     Busy {
-        target: String,
+        target: VoiceTarget,
         secs: u32,
     },
 }
@@ -51,13 +63,34 @@ impl Stage {
         matches!(self, Self::Idle)
     }
 
-    /// The composer (draft key) this stage belongs to.
-    pub fn target(&self) -> Option<&str> {
+    /// The composer target this stage belongs to.
+    pub fn target(&self) -> Option<&VoiceTarget> {
         match self {
             Self::Idle => None,
             Self::Held { target, .. } | Self::Loading { target } | Self::Busy { target, .. } => {
                 Some(target)
             }
+        }
+    }
+
+    pub fn matches(&self, tab_key: TabKey, key: &str) -> bool {
+        self.target()
+            .is_some_and(|t| t.tab_key == tab_key && t.key == key)
+    }
+
+    pub fn matches_win(
+        &self,
+        win: Option<iced::window::Id>,
+        main_win: Option<iced::window::Id>,
+    ) -> bool {
+        let Some(t) = self.target() else {
+            return false;
+        };
+        match (t.win, win) {
+            (Some(tw), Some(w)) => tw == w,
+            (None, Some(w)) => main_win.is_none_or(|m| m == w),
+            (Some(tw), None) => main_win == Some(tw),
+            (None, None) => true,
         }
     }
 }
@@ -76,18 +109,15 @@ pub enum Note {
     Failed(String),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct VoiceUi {
     pub stage: Stage,
-    pub notes: HashMap<String, Note>,
+    pub notes: HashMap<(TabKey, String), Note>,
 }
 
-impl Default for VoiceUi {
+impl Default for Stage {
     fn default() -> Self {
-        Self {
-            stage: Stage::Idle,
-            notes: HashMap::new(),
-        }
+        Self::Idle
     }
 }
 
@@ -121,15 +151,17 @@ pub enum VoiceEvent {
 pub enum VoiceMsg {
     /// A key nothing else took (the app's key listener).
     KeyDown {
+        win: Option<iced::window::Id>,
         key: Key,
         modifiers: Modifiers,
     },
     KeyUp {
+        win: Option<iced::window::Id>,
         key: Key,
         modifiers: Modifiers,
     },
-    /// The button was pressed in the composer with this draft key.
-    MouseDown(String),
+    /// The button was pressed in the composer with this target.
+    MouseDown(VoiceTarget),
     MouseUp,
 }
 

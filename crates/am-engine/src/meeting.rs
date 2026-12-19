@@ -19,9 +19,11 @@
 
 use crate::api::*;
 use crate::floor::Floor;
+use crate::live::{LiveConfig, LiveOut, LiveParams, LivePass};
 use crate::media::{policy, Claim, MediaHandle, Phase};
 use crate::meeting_files as files;
 use crate::meeting_pass::{self, PassError, PassOutput, PassParams, PassProgress};
+use am_core::assist::{logdata, LiveInfo, LiveState};
 use am_core::eventlog::EventKind;
 use am_core::layout::MeetingLayout;
 use am_core::meeting::{
@@ -39,6 +41,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// The Realtime recording that runs (what the meeting assistant needs of it).
+pub(crate) struct RealtimeInfo {
+    pub id: String,
+    pub dir: PathBuf,
+    pub title: String,
+    pub started_at: String,
+}
 
 /// What one call leaves for the floor to send, log or report.
 pub(crate) enum Out {
@@ -119,6 +129,17 @@ impl Current {
     }
 }
 
+struct LiveRun {
+    pass: LivePass,
+    /// Set when the recording ended: how long the live pass has been asked to leave.
+    stopped: Option<Instant>,
+}
+
+/// The live pass must leave within this long after the stop; then the final pass starts anyway.
+const LIVE_LEAVES: Duration = Duration::from_secs(10);
+/// The assistant reads `live_news` each turn; if nobody does, the oldest are dropped.
+const LIVE_NEWS_MAX: usize = 4000;
+
 struct PassRun {
     step: Step,
     rx: Receiver<Result<PassOutput, PassError>>,
@@ -138,6 +159,10 @@ struct Waiting {
 
 #[derive(Default)]
 pub(crate) struct Meetings {
+    /// The live pass of a Realtime recording (milestone 11, `live.rs`).
+    live: Option<LiveRun>,
+    /// What the live pass said, for the meeting assistant (`take_live_news`).
+    live_news: Vec<LiveOut>,
     current: Option<Current>,
     pass: Option<PassRun>,
     waiting: Option<Waiting>,
@@ -190,6 +215,7 @@ impl Meetings {
                 seconds: c.seconds(),
                 mode: c.file.mode,
                 muted: c.muted,
+                assist: None,
             });
         }
         if self.pass.is_none() && self.waiting.is_none() {
@@ -201,6 +227,7 @@ impl Meetings {
                     seconds: n.seconds,
                     mode: n.mode,
                     muted: false,
+                    assist: None,
                 });
             }
         }
@@ -216,7 +243,40 @@ impl Meetings {
             seconds: s.seconds,
             mode: s.mode,
             muted: false,
+            assist: None,
         })
+    }
+
+    /// The Realtime recording that runs now, for the meeting assistant (milestone 11, `assist.rs`).
+    /// `None` while nothing records, for an After finished meeting and from the stop on.
+    pub(crate) fn realtime_recording(&self) -> Option<RealtimeInfo> {
+        let c = self.current.as_ref()?;
+        (c.rec.is_some() && c.file.assist == Assist::Realtime).then(|| RealtimeInfo {
+            id: c.id.clone(),
+            dir: c.dir.clone(),
+            title: c.file.title.clone(),
+            started_at: c.file.started_at.clone(),
+        })
+    }
+
+    /// Seconds from the start of the recording that runs now (`None` when nothing records).
+    pub(crate) fn live_clock(&self) -> Option<f64> {
+        let rec = self.current.as_ref()?.rec.as_ref()?;
+        Some(rec.audio.elapsed().as_secs_f64())
+    }
+
+    /// Change the `live` block of the meeting `id` when it is the current one (the same block the
+    /// live pass fills) and save `meeting.json` when something changed.
+    pub(crate) fn update_live(&mut self, id: &str, f: impl FnOnce(&mut LiveInfo)) {
+        let Some(c) = self.current.as_mut().filter(|c| c.id == id) else {
+            return;
+        };
+        let before = c.file.live.clone();
+        f(c.file.live.get_or_insert_with(LiveInfo::default));
+        if c.file.live != before {
+            let (dir, file) = (c.dir.clone(), c.file.clone());
+            self.save(&dir, &file);
+        }
     }
 
     pub(crate) fn busy_with(&self, id: &str) -> bool {
@@ -242,6 +302,7 @@ impl Meetings {
             seconds: f.seconds,
             mode: f.mode,
             muted,
+            assist: None,
         }));
     }
 
@@ -331,7 +392,12 @@ impl Meetings {
             if let Some(p) = &self.pass {
                 g.end_pass(p.ticket);
             }
+            if let Some(l) = &self.live {
+                l.pass.cancel();
+                g.end_pass(l.pass.ticket_id());
+            }
         }
+        self.live = None;
         self.pass = None;
         self.waiting = None;
     }
@@ -352,7 +418,13 @@ impl Meetings {
             return self.refuse("recording is not set up in this engine");
         };
         if assist == Assist::Realtime {
-            return self.refuse("Realtime comes with milestone 11; choose After finished");
+            let g = media.lock();
+            if g.model_path(&g.settings().speech_model).is_none() {
+                return self.refuse(format!(
+                    "the speech model \"{}\" is not on this PC; download it in the settings, or choose After finished",
+                    g.settings().speech_model
+                ));
+            }
         }
         let (settings, mic, loopback, real, free) = {
             let g = media.lock();
@@ -420,8 +492,21 @@ impl Meetings {
         }
         let dir = meetings_dir.join(&id);
         let started = self.begin_recording(
-            env, media, &id, &dir, &title, mode, source, notes, &settings, mic, loopback, target,
-            src_info, real,
+            env,
+            media,
+            &id,
+            &dir,
+            &title,
+            mode,
+            source,
+            notes,
+            &settings,
+            mic,
+            loopback,
+            target,
+            src_info,
+            real,
+            assist == Assist::Realtime,
         );
         if let Err(e) = started {
             media.lock().release(&env.floor, &id);
@@ -434,6 +519,156 @@ impl Meetings {
             }
             self.refuse(e);
         }
+        // A Realtime meeting (milestone 11): the mark goes into `meeting.json`; the assistant is
+        // started by `Floor::assist_tick` from `realtime_recording`.
+        if assist == Assist::Realtime {
+            if let Some(c) = self.current.as_mut().filter(|c| c.id == id) {
+                c.file.assist = Assist::Realtime;
+                let (d, f) = (c.dir.clone(), c.file.clone());
+                self.save(&d, &f);
+            }
+            self.start_live(env, media, &id, &settings);
+        }
+    }
+
+    /// Starts the live pass of the Realtime recording `id` (plan-m11.md 2.3). The recording does not
+    /// depend on it: when it cannot start, the recording goes on and the news says why.
+    fn start_live(
+        &mut self,
+        env: &Env,
+        media: &MediaHandle,
+        id: &str,
+        s: &am_core::media::MediaSettings,
+    ) {
+        let Some(c) = self.current.as_mut().filter(|c| c.id == id) else {
+            return;
+        };
+        let Some(tap) = c.rec.as_ref().and_then(|r| r.audio.take_tap()) else {
+            return;
+        };
+        let transcript = MeetingLayout::at(&c.dir).transcript_jsonl();
+        let (ticket, vad_you, vad_others) = {
+            let mut g = media.lock();
+            match g.start_pass(&s.speech_model) {
+                Ok(t) => (t, g.vad_maker(), g.vad_maker()),
+                Err(e) => {
+                    return self.live_start_failed(e);
+                }
+            }
+        };
+        let ticket_id = ticket.id;
+        let started = LivePass::start(LiveParams {
+            tap,
+            ticket,
+            vad_you,
+            vad_others,
+            language: policy(s.language),
+            hint: Self::hint_for(env, &s.hint_words),
+            transcript,
+            first_seq: 0,
+            config: LiveConfig::default(),
+        });
+        match started {
+            Ok(pass) => {
+                self.live = Some(LiveRun {
+                    pass,
+                    stopped: None,
+                });
+                if let Some(c) = self.current.as_mut() {
+                    c.file.live.get_or_insert_with(LiveInfo::default).state = LiveState::Running;
+                }
+            }
+            Err(e) => {
+                media.lock().end_pass(ticket_id);
+                self.live_start_failed(e);
+            }
+        }
+    }
+
+    fn live_start_failed(&mut self, reason: String) {
+        if let Some(c) = self.current.as_mut() {
+            c.file.live.get_or_insert_with(LiveInfo::default).state = LiveState::Stalled;
+        }
+        self.live_news.push(LiveOut::Stalled { reason });
+    }
+
+    /// What the live pass said since the last call: lines, "behind", skips, failures. The meeting
+    /// assistant (`assist.rs`) reads it each turn.
+    #[allow(dead_code)] // read by `assist.rs` (M11-B05)
+    pub(crate) fn take_live_news(&mut self) -> Vec<LiveOut> {
+        std::mem::take(&mut self.live_news)
+    }
+
+    /// True while the live pass of a recording exists (it ends after the recording stops).
+    #[allow(dead_code)] // read by `assist.rs` (M11-B04)
+    pub(crate) fn live_running(&self) -> bool {
+        self.live.is_some()
+    }
+
+    /// Polls the live pass: lines become `MeetingEvent::Segment`, "behind" a log line, the numbers go
+    /// into `meeting.json` (`live`); an ended pass is let go.
+    fn tick_live(&mut self, env: &Env) {
+        let Some(run) = &mut self.live else { return };
+        let outs = run.pass.poll_live();
+        let stats = run.pass.stats();
+        let ended = run.pass.is_ended();
+        let ticket = run.pass.ticket_id();
+        let meeting = self.current.as_ref().map(|c| c.id.clone());
+        let mut stalled = false;
+        for o in outs {
+            match &o {
+                LiveOut::Segment(seg) => self.ev(MeetingEvent::Segment(seg.view())),
+                LiveOut::Behind { seconds } => {
+                    if let Some(m) = &meeting {
+                        self.log(EventKind::LiveBehind, logdata::behind(m, *seconds));
+                    }
+                }
+                LiveOut::Stalled { .. } => stalled = true,
+                LiveOut::Skipped { .. } | LiveOut::Failed { .. } | LiveOut::Ended => {}
+            }
+            self.live_news.push(o);
+        }
+        if self.live_news.len() > LIVE_NEWS_MAX {
+            let extra = self.live_news.len() - LIVE_NEWS_MAX;
+            self.live_news.drain(..extra);
+        }
+        if let Some(c) = self.current.as_mut() {
+            let l = c.file.live.get_or_insert_with(LiveInfo::default);
+            l.segments = stats.segments;
+            l.max_behind_seconds = stats.max_behind_seconds;
+            l.skipped_seconds = stats.skipped_seconds;
+            if stalled {
+                l.state = LiveState::Stalled;
+            }
+            if ended && l.state != LiveState::Stalled {
+                l.state = LiveState::Ended;
+            }
+        }
+        if ended {
+            if let Some(m) = &env.media {
+                m.lock().end_pass(ticket);
+            }
+            self.live = None;
+        }
+    }
+
+    /// The final pass must not start while the live pass can still write (plan-m11.md 2.3: never both).
+    /// True when it may.
+    fn live_gone(&mut self, env: &Env) -> bool {
+        let Some(run) = &mut self.live else {
+            return true;
+        };
+        let since = *run.stopped.get_or_insert_with(Instant::now);
+        if since.elapsed() < LIVE_LEAVES {
+            return false;
+        }
+        // it does not leave: cancel it, so it writes nothing more, and go on
+        run.pass.cancel();
+        if let Some(m) = &env.media {
+            m.lock().end_pass(run.pass.ticket_id());
+        }
+        self.live = None;
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -453,6 +688,7 @@ impl Meetings {
         target: Option<CaptureTarget>,
         src_info: SourceInfo,
         real: bool,
+        realtime: bool,
     ) -> Result<(), String> {
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
@@ -462,6 +698,8 @@ impl Meetings {
             mic,
             loopback,
             video_mix: mode == MeetingMode::Video,
+            // Realtime: the live pass reads both tracks in pieces of 0.5 s (`AudioTap`)
+            tap: realtime,
             ..Default::default()
         })
         .map_err(|e| format!("cannot start the sound recording: {e}"))?;
@@ -566,6 +804,9 @@ impl Meetings {
         }
         let now = rec.audio.elapsed().as_secs_f64();
         rec.audio.set_mic_muted(on);
+        if let Some(l) = &self.live {
+            l.pass.set_muted(on);
+        }
         if on {
             c.mute_from = now;
         } else {
@@ -591,6 +832,11 @@ impl Meetings {
     fn begin_finish(&mut self, env: &Env, reason: Option<String>) {
         let Some(c) = &mut self.current else { return };
         let Some(rec) = c.rec.take() else { return };
+        // Realtime: the waiting live pieces are dropped so the final pass starts at once
+        if let Some(l) = &mut self.live {
+            l.pass.stop();
+            l.stopped = Some(Instant::now());
+        }
         if c.muted {
             let now = rec.audio.elapsed().as_secs_f64();
             c.file.mutes.push(MuteSpan {
@@ -777,6 +1023,9 @@ impl Meetings {
     }
 
     fn tick_finishing(&mut self, env: &Env) {
+        if !self.live_gone(env) {
+            return;
+        }
         let Some(c) = &mut self.current else { return };
         let Some(rx) = &c.fin else { return };
         let fin = match rx.try_recv() {
@@ -1233,6 +1482,7 @@ impl Meetings {
 
     /// One engine turn.
     pub(crate) fn tick(&mut self, env: &Env) {
+        self.tick_live(env);
         if self.current.as_ref().is_some_and(|c| c.rec.is_some()) {
             self.tick_recording(env);
         } else if self.current.as_ref().is_some_and(|c| c.fin.is_some()) {
@@ -1369,7 +1619,16 @@ impl Floor {
                 assist,
                 source,
                 notes,
-            } => m.start(&env, title, mode, assist, source, notes),
+                assistant,
+            } => {
+                // read by `Floor::assist_begin` when the Realtime recording shows (and dropped
+                // when the start was refused)
+                self.assist.start_choice = assistant;
+                m.start(&env, title, mode, assist, source, notes);
+                if m.realtime_recording().is_none() {
+                    self.assist.start_choice = None;
+                }
+            }
             EngineCommand::MeetingStop => m.stop(&env),
             EngineCommand::MeetingMute { on } => m.mute(on),
             EngineCommand::MeetingList => m.list(&env),

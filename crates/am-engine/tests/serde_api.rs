@@ -35,13 +35,17 @@ fn commands_read_from_adjacently_tagged_camel_case_json() {
         }
         other => panic!("wrong command: {other:?}"),
     }
-    assert!(cmd(json!({ "type": "queueMove", "data": { "agent": "a", "item": "i", "to": "top" } })).is_ok());
+    assert!(cmd(
+        json!({ "type": "queueMove", "data": { "agent": "a", "item": "i", "to": "top" } })
+    )
+    .is_ok());
     assert!(cmd(json!({ "type": "doesNotExist" })).is_err());
 }
 
 #[test]
 fn a_secret_is_readable_from_json_but_never_shown_by_debug() {
-    let c = cmd(json!({ "type": "secretSave", "data": { "name": "TOKEN", "value": "hunter2" } })).unwrap();
+    let c = cmd(json!({ "type": "secretSave", "data": { "name": "TOKEN", "value": "hunter2" } }))
+        .unwrap();
     assert!(!format!("{c:?}").contains("hunter2"), "{c:?}");
     match c {
         EngineCommand::SecretSave { name, value } => {

@@ -79,11 +79,7 @@ impl Runner for SystemRunner {
         for k in crate::provider::inherited_env_to_remove() {
             cmd.env_remove(k);
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
+        crate::hide_console(&mut cmd);
         // The login check runs in a Job Object with bounded pipe reads (M9-2, M2-R6): a `.cmd`
         // shim's grandchild that keeps the pipe open cannot hang the check or outlive a kill.
         let out = run_captured(cmd, timeout).ok()?;
@@ -175,14 +171,28 @@ pub fn check_spec(spec: LoginSpec, command: &str, runner: &dyn Runner) -> LoginS
 }
 
 /// Results cached for [`CACHE_TTL`], keyed by provider.
-#[derive(Default)]
 pub struct LoginCache {
     map: Mutex<HashMap<String, (Instant, LoginState)>>,
+    ttl: Duration,
+}
+
+impl Default for LoginCache {
+    fn default() -> Self {
+        Self::with_ttl(CACHE_TTL)
+    }
 }
 
 impl LoginCache {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A cache that trusts a result for `ttl` (tests make it short).
+    pub fn with_ttl(ttl: Duration) -> Self {
+        Self {
+            map: Mutex::default(),
+            ttl,
+        }
     }
 
     /// Cached result, or run `check` and store it. `force` (the "test login" button) skips the cache.
@@ -196,7 +206,7 @@ impl LoginCache {
         let key = crate::provider_screen::canonical(provider);
         if !force {
             if let Some((at, st)) = self.map.lock().unwrap().get(&key) {
-                if now.duration_since(*at) < CACHE_TTL {
+                if now.duration_since(*at) < self.ttl {
                     return st.clone();
                 }
             }
@@ -211,7 +221,7 @@ impl LoginCache {
         let key = crate::provider_screen::canonical(provider);
         let map = self.map.lock().unwrap();
         let (at, st) = map.get(&key)?;
-        (now.duration_since(*at) < CACHE_TTL).then(|| st.clone())
+        (now.duration_since(*at) < self.ttl).then(|| st.clone())
     }
 
     /// Store a result (checked off-thread).
@@ -411,11 +421,7 @@ pub(crate) fn run_captured(
     c.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
+    crate::hide_console(&mut c);
     let mut child = c.spawn().map_err(|e| e.to_string())?;
     am_term::job::assign_app(child.id());
     let job = am_term::job::SessionJob::for_pid(child.id());
@@ -824,7 +830,9 @@ mod opencode_credential_tests {
 
     #[test]
     fn auth_list_lines_are_recognised() {
-        assert!(opencode_has_credential("OpenCode Console  Personal                    stored"));
+        assert!(opencode_has_credential(
+            "OpenCode Console  Personal                    stored"
+        ));
         assert!(opencode_has_credential("\x1b[32m●\x1b[0m  Anthropic oauth"));
         assert!(opencode_has_credential("OpenAI api"));
         assert!(!opencode_has_credential("0 credentials"));

@@ -125,6 +125,8 @@ impl FakeTerm {
             screen_rows: self.rows,
             lines,
             alt_screen: false,
+            mouse_report: false,
+            mouse_enc: Default::default(),
             cursor: Some((cursor_col.min(self.cols.saturating_sub(1)), cursor_row)),
         }
     }

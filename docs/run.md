@@ -145,3 +145,22 @@ Each provider and model can run its agents with the provider's skip-permission f
 - **Existing agents:** keep the choice they had. A floor from before this milestone is migrated once (`skipSchema: 1` in `registry.json`, logged as `skip_migrated`). Its lead is set to "Never skip".
 - **When it applies:** a change applies at the next start of each agent. A running agent shows a `*` on its skip badge until it restarts.
 - **Flags:** Claude Code uses `--dangerously-skip-permissions`. Codex, Antigravity, Gemini, OpenCode and Cursor use their own flag, set in Providers.
+
+## Realtime meeting assist (milestone 11; M11-B07, 2026-12-16)
+
+Realtime transcribes while the meeting runs and an assistant agent posts suggestions based on the board, chat and fleet of the floor. "After finished" (milestone 10) is unchanged.
+
+**Try it with the demo (no model, no microphone):** `AM_DEMO=1` and run the app. Open Meetings, press Start, pick **Realtime**. A scripted meeting "Weekly sync" plays one step per second: live lines in two languages, topics, suggestions of every kind, a "behind" note, a skipped stretch and a stall at 46 s. Pin, Dismiss, Clear all, Ask (answer after 3 s), Pause, Start again and "Detach" (the suggestions window) all work on the script. The past meeting "Standup" shows the Suggestions tab and the pinned list.
+
+**Try it for real.**
+1. Build with the speech engine: `--features vulkan` (or `whisper`) on `am-app`, with the build tools of the Media crate section above. A default build has no Whisper: Realtime then fails to transcribe. The installer and zip from `scripts\package.ps1` have it since 2026-12-17 (`-NoSpeech` leaves it out); packages built before that date do not.
+2. Have the model file `%LOCALAPPDATA%\AgentMonitor\models\ggml-large-v3-turbo.bin` (Settings > Recording and speech > Download, or "Use a file I have"). Without it a Realtime start is refused with "the speech model ... is not on this PC".
+3. Start a recording and choose Realtime in the dialog. The dialog also picks the assistant (default: the orchestrator's provider and model, or the saved choice in Settings > Meeting assistant) or "Live transcript only", which keeps every word on the PC and starts no agent.
+4. The panel shows the live text and the suggestions. "Detach" opens the suggestions window (always on top, see-through, not in the taskbar; place and size are saved in `app.json` key `overlay`). Hiding it from screen sharing is a switch in the settings group, off by default.
+
+**Cargo features.** `media` (default) is needed for Realtime. `whisper`, `vulkan`, `cuda` as in the recording section. **Built without `media`** (`--no-default-features`): Realtime and every assist command are refused with "built without recording" (`MeetingEvent::Refused` for the start, `AssistEvent::Refused` for pause, restart, ask, mark and clear) and the Meetings screen shows that sentence. Check: `cargo check -p am-engine --no-default-features`, `cargo check -p am-app --no-default-features`, `cargo test -p am-engine --no-default-features --test meeting_off`.
+
+**Files of a Realtime meeting** (in the meeting folder): `transcript.jsonl` (live lines, `pass: live`; after the stop the final pass replaces them), `suggestions.jsonl` (suggestion, topic, mark and turn lines), `meeting.json` with a `live` block. The assistant's own folder has `digest.md`. Settings group `assist` is in `media.json`.
+
+**Tests without hardware:** `cargo test -p am-engine --test live_flow --test assist_flow --test assist_updates_flow --test assist_intake_flow -- --test-threads=1` (a WAV file stands in for the sound, a fake worker for Whisper, a plain shell for the assistant). Not covered by tests: a real model on the card, real CLI answers, the delay from sentence to suggestion, the window on a real screen (M11-T02, M11-T03).
+

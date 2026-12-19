@@ -47,6 +47,11 @@ impl Floor {
     }
 
     pub(crate) fn on_agent_call_usage(&mut self, agent: &str, u: CallUsage) {
+        // The meeting assistant (milestone 11) has no turn cap: its tokens are not counted, so no
+        // budget pauses it and no other agent is paused because a meeting ran (F19.6a, F19.6c).
+        if self.registry.get(agent).is_some_and(|a| a.is_assist()) {
+            return;
+        }
         let delta = self
             .budgets
             .counters
@@ -123,6 +128,11 @@ impl Floor {
             .collect();
 
         for a in agents {
+            // F19.6a: no token budget (floor or agent) pauses the meeting assistant.
+            if a.is_assist() {
+                self.pause_remove(&a.id, PauseKind::Budget);
+                continue;
+            }
             let (limit, _own) = self.budgets.file.effective_agent_limit(&a.id, a.token_cap);
             let used = self.budgets.file.agent_used_raw(&a.id, now);
             if limit > 0

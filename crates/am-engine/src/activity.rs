@@ -42,7 +42,8 @@ pub(crate) fn tap_rule(kind: EventKind) -> Tap {
         | Settings | TrustAccepted | ModelMismatch | TempHeld | Steer | Secret | Connection
         | ChatPost | ChatAnswer | ChatClose | ChatRefused | Error | Recovery | MeetingStart
         | MeetingStop | MeetingTranscribed | MeetingNotes | MeetingCard | MeetingFailed
-        | ModelDownload | VoiceInput | Remove => Tap::NotShown,
+        | ModelDownload | VoiceInput | Remove | AssistStart | AssistStop | AssistSuggestion
+        | AssistStalled | AssistRefresh | LiveBehind | Cancel | Workflow => Tap::NotShown,
     }
 }
 
@@ -954,6 +955,9 @@ impl Floor {
         }
         let mut errors: Vec<(String, String)> = vec![];
         for (agent, items) in per {
+            if self.teardowns.is_tearing_down(&agent) {
+                continue;
+            }
             let Some(rec) = self.registry.get(&agent).cloned() else {
                 continue;
             };

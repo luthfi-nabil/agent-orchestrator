@@ -72,18 +72,16 @@ fn unescaped_windows_path_is_delivered() {
     let p = project();
     let r = Rig::open(&p);
     r.create("Ann");
-    r.wait("ann", |r| {
-        r.h.layout().agent("ann").dir().is_dir()
-    });
+    r.wait("ann", |r| r.h.layout().agent("ann").dir().is_dir());
     r.write(
         "lead",
         "win.json",
         r#"{"to":"ann","act":"inform","subject":"paths","body":"C:\msys64\mingw64\bin and D:\Koding\AgentMonitor\app\target-m18-be"}"#,
     );
     r.wait("delivered", |r| {
-        r.all_inbox("ann")
-            .iter()
-            .any(|m| m.body == r"C:\msys64\mingw64\bin and D:\Koding\AgentMonitor\app\target-m18-be")
+        r.all_inbox("ann").iter().any(|m| {
+            m.body == r"C:\msys64\mingw64\bin and D:\Koding\AgentMonitor\app\target-m18-be"
+        })
     });
     assert!(r.bounces("lead").is_empty());
 }
@@ -101,8 +99,12 @@ fn failed_outbox_files_bounce_to_the_sender() {
     r.wait("bounces", |r| r.bounces("lead").len() >= 2);
     let b = r.bounces("lead");
     assert!(b.iter().all(|m| m.from == "agent-monitor"));
-    assert!(b.iter().any(|m| m.subject.contains("ghost.json") && m.body.contains("unknown recipient") && m.body.contains("Fix the reported problem")));
-    assert!(b.iter().any(|m| m.subject.contains("bad.json") && m.body.contains("bad message JSON") && m.body.contains("escape backslashes")));
+    assert!(b.iter().any(|m| m.subject.contains("ghost.json")
+        && m.body.contains("unknown recipient")
+        && m.body.contains("Fix the reported problem")));
+    assert!(b.iter().any(|m| m.subject.contains("bad.json")
+        && m.body.contains("bad message JSON")
+        && m.body.contains("escape backslashes")));
     let f = r.dir("lead").join("outbox/.failed");
     assert!(f.join("bad.json").exists() && f.join("ghost.json").exists());
 }
@@ -136,16 +138,29 @@ fn hop_limit_bounce_tells_the_sender_to_start_a_new_message() {
     let r = Rig::open(&p);
     r.create("Ann");
     r.wait("ann", |r| r.h.layout().agent("ann").dir().is_dir());
-    let draft = message::MessageDraft::parse(r#"{"to":"lead","act":"inform","subject":"deep","body":"b"}"#).unwrap();
+    let draft =
+        message::MessageDraft::parse(r#"{"to":"lead","act":"inform","subject":"deep","body":"b"}"#)
+            .unwrap();
     let mut m = message::stamp(&draft, "ann", "lead", 8);
     message::write_inbox(r.h.layout(), &mut m).unwrap();
     r.write(
         "lead",
         "reply.json",
-        &format!(r#"{{"to":"ann","act":"inform","subject":"re","body":"b","in_reply_to":"{}"}}"#, m.id),
+        &format!(
+            r#"{{"to":"ann","act":"inform","subject":"re","body":"b","in_reply_to":"{}"}}"#,
+            m.id
+        ),
     );
-    r.wait("hop bounce", |r| r.bounces("lead").iter().any(|b| b.subject.contains("reply.json")));
-    let b = r.bounces("lead").into_iter().find(|b| b.subject.contains("reply.json")).unwrap();
+    r.wait("hop bounce", |r| {
+        r.bounces("lead")
+            .iter()
+            .any(|b| b.subject.contains("reply.json"))
+    });
+    let b = r
+        .bounces("lead")
+        .into_iter()
+        .find(|b| b.subject.contains("reply.json"))
+        .unwrap();
     assert!(b.body.contains("hop limit"));
     assert!(b.body.contains("without `in_reply_to`"));
     assert!(!b.body.contains("escape backslashes"));

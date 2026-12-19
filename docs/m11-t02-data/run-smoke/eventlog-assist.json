@@ -1,0 +1,23 @@
+[
+  {
+    "time": "2026-12-17T03:48:27.834Z",
+    "kind": "assist-start",
+    "agent": "meeting-assistant",
+    "data": {
+      "agent": "meeting-assistant",
+      "meeting": "2026-12-17_10-48_m11-t02",
+      "model": "claude-sonnet-5-5",
+      "provider": "claude"
+    }
+  },
+  {
+    "time": "2026-12-17T03:51:14.052Z",
+    "kind": "assist-stop",
+    "agent": "meeting-assistant",
+    "data": {
+      "agent": "meeting-assistant",
+      "meeting": "2026-12-17_10-48_m11-t02",
+      "reason": "recording ended"
+    }
+  }
+]

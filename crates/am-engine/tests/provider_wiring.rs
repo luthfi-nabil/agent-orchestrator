@@ -50,7 +50,13 @@ impl Provider for Launchy {
                 "Adding a new directory:",
                 "D:/x/.agentmonitor",
                 "Is this a directory you created or one you trust?",
-                "No, exit",
+                // the real dialog has a cursor marker on the selected row; the startup detector
+                // needs it (`^>` is cmd's escape for `>`, which would redirect)
+                if cfg!(windows) {
+                    "^> No, exit"
+                } else {
+                    "> No, exit"
+                },
                 "  Yes, add it",
                 "Enter to confirm",
             ];
@@ -837,7 +843,10 @@ fn session_defense_in_depth_strips_api_keys_from_spec_env_unless_provider_allows
     });
     let txt = r.text("ann");
     assert!(txt.contains("ENV=m15-ok"), "{txt}");
-    assert!(!txt.contains("sneaky-key"), "defense-in-depth failed: {txt}");
+    assert!(
+        !txt.contains("sneaky-key"),
+        "defense-in-depth failed: {txt}"
+    );
 
     // Now test provider-level `allow_api_keys: true` in `provider_settings` with `rec.allow_api_keys == false`.
     let p2 = project();

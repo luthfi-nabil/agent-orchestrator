@@ -27,6 +27,7 @@ impl Floor {
     }
 
     pub(crate) fn scan_agent_requests(&mut self) {
+        self.assist_refuse_agent_requests();
         for (dir, done, failed) in self.agent_request_dirs() {
             for path in message::json_files(&dir) {
                 let Ok(text) = std::fs::read_to_string(&path) else {
@@ -100,7 +101,10 @@ impl Floor {
             self.ensure_runtime(&rec.id);
             self.start_session(&rec.id, None);
             if let Some(why) = self.refused_note(&rec.id) {
-                return Ok(format!("created agent `{}`, not started yet: {why}", rec.id));
+                return Ok(format!(
+                    "created agent `{}`, not started yet: {why}",
+                    rec.id
+                ));
             }
             return Ok(format!("created agent `{}`", rec.id));
         }

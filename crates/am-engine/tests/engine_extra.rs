@@ -47,6 +47,13 @@ impl Rig {
             })
             .expect("no floor view yet")
     }
+    fn queue(&mut self, agent: &str) -> Option<am_engine::QueueView> {
+        self.drain();
+        self.events.iter().rev().find_map(|e| match e {
+            EngineEvent::Queue(q) if q.agent == agent => Some(q.clone()),
+            _ => None,
+        })
+    }
     fn wait(&mut self, what: &str, f: impl Fn(&mut Rig) -> bool) {
         let t = Instant::now();
         while t.elapsed() < Duration::from_secs(25) {
@@ -269,7 +276,8 @@ fn message_to_self_is_refused_and_broadcast_skips_archived() {
         // ann also gets the app's bounce for the refused `self.json` (M19)
         let m = r.all_mail("ann");
         m.iter().filter(|x| x.subject == "bc").count() == 1
-            && m.iter().any(|x| x.subject.starts_with("Outbox message failed: self.json"))
+            && m.iter()
+                .any(|x| x.subject.starts_with("Outbox message failed: self.json"))
     });
     std::thread::sleep(Duration::from_millis(400));
     assert!(
@@ -797,6 +805,7 @@ fn interrupted_turn_without_stop_hook_returns_to_idle_and_is_woken_again() {
     std::fs::write(p.join(".agentmonitor/settings.json"), settings.to_string()).unwrap();
     let mut c = cfg();
     c.interrupt_idle = Duration::from_millis(1500);
+    c.queue_continue_on_failure = true;
     c.providers = vec![std::sync::Arc::new(TeleFake)];
     let (h, rx) = EngineHandle::open(&p, c).unwrap();
     let mut r = Rig {
@@ -848,7 +857,7 @@ fn interrupted_turn_without_stop_hook_returns_to_idle_and_is_woken_again() {
     r.wait("idle after boot", |r| state(r) == Some(AgentState::Idle));
     let before = wakes(&r);
 
-    // A message wakes Ann; the turn starts (prompt) but never ends (no stop: user pressed Esc).
+    // A message wakes Ann; the turn starts (prompt) but never ends (no stop: stuck at limit / manual Esc).
     r.send_file(
         "lead",
         "m1.json",
@@ -861,11 +870,46 @@ fn interrupted_turn_without_stop_hook_returns_to_idle_and_is_woken_again() {
         state(r) == Some(AgentState::Idle)
     });
 
-    // A later message is injected again instead of piling up behind a stuck Active state.
+    // Plan section 10 L1: re-delivered at most once. Second wake also gets stuck without Stop hook.
+    r.wait("second wake (single retry)", |r| wakes(r) == before + 2);
+    append("prompt");
+    r.wait("active on retry", |r| state(r) == Some(AgentState::Active));
+    r.wait("recovers to idle after second interrupt", |r| {
+        state(r) == Some(AgentState::Idle)
+    });
+
+    // Wait past another interrupt_idle window: must NEVER wake a third time; item is Failed and
+    // message stays in inbox/.
+    std::thread::sleep(Duration::from_millis(1800));
+    assert_eq!(wakes(&r), before + 2, "must not re-wake a third time");
+    let failed = r.queue("ann").unwrap();
+    assert!(
+        failed.items.iter().any(|i| {
+            i.item.state == am_core::queue::ItemState::Failed
+                && i.item
+                    .error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("turn ended twice without an answer"))
+        }),
+        "expected Failed item after two interrupted turns: {:?}",
+        failed.items
+    );
+    assert!(
+        !message::list_inbox(r.h.layout(), "ann").unwrap().is_empty(),
+        "messages must stay in inbox/ after L1 failure"
+    );
+    assert!(
+        std::fs::read_dir(r.h.layout().agent("ann").inbox_cancelled())
+            .map(|mut d| d.next().is_none())
+            .unwrap_or(true),
+        "L1 must NOT file unrequested interrupted messages as cancelled"
+    );
+
+    // A later message (m2) still wakes the agent normally under M16 continue-on-failure.
     r.send_file(
         "lead",
         "m2.json",
         serde_json::json!({"to":"ann","act":"request","subject":"two"}),
     );
-    r.wait("second wake", |r| wakes(r) == before + 2);
+    r.wait("new message wakes agent", |r| wakes(r) == before + 3);
 }

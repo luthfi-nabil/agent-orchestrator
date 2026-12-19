@@ -149,15 +149,13 @@ fn tele_project() -> PathBuf {
 }
 
 fn settle_tele(r: &mut MultiRig, id: &str) {
-    r.wait("running", |r| {
-        r.agent_view(id).is_some_and(|a| a.running)
-    });
+    r.wait("running", |r| r.agent_view(id).is_some_and(|a| a.running));
     append_tele(&r.project, id, "session");
     r.wait("brief delivering", |r| {
         r.queue(id).is_some_and(|q| {
-            q.items
-                .iter()
-                .any(|i| i.item.state == ItemState::Delivering || i.item.state == ItemState::Delivered)
+            q.items.iter().any(|i| {
+                i.item.state == ItemState::Delivering || i.item.state == ItemState::Delivered
+            })
         })
     });
     append_tele(&r.project, id, "prompt");
@@ -238,19 +236,20 @@ fn nonblocking_failed_queue_setting_controls_pause_bypass_resume_and_retry() {
                 i.item.text.as_deref() == Some("echo ITEM_TWO")
                     && i.item.state == ItemState::Delivered
             }) && q.items.iter().any(|i| {
-                i.item.text.as_deref() == Some("echo ITEM_ONE")
-                    && i.item.state == ItemState::Failed
+                i.item.text.as_deref() == Some("echo ITEM_ONE") && i.item.state == ItemState::Failed
             })
         })
     });
 
     // 3. Manual Pause (PauseKind::User) + Resume in non-blocking mode must NOT auto-retry ITEM_ONE.
-    r.engine.send(&r.floor, EngineCommand::QueuePause("ann".into()));
+    r.engine
+        .send(&r.floor, EngineCommand::QueuePause("ann".into()));
     r.wait("user pause active", |r| {
         r.queue("ann")
             .is_some_and(|q| q.pause_reasons.iter().any(|p| p.reason == PauseKind::User))
     });
-    r.engine.send(&r.floor, EngineCommand::QueueResume("ann".into()));
+    r.engine
+        .send(&r.floor, EngineCommand::QueueResume("ann".into()));
     r.wait("user pause cleared", |r| {
         r.queue("ann").is_some_and(|q| !q.paused)
     });
@@ -281,19 +280,22 @@ fn nonblocking_failed_queue_setting_controls_pause_bypass_resume_and_retry() {
             },
         );
     }
-    r.wait("ITEM_THREE fails without pausing and ITEM_FOUR starts delivering", |r| {
-        r.queue("ann").is_some_and(|q| {
-            !q.paused
-                && q.items.iter().any(|i| {
-                    i.item.text.as_deref() == Some("echo ITEM_THREE")
-                        && i.item.state == ItemState::Failed
-                })
-                && q.items.iter().any(|i| {
-                    i.item.text.as_deref() == Some("echo ITEM_FOUR")
-                        && i.item.state == ItemState::Delivering
-                })
-        })
-    });
+    r.wait(
+        "ITEM_THREE fails without pausing and ITEM_FOUR starts delivering",
+        |r| {
+            r.queue("ann").is_some_and(|q| {
+                !q.paused
+                    && q.items.iter().any(|i| {
+                        i.item.text.as_deref() == Some("echo ITEM_THREE")
+                            && i.item.state == ItemState::Failed
+                    })
+                    && q.items.iter().any(|i| {
+                        i.item.text.as_deref() == Some("echo ITEM_FOUR")
+                            && i.item.state == ItemState::Delivering
+                    })
+            })
+        },
+    );
     append_tele(&project, "ann", "prompt");
     append_tele(&project, "ann", "stop");
     r.wait("ITEM_FOUR delivered", |r| {

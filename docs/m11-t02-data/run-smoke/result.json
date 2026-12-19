@@ -1,0 +1,204 @@
+{
+  "aborted": null,
+  "assistStates": [
+    {
+      "state": "Starting/None/",
+      "w": 0.0000413
+    },
+    {
+      "state": "Reading/None/",
+      "w": 4.3185027
+    },
+    {
+      "state": "Listening/None/",
+      "w": 9.4232915
+    },
+    {
+      "state": "Starting/None/",
+      "w": 60.9601369
+    },
+    {
+      "state": "Reading/None/",
+      "w": 61.2026154
+    },
+    {
+      "state": "Listening/None/",
+      "w": 66.2036319
+    },
+    {
+      "state": "Starting/None/",
+      "w": 101.8137952
+    },
+    {
+      "state": "Reading/None/",
+      "w": 102.3845371
+    },
+    {
+      "state": "Listening/None/",
+      "w": 106.8582684
+    },
+    {
+      "state": "Off/None/",
+      "w": 166.2757817
+    }
+  ],
+  "assistantStarts": 1,
+  "behindMaxSeconds": 0,
+  "cardSuggestionDelay": {
+    "max": 22.6271294,
+    "median": 22.6271294,
+    "n": 2,
+    "p90": 22.6271294
+  },
+  "clipSeconds": 106.0,
+  "clips": "C:\\Users\\Luthfi\\AppData\\Local\\Temp\\claude\\s\\702703946726\\scratchpad\\m11t02\\clips-smoke",
+  "fileSuggestions": 4,
+  "flagged": [],
+  "recordingStartedAfter": "0.0",
+  "referenceWords": 37,
+  "refreshes": [],
+  "segments": 4,
+  "sentences": [
+    {
+      "autoCorrect": false,
+      "card": "",
+      "end": 33.58,
+      "heard": "Hello everyone, thanks for joining the call.",
+      "id": 1,
+      "kind": "filler",
+      "speakerOk": true,
+      "start": 30.0,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "Hello everyone, thanks for joining the call.",
+      "textDelay": 9.685700400000002,
+      "who": "others",
+      "wordEdits": 0,
+      "words": 7
+    },
+    {
+      "autoCorrect": true,
+      "card": "AMN-1",
+      "end": 56.28,
+      "heard": "Before we continue, I think we still need to check the login page",
+      "id": 2,
+      "kind": "card",
+      "speakerOk": true,
+      "start": 51.58,
+      "suggestion": {
+        "cards": [
+          "AMN-1"
+        ],
+        "kind": "Info",
+        "quote": "we still need to check the login page",
+        "seq": 1,
+        "text": "AMN-1 (Login page) is already done: merged and shipped on 14 December, all tests pass. No need to check it again."
+      },
+      "suggestionDelay": 8.065905299999997,
+      "text": "Before we continue, I think we still need to check the login page.",
+      "textDelay": 1.376661900000002,
+      "who": "you",
+      "wordEdits": 0,
+      "words": 13
+    },
+    {
+      "autoCorrect": true,
+      "card": "AMN-3",
+      "end": 82.62,
+      "heard": "We should probably test the csv export with a large file",
+      "id": 3,
+      "kind": "card",
+      "speakerOk": true,
+      "start": 78.28,
+      "suggestion": {
+        "cards": [
+          "AMN-3"
+        ],
+        "kind": "Info",
+        "quote": "test the csv export with a large file",
+        "seq": 3,
+        "text": "AMN-3 (CSV export) is already done and was tested with a 200 MB file. No new large-file test needed unless you want a bigger size."
+      },
+      "suggestionDelay": 22.6271294,
+      "text": "We should probably test the CSV export with a large file.",
+      "textDelay": 1.0780336999999918,
+      "who": "others",
+      "wordEdits": 0,
+      "words": 11
+    },
+    {
+      "autoCorrect": false,
+      "card": "",
+      "end": 97.36,
+      "heard": "Okay, that is all for today",
+      "id": 4,
+      "kind": "filler",
+      "speakerOk": true,
+      "start": 94.62,
+      "suggestion": null,
+      "suggestionDelay": null,
+      "text": "Okay, that is all for today.",
+      "textDelay": 1.3111095000000006,
+      "who": "you",
+      "wordEdits": 0,
+      "words": 6
+    }
+  ],
+  "stalls": [],
+  "stoppedAt": 166.0341568,
+  "suggestions": 4,
+  "textDelay": {
+    "max": 9.685700400000002,
+    "median": 1.376661900000002,
+    "n": 4,
+    "p90": 9.685700400000002,
+    "under15": 4
+  },
+  "topics": 2,
+  "turnAnswerSeconds": {
+    "max": null,
+    "median": null,
+    "p90": null
+  },
+  "turns": 2,
+  "unprompted": [],
+  "usage": [
+    {
+      "fiveHour": 51,
+      "t": 0.0,
+      "weekly": 65
+    },
+    {
+      "fiveHour": 51,
+      "t": 29.9599589,
+      "weekly": 65
+    },
+    {
+      "fiveHour": 52,
+      "t": 59.9937426,
+      "weekly": 65
+    },
+    {
+      "fiveHour": 52,
+      "t": 90.0258252,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 52,
+      "t": 120.0382552,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 52,
+      "t": 150.071035,
+      "weekly": 66
+    },
+    {
+      "fiveHour": 52,
+      "t": 169.3169647,
+      "weekly": 66
+    }
+  ],
+  "video": false,
+  "wordErrors": 0
+}

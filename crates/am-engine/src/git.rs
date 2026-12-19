@@ -1,13 +1,17 @@
 //! Git worktrees for isolated temps. Shells out to `git`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+
+fn git_command(repo: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(repo).args(args).stdin(Stdio::null());
+    crate::hide_console(&mut cmd);
+    cmd
+}
 
 fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
+    let out = git_command(repo, args)
         .output()
         .map_err(|e| format!("cannot run git: {e}"))?;
     if out.status.success() {
@@ -198,11 +202,10 @@ mod tests {
     }
 
     fn have_git() -> bool {
-        Command::new("git")
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+        let mut cmd = Command::new("git");
+        cmd.arg("--version").stdin(Stdio::null());
+        crate::hide_console(&mut cmd);
+        cmd.output().map(|o| o.status.success()).unwrap_or(false)
     }
 
     fn repo() -> PathBuf {
@@ -290,5 +293,20 @@ mod tests {
         let d = std::env::temp_dir().join(format!("am-git-none-{}", rand_suffix()));
         std::fs::create_dir_all(&d).unwrap();
         assert!(create_worktree(&d, &d.join("wt"), "temp/y").is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn git_command_runs_non_interactively_with_hidden_console() {
+        if !have_git() {
+            return;
+        }
+        let r = repo();
+        let out = git_command(&r, &["status", "--porcelain"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert!(String::from_utf8_lossy(&out.stdout).trim().is_empty());
+        let _ = std::fs::remove_dir_all(&r);
     }
 }

@@ -24,6 +24,7 @@ impl App {
                 }
                 let open_log = s == Screen::EventLog;
                 let open_fleet = s == Screen::Fleet;
+                let open_workflow = s == Screen::Workflow;
                 if s == Screen::Providers && self.screen != Screen::Providers {
                     self.prov_ui.skip_note = false;
                 }
@@ -35,6 +36,9 @@ impl App {
                 }
                 if open_fleet {
                     self.read_fleet();
+                }
+                if open_workflow {
+                    self.ensure_workflow_screen_loaded();
                 }
             }
             Message::Escape => {
@@ -48,6 +52,13 @@ impl App {
                 } else if self.media.page.delete.is_some() {
                     self.media.page.delete = None;
                 } else if self.modal.is_some() {
+                    if matches!(self.modal, Some(Modal::WorkflowSaveReview)) {
+                        if let Some(fid) = self.active_floor_id() {
+                            if let Some(ui) = self.workflow_ui.get_mut(&fid) {
+                                ui.save_review = None;
+                            }
+                        }
+                    }
                     self.modal = None;
                 } else if self.composer.close_history_popovers(self.tab_key()) {
                 } else if self.term_find.open {
@@ -187,6 +198,38 @@ impl App {
             Message::ReopenLast => {
                 if let Some(p) = self.closed.first().cloned() {
                     return Task::done(Message::ReopenClosed(p));
+                }
+            }
+            Message::MoveTabToWindow(_key) => {
+                self.tab_menu = None;
+                if self.main_visible_tab_count() <= 1 {
+                    return Task::none();
+                }
+                // Step 2 (m24b-fe2) opens the reduced floor window for `_key`.
+            }
+            Message::TabCopyPath(key) => {
+                self.tab_menu = None;
+                if let Some(i) = self.tab_index(key) {
+                    let path_str = self.tabs[i].path.display().to_string();
+                    #[cfg(test)]
+                    {
+                        self.last_copied_path = Some(path_str.clone());
+                    }
+                    return iced::clipboard::write(path_str);
+                }
+            }
+            Message::TabShowInExplorer(key) => {
+                self.tab_menu = None;
+                if let Some(i) = self.tab_index(key) {
+                    let path = self.tabs[i].path.clone();
+                    let res = if cfg!(test) || std::env::var_os("AM_DEMO").is_some() {
+                        screens::about::open_folder_with(&path, &|_| Ok(()))
+                    } else {
+                        screens::about::open_folder(&path)
+                    };
+                    if let Err(e) = res {
+                        self.error = Some(e);
+                    }
                 }
             }
             Message::WindowResized(size) => {

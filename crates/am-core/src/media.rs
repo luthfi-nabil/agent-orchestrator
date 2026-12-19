@@ -147,6 +147,8 @@ pub struct MediaSettings {
     pub notice_shown: bool,
     /// A speech model file the user picked ("use a file I already have"), by model name.
     pub model_files: Vec<ModelFile>,
+    /// The "Meeting assistant" group (milestone 11, plan-m11.md 2.10).
+    pub assist: crate::assist::AssistSettings,
 }
 
 /// A model the user pointed at ("use a file I already have").
@@ -178,6 +180,7 @@ impl Default for MediaSettings {
             longest_recording_seconds: 4 * 3600,
             notice_shown: false,
             model_files: vec![],
+            assist: Default::default(),
         }
     }
 }
@@ -217,6 +220,7 @@ impl MediaSettings {
             self.push_to_talk = d.push_to_talk;
         }
         self.hint_words.retain(|w| !w.trim().is_empty());
+        self.assist.sanitize();
     }
 }
 

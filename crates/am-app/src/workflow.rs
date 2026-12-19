@@ -1,0 +1,848 @@
+//! UI state, messages, and pure helpers for the project workflow file feature (M24a, plan-m24.md §5).
+//!
+//! Boundary (M24a.2f): performs ZERO project file reads or writes. All disk I/O goes through
+//! `EngineCommand::WorkflowOpen` / `WorkflowSave` / `WorkflowDismissFlag` / `WorkflowStatus`.
+//! Screens import UI-facing types from this module rather than `am_core` or `am_engine`, while
+//! pure formatting, diffing, template, list-conversion, and reach functions delegate directly to
+//! `am_core::workflow` so live preview and save review match the engine 100%.
+
+use std::path::PathBuf;
+
+use iced::widget::text_editor;
+
+use am_core::workflow as core;
+
+/// Allowed root/dot-claude workflow targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(clippy::enum_variant_names)]
+pub enum WorkflowTarget {
+    AgentsMd,
+    ClaudeMd,
+    DotClaudeMd,
+}
+
+impl WorkflowTarget {
+    pub fn default_name(self) -> &'static str {
+        match self {
+            Self::AgentsMd => "AGENTS.md",
+            Self::ClaudeMd => "CLAUDE.md",
+            Self::DotClaudeMd => ".claude/CLAUDE.md",
+        }
+    }
+
+    pub fn to_core(self) -> core::WorkflowTarget {
+        match self {
+            Self::AgentsMd => core::WorkflowTarget::AgentsMd,
+            Self::ClaudeMd => core::WorkflowTarget::ClaudeMd,
+            Self::DotClaudeMd => core::WorkflowTarget::DotClaudeMd,
+        }
+    }
+
+    pub fn from_core(t: core::WorkflowTarget) -> Self {
+        match t {
+            core::WorkflowTarget::AgentsMd => Self::AgentsMd,
+            core::WorkflowTarget::ClaudeMd => Self::ClaudeMd,
+            core::WorkflowTarget::DotClaudeMd => Self::DotClaudeMd,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineEnding {
+    Crlf,
+    Lf,
+}
+
+impl LineEnding {
+    pub fn default_for_os() -> Self {
+        Self::from_core(core::LineEnding::default_for_os())
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Crlf => "CRLF",
+            Self::Lf => "LF",
+        }
+    }
+
+    pub fn to_core(self) -> core::LineEnding {
+        match self {
+            Self::Crlf => core::LineEnding::Crlf,
+            Self::Lf => core::LineEnding::Lf,
+        }
+    }
+
+    pub fn from_core(e: core::LineEnding) -> Self {
+        match e {
+            core::LineEnding::Crlf => Self::Crlf,
+            core::LineEnding::Lf => Self::Lf,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListStyle {
+    Dash,
+    Asterisk,
+    Numbered,
+}
+
+impl ListStyle {
+    pub fn is_numbered(self) -> bool {
+        matches!(self, Self::Numbered)
+    }
+
+    pub fn marker(self, index: usize) -> String {
+        match self {
+            Self::Dash => "•".to_owned(),
+            Self::Asterisk => "*".to_owned(),
+            Self::Numbered => format!("{}.", index + 1),
+        }
+    }
+
+    pub fn to_core(self) -> core::ListStyle {
+        match self {
+            Self::Dash => core::ListStyle::Dash,
+            Self::Asterisk => core::ListStyle::Asterisk,
+            Self::Numbered => core::ListStyle::Numbered,
+        }
+    }
+
+    pub fn from_core(s: core::ListStyle) -> Self {
+        match s {
+            core::ListStyle::Dash => Self::Dash,
+            core::ListStyle::Asterisk => Self::Asterisk,
+            core::ListStyle::Numbered => Self::Numbered,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SectionBody {
+    List {
+        style: ListStyle,
+        items: Vec<String>,
+    },
+    Description {
+        text: String,
+        kept_verbatim: bool,
+    },
+}
+
+impl SectionBody {
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::List { items, .. } => items.iter().all(|s| s.trim().is_empty()),
+            Self::Description { text, .. } => text.trim().is_empty(),
+        }
+    }
+
+    pub fn to_core(&self) -> core::SectionBody {
+        match self {
+            Self::List { style, items } => core::SectionBody::List {
+                style: style.to_core(),
+                items: items.clone(),
+            },
+            Self::Description {
+                text,
+                kept_verbatim,
+            } => core::SectionBody::Description {
+                text: text.clone(),
+                kept_verbatim: *kept_verbatim,
+            },
+        }
+    }
+
+    pub fn from_core(b: &core::SectionBody) -> Self {
+        match b {
+            core::SectionBody::List { style, items } => Self::List {
+                style: ListStyle::from_core(*style),
+                items: items.clone(),
+            },
+            core::SectionBody::Description {
+                text,
+                kept_verbatim,
+            } => Self::Description {
+                text: text.clone(),
+                kept_verbatim: *kept_verbatim,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    pub id: String,
+    pub level: u8,
+    pub title: String,
+    pub body: SectionBody,
+    pub raw: String,
+    pub dirty: bool,
+    pub title_dirty: bool,
+}
+
+impl Section {
+    pub fn is_dirty(&self) -> bool {
+        self.dirty || self.title_dirty
+    }
+
+    pub fn to_core(&self) -> core::Section {
+        core::Section {
+            id: self.id.clone(),
+            level: self.level,
+            title: self.title.clone(),
+            body: self.body.to_core(),
+            raw: self.raw.clone(),
+            dirty: self.dirty,
+            title_dirty: self.title_dirty,
+        }
+    }
+
+    pub fn from_core(s: &core::Section) -> Self {
+        Self {
+            id: s.id.clone(),
+            level: s.level,
+            title: s.title.clone(),
+            body: SectionBody::from_core(&s.body),
+            raw: s.raw.clone(),
+            dirty: s.dirty,
+            title_dirty: s.title_dirty,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowDoc {
+    pub has_bom: bool,
+    pub eol: LineEnding,
+    pub ends_with_newline: bool,
+    pub sections: Vec<Section>,
+}
+
+impl WorkflowDoc {
+    pub fn to_core(&self) -> core::WorkflowDoc {
+        core::WorkflowDoc {
+            has_bom: self.has_bom,
+            eol: self.eol.to_core(),
+            ends_with_newline: self.ends_with_newline,
+            sections: self.sections.iter().map(Section::to_core).collect(),
+        }
+    }
+
+    pub fn from_core(d: &core::WorkflowDoc) -> Self {
+        Self {
+            has_bom: d.has_bom,
+            eol: LineEnding::from_core(d.eol),
+            ends_with_newline: d.ends_with_newline,
+            sections: d.sections.iter().map(Section::from_core).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReachState {
+    Reads,
+    NotRead,
+    ViaBrief,
+    Unverified,
+}
+
+impl ReachState {
+    pub fn from_core(s: core::ReachState) -> Self {
+        match s {
+            core::ReachState::Reads => Self::Reads,
+            core::ReachState::NotRead => Self::NotRead,
+            core::ReachState::ViaBrief => Self::ViaBrief,
+            core::ReachState::Unverified => Self::Unverified,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderReach {
+    pub provider: String,
+    pub label: String,
+    pub state: ReachState,
+    pub detail: String,
+}
+
+impl ProviderReach {
+    pub fn from_core(r: &core::ProviderReach) -> Self {
+        Self {
+            provider: r.provider.clone(),
+            label: r.label.clone(),
+            state: ReachState::from_core(r.state),
+            detail: r.detail.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkflowSummary {
+    pub flagged: bool,
+    pub dismissed: bool,
+    pub has_any_file: bool,
+    pub primary_target: Option<WorkflowTarget>,
+    pub primary_name: Option<String>,
+    pub parent_file: Option<PathBuf>,
+    pub half_covered: bool,
+    pub reach: Vec<ProviderReach>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowFileEntry {
+    pub target: WorkflowTarget,
+    pub name: String,
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkflowStatus {
+    pub summary: WorkflowSummary,
+    pub files: Vec<WorkflowFileEntry>,
+    pub has_gemini_agent: bool,
+    pub gemini_import_verified: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BridgeAction {
+    Create,
+    Prepend,
+    AlreadyPresent,
+}
+
+impl BridgeAction {
+    pub fn from_core(a: &core::BridgeAction) -> Self {
+        match a {
+            core::BridgeAction::Create => Self::Create,
+            core::BridgeAction::Prepend => Self::Prepend,
+            core::BridgeAction::AlreadyPresent => Self::AlreadyPresent,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BridgePlan {
+    pub file_name: String,
+    pub action: BridgeAction,
+    pub new_text: Option<String>,
+}
+
+impl BridgePlan {
+    pub fn from_core(p: &core::BridgePlan) -> Self {
+        Self {
+            file_name: p.file_name.clone(),
+            action: BridgeAction::from_core(&p.action),
+            new_text: p.new_text.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffKind {
+    Context,
+    Added,
+    Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffLine {
+    pub kind: DiffKind,
+    pub old_line: Option<usize>,
+    pub new_line: Option<usize>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffHunk {
+    pub header: String,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowConflict {
+    pub target: WorkflowTarget,
+    pub path: PathBuf,
+    pub disk_hash: Option<String>,
+    pub disk_modified: Option<String>,
+    pub disk_text: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum WorkflowNote {
+    Status(WorkflowStatus),
+    Loaded {
+        target: WorkflowTarget,
+        path: PathBuf,
+        hash: String,
+        modified_iso: Option<String>,
+        raw_text: String,
+        doc: WorkflowDoc,
+        running_agents: usize,
+        claude_bridge: Option<BridgePlan>,
+        gemini_bridge: Option<BridgePlan>,
+        status: WorkflowStatus,
+    },
+    Missing {
+        target: WorkflowTarget,
+        path: PathBuf,
+        running_agents: usize,
+        claude_bridge: Option<BridgePlan>,
+        gemini_bridge: Option<BridgePlan>,
+        status: WorkflowStatus,
+    },
+    Refused {
+        target: WorkflowTarget,
+        path: PathBuf,
+        reason: String,
+    },
+    Saved {
+        target: WorkflowTarget,
+        path: PathBuf,
+        hash: String,
+        claude_bridge: Option<BridgeAction>,
+        gemini_bridge: Option<BridgeAction>,
+        bridge_warning: Option<String>,
+        notified_agents: usize,
+    },
+    SaveConflict(WorkflowConflict),
+    SaveFailed {
+        target: WorkflowTarget,
+        reason: String,
+    },
+}
+
+// ---- Pure Core Wrappers (zero I/O) ----------------------------------------------------------
+
+pub fn doc_render(doc: &WorkflowDoc) -> String {
+    core::render(&doc.to_core())
+}
+
+pub fn doc_diff_hunks(old: &str, new: &str, context: usize) -> Vec<DiffHunk> {
+    core::diff_hunks(old, new, context)
+        .into_iter()
+        .map(|h| DiffHunk {
+            header: h.header,
+            lines: h
+                .lines
+                .into_iter()
+                .map(|l| DiffLine {
+                    kind: match l.kind {
+                        core::DiffKind::Context => DiffKind::Context,
+                        core::DiffKind::Added => DiffKind::Added,
+                        core::DiffKind::Removed => DiffKind::Removed,
+                    },
+                    old_line: l.old_line,
+                    new_line: l.new_line,
+                    text: l.text,
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+pub fn doc_default_template(project_name: &str, eol: LineEnding) -> WorkflowDoc {
+    WorkflowDoc::from_core(&core::default_template(project_name, eol.to_core()))
+}
+
+pub fn doc_empty_template(project_name: &str, eol: LineEnding) -> WorkflowDoc {
+    WorkflowDoc::from_core(&core::empty_template(project_name, eol.to_core()))
+}
+
+pub fn can_convert_to_list(text: &str) -> Option<(ListStyle, Vec<String>)> {
+    core::can_convert_to_list(text).map(|(style, items)| (ListStyle::from_core(style), items))
+}
+
+pub fn list_to_description(style: ListStyle, items: &[String]) -> String {
+    core::list_to_description(style.to_core(), items)
+}
+
+pub fn has_placeholder(text: &str) -> bool {
+    core::has_placeholder(text)
+}
+
+pub fn count_section_placeholders(sec: &Section) -> usize {
+    let mut count = usize::from(has_placeholder(&sec.title));
+    match &sec.body {
+        SectionBody::List { items, .. } => {
+            count += items.iter().filter(|s| has_placeholder(s)).count();
+        }
+        SectionBody::Description { text, .. } => {
+            if has_placeholder(text) {
+                count += text.lines().filter(|l| has_placeholder(l)).count().max(1);
+            }
+        }
+    }
+    count
+}
+
+pub fn count_doc_placeholders(doc: &WorkflowDoc) -> usize {
+    doc.sections.iter().map(count_section_placeholders).sum()
+}
+
+pub fn doc_has_placeholder(doc: &WorkflowDoc) -> bool {
+    doc.sections.iter().any(|s| {
+        has_placeholder(&s.title)
+            || match &s.body {
+                SectionBody::List { items, .. } => items.iter().any(|i| has_placeholder(i)),
+                SectionBody::Description { text, .. } => has_placeholder(text),
+            }
+    })
+}
+
+/// Compute the post-save "Read by" reach table for the Save Review modal (D7).
+/// Updates dynamically when the user toggles the Claude/Gemini bridge tick boxes.
+pub fn compute_post_save_reach(
+    target: WorkflowTarget,
+    doc: &WorkflowDoc,
+    status: &WorkflowStatus,
+    claude_bridge: Option<&BridgePlan>,
+    gemini_bridge: Option<&BridgePlan>,
+    write_claude_bridge: bool,
+    write_gemini_bridge: bool,
+) -> Vec<ProviderReach> {
+    let providers: Vec<String> = status
+        .summary
+        .reach
+        .iter()
+        .map(|r| r.provider.clone())
+        .collect();
+    let has_file = |t: WorkflowTarget| status.files.iter().any(|f| f.target == t);
+    let rendered = doc_render(doc);
+
+    let has_agents = target == WorkflowTarget::AgentsMd || has_file(WorkflowTarget::AgentsMd);
+    let has_claude = target == WorkflowTarget::ClaudeMd
+        || has_file(WorkflowTarget::ClaudeMd)
+        || (target == WorkflowTarget::AgentsMd && write_claude_bridge);
+    let has_dot_claude =
+        target == WorkflowTarget::DotClaudeMd || has_file(WorkflowTarget::DotClaudeMd);
+    let has_gemini = (target == WorkflowTarget::AgentsMd
+        && write_gemini_bridge
+        && status.has_gemini_agent
+        && status.gemini_import_verified)
+        || gemini_bridge.is_some();
+
+    let claude_imports = if target == WorkflowTarget::AgentsMd {
+        write_claude_bridge
+            || claude_bridge.is_some_and(|b| b.action == BridgeAction::AlreadyPresent)
+    } else if target == WorkflowTarget::ClaudeMd {
+        core::has_agents_import(&rendered)
+    } else {
+        status
+            .summary
+            .reach
+            .iter()
+            .find(|r| r.provider == "claude")
+            .is_some_and(|r| r.detail.contains("@AGENTS.md"))
+    };
+
+    let gemini_imports = if target == WorkflowTarget::AgentsMd {
+        (write_gemini_bridge && status.has_gemini_agent && status.gemini_import_verified)
+            || gemini_bridge.is_some_and(|b| b.action == BridgeAction::AlreadyPresent)
+    } else {
+        false
+    };
+
+    let parent_claude = status
+        .summary
+        .parent_file
+        .as_ref()
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| core::is_claude_md_name(&n.to_string_lossy()))
+        })
+        .cloned();
+
+    let facts = core::ScanFacts {
+        agents_md: has_agents.then(|| "AGENTS.md".into()),
+        claude_md: has_claude.then(|| "CLAUDE.md".into()),
+        dot_claude_md: has_dot_claude.then(|| ".claude/CLAUDE.md".into()),
+        gemini_md: has_gemini.then(|| "GEMINI.md".into()),
+        claude_imports_agents: claude_imports,
+        gemini_imports_agents: gemini_imports,
+        parent_claude_md: parent_claude,
+        parent_file: status.summary.parent_file.clone(),
+    };
+
+    core::compute_reach(&providers, &facts, status.gemini_import_verified)
+        .iter()
+        .map(ProviderReach::from_core)
+        .collect()
+}
+
+/// Format reach items as a single compact summary string for tooltips.
+pub fn format_reach_inline(reach: &[ProviderReach]) -> String {
+    reach
+        .iter()
+        .map(|r| {
+            let sym = match r.state {
+                ReachState::Reads | ReachState::ViaBrief => "✓",
+                ReachState::NotRead => "✗",
+                ReachState::Unverified => "?",
+            };
+            format!("{} {sym}", r.label)
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// Shorten a SHA-256 hex digest for compact display (e.g. `3b91…04`).
+pub fn short_hash(hash: &str) -> String {
+    let chars: Vec<char> = hash.chars().collect();
+    if chars.len() <= 10 {
+        hash.to_owned()
+    } else {
+        let head: String = chars[..4].iter().collect();
+        let tail: String = chars[chars.len() - 2..].iter().collect();
+        format!("{head}…{tail}")
+    }
+}
+
+/// Extract a local `HH:MM` timestamp from an ISO-8601 string if valid.
+pub fn format_clock(iso: Option<&str>) -> String {
+    let Some(raw) = iso else {
+        return "just now".to_owned();
+    };
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+        .unwrap_or_else(|_| raw.to_owned())
+}
+
+// ---- UI State & Messages --------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorMode {
+    Edit,
+    Preview,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentKind {
+    List,
+    Description,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkflowStage {
+    Idle,
+    PickFile,
+    CreateChoice {
+        target: WorkflowTarget,
+        path: PathBuf,
+        running_agents: usize,
+        claude_bridge: Option<BridgePlan>,
+        gemini_bridge: Option<BridgePlan>,
+    },
+    Editing,
+    Refused {
+        target: WorkflowTarget,
+        path: PathBuf,
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct SaveReviewState {
+    pub write_claude_bridge: bool,
+    pub write_gemini_bridge: bool,
+    pub notify_running: bool,
+    pub saving: bool,
+    pub error: Option<String>,
+}
+
+pub struct WorkflowUi {
+    pub status: WorkflowStatus,
+    pub stage: WorkflowStage,
+    pub target: Option<WorkflowTarget>,
+    pub is_new: bool,
+    pub path: Option<PathBuf>,
+    pub hash: Option<String>,
+    pub modified_iso: Option<String>,
+    pub raw_text: String,
+    pub doc: Option<WorkflowDoc>,
+    pub selected_sec: Option<String>,
+    pub mode: EditorMode,
+    pub desc_editor: text_editor::Content,
+    pub running_agents: usize,
+    pub claude_bridge: Option<BridgePlan>,
+    pub gemini_bridge: Option<BridgePlan>,
+    pub conflict: Option<WorkflowConflict>,
+    pub compare_open: bool,
+    pub save_review: Option<SaveReviewState>,
+    pub save_error: Option<String>,
+    pub toast: Option<String>,
+    pub structure_dirty: bool,
+    pub floor_menu_open: bool,
+    pub next_sec_seq: usize,
+}
+
+impl Default for WorkflowUi {
+    fn default() -> Self {
+        Self {
+            status: WorkflowStatus::default(),
+            stage: WorkflowStage::Idle,
+            target: None,
+            is_new: false,
+            path: None,
+            hash: None,
+            modified_iso: None,
+            raw_text: String::new(),
+            doc: None,
+            selected_sec: None,
+            mode: EditorMode::Edit,
+            desc_editor: text_editor::Content::new(),
+            running_agents: 0,
+            claude_bridge: None,
+            gemini_bridge: None,
+            conflict: None,
+            compare_open: false,
+            save_review: None,
+            save_error: None,
+            toast: None,
+            structure_dirty: false,
+            floor_menu_open: false,
+            next_sec_seq: 1,
+        }
+    }
+}
+
+impl WorkflowUi {
+    /// True when the editor holds unsaved changes (or a newly created draft).
+    pub fn is_dirty(&self) -> bool {
+        if !matches!(self.stage, WorkflowStage::Editing) {
+            return false;
+        }
+        let Some(doc) = &self.doc else {
+            return false;
+        };
+        if self.is_new || self.structure_dirty {
+            return true;
+        }
+        doc.sections.iter().any(Section::is_dirty)
+    }
+
+    pub fn can_save(&self) -> bool {
+        self.is_dirty() && self.conflict.is_none()
+    }
+
+    pub fn dirty_section_count(&self) -> usize {
+        self.doc
+            .as_ref()
+            .map_or(0, |d| d.sections.iter().filter(|s| s.is_dirty()).count())
+    }
+
+    pub fn selected_section(&self) -> Option<&Section> {
+        let doc = self.doc.as_ref()?;
+        let id = self.selected_sec.as_deref()?;
+        doc.sections.iter().find(|s| s.id == id)
+    }
+
+    pub fn selected_section_mut(&mut self) -> Option<&mut Section> {
+        let id = self.selected_sec.clone()?;
+        let doc = self.doc.as_mut()?;
+        doc.sections.iter_mut().find(|s| s.id == id)
+    }
+
+    /// Sync `desc_editor` to the currently selected section if it is in Description mode.
+    pub fn sync_desc_editor(&mut self) {
+        let text = match self.selected_section().map(|s| &s.body) {
+            Some(SectionBody::Description { text, .. }) => text.clone(),
+            _ => String::new(),
+        };
+        self.desc_editor = text_editor::Content::with_text(&text);
+    }
+
+    pub fn select_section(&mut self, id: String) {
+        self.selected_sec = Some(id);
+        self.compare_open = false;
+        self.sync_desc_editor();
+    }
+
+    /// Start editing a newly created document (From template or Empty).
+    pub fn start_draft(&mut self, target: WorkflowTarget, path: PathBuf, doc: WorkflowDoc) {
+        self.target = Some(target);
+        self.is_new = true;
+        self.path = Some(path);
+        self.hash = None;
+        self.modified_iso = None;
+        self.raw_text.clear();
+        let first_sec = doc
+            .sections
+            .get(1)
+            .or_else(|| doc.sections.first())
+            .map(|s| s.id.clone());
+        self.doc = Some(doc);
+        self.stage = WorkflowStage::Editing;
+        self.mode = EditorMode::Edit;
+        self.conflict = None;
+        self.compare_open = false;
+        self.save_review = None;
+        self.save_error = None;
+        self.toast = None;
+        self.structure_dirty = false;
+        self.selected_sec = first_sec;
+        self.sync_desc_editor();
+    }
+
+    /// Number of unedited sections preserved verbatim on save.
+    pub fn kept_exact_count(&self) -> usize {
+        self.doc.as_ref().map_or(0, |d| {
+            d.sections
+                .iter()
+                .filter(|s| !s.is_dirty() && !s.raw.is_empty())
+                .count()
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum WorkflowMsg {
+    /// Open the workflow screen (smart: keeps unsaved draft, else opens primary or creator).
+    OpenScreen,
+    /// Open the creator choice for `AGENTS.md`.
+    OpenCreator,
+    /// Open a specific target (`AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`).
+    OpenTarget(WorkflowTarget),
+    /// Show the file picker when multiple files exist.
+    ShowPicker,
+    /// Dismiss or restore the per-folder missing-workflow flag.
+    DismissFlag(bool),
+    /// Toggle the floor header `⋯` menu.
+    ToggleFloorMenu,
+    CloseFloorMenu,
+    /// Creator start choice: From template or Empty.
+    StartFromTemplate,
+    StartEmpty,
+    /// Editor top bar controls.
+    SetMode(EditorMode),
+    Reload,
+    OpenExternal,
+    CancelEdit,
+    /// Section list operations.
+    SelectSection(String),
+    AddSection,
+    MoveSectionUp(usize),
+    MoveSectionDown(usize),
+    RemoveSection(usize),
+    /// Selected section operations.
+    SectionTitle(String),
+    SetContentKind(ContentKind),
+    SetListStyle(ListStyle),
+    ListItemEdit(usize, String),
+    ListItemAdd,
+    ListItemMoveUp(usize),
+    ListItemMoveDown(usize),
+    ListItemRemove(usize),
+    DescAction(text_editor::Action),
+    /// Conflict actions.
+    ToggleCompare,
+    /// Save review modal.
+    OpenSaveReview,
+    CloseSaveReview,
+    ToggleClaudeBridge(bool),
+    ToggleGeminiBridge(bool),
+    ToggleNotifyRunning(bool),
+    ConfirmSave,
+    DismissToast,
+    DismissSaveError,
+}

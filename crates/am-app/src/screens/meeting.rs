@@ -8,7 +8,9 @@ use iced::widget::{
 use iced::{border, Alignment, Border, Color, Element, Length, Padding};
 
 use crate::app::{App, Message, Screen};
+use crate::assist::{kind_words, pieces, Piece};
 use crate::media::*;
+use crate::screens::assist::kind_color;
 use crate::screens::md;
 use crate::theme::*;
 use crate::ui::*;
@@ -507,6 +509,140 @@ fn proposals_panel<'a>(app: &'a App, d: &'a MeetingDetail) -> El<'a> {
     )
 }
 
+/// A suggestion's text with its card keys as links (`pieces`, plan 2.7).
+fn sug_text<'a>(t: &Tokens, s: &PastSug) -> El<'a> {
+    let spans: Vec<iced::widget::text::Span<'a, String>> = pieces(&s.text, &s.cards)
+        .into_iter()
+        .map(|p| match p {
+            Piece::Text(x) => iced::widget::span(x).color(t.text).size(TS_SM),
+            Piece::Card(k) => iced::widget::span(k.clone())
+                .color(t.accent)
+                .size(TS_SM)
+                .underline(true)
+                .link(k),
+        })
+        .collect();
+    iced::widget::rich_text(spans)
+        .on_link_click(|k: String| m(MediaMsg::AssistCard(k)))
+        .font(UI)
+        .width(Length::Fill)
+        .into()
+}
+
+/// "Kept from the live suggestions": the ones the user pinned (mockup `A.kept`). Only a Realtime
+/// meeting, or one with pinned suggestions, has it.
+fn kept_panel<'a>(app: &'a App, d: &'a MeetingDetail) -> El<'a> {
+    let t = app.t;
+    let pinned = d.pinned();
+    if !d.realtime && pinned.is_empty() {
+        return iced::widget::Space::new().into();
+    }
+    let mut col = column![].spacing(SP_2);
+    for s in &pinned {
+        col = col.push(
+            row![sug_text(&t, s), mono(clock(s.t), TS_XS, t.text_faint)]
+                .spacing(SP_2)
+                .align_y(Alignment::Start),
+        );
+    }
+    if pinned.is_empty() {
+        col = col.push(label(
+            "You pinned no suggestion in this meeting.",
+            TS_SM,
+            t.text_muted,
+        ));
+    }
+    panel(
+        &t,
+        column![
+            panel_head(
+                &t,
+                row![
+                    bold("Kept from the live suggestions", TS_MD, t.text),
+                    grow(),
+                    label(format!("{} pinned", pinned.len()), TS_XS, t.text_faint)
+                ]
+                .align_y(Alignment::Center)
+            ),
+            container(col).padding(SP_4)
+        ],
+    )
+}
+
+/// The Suggestions tab: every suggestion with its time; a click shows the transcript at that
+/// time (F19.5b; mockup `A.past`).
+fn suggestions_tab<'a>(app: &'a App, d: &'a MeetingDetail) -> El<'a> {
+    let t = app.t;
+    if d.suggestions.is_empty() {
+        return panel(
+            &t,
+            container(
+                column![
+                    bold("No suggestions", TS_MD, t.text),
+                    label(
+                        "This meeting ran without an assistant, or the assistant had nothing to say.",
+                        TS_SM,
+                        t.text_muted
+                    )
+                ]
+                .spacing(SP_1),
+            )
+            .padding(SP_4),
+        );
+    }
+    let mut col = column![].spacing(0);
+    if let Some(topic) = &d.topic {
+        col = col.push(
+            container(
+                row![
+                    label("Last topic", TS_XS, t.text_faint),
+                    label(topic.clone(), TS_SM, t.text)
+                ]
+                .spacing(SP_2),
+            )
+            .padding(Padding::from([SP_2, SP_4])),
+        );
+        col = col.push(hline(&t));
+    }
+    for s in &d.suggestions {
+        let (mark, name) = kind_words(s.kind);
+        let c = kind_color(&t, s.kind);
+        let mut body = column![sug_text(&t, s)].spacing(2);
+        if !s.quote.is_empty() {
+            body = body.push(label(format!("heard: “{}”", s.quote), TS_XS, t.text_faint));
+        }
+        let state: El<'a> = if s.pinned {
+            bold("★ pinned", TS_XS, t.warn).into()
+        } else if s.dismissed {
+            label("dismissed", TS_XS, t.text_faint).into()
+        } else {
+            iced::widget::Space::new().into()
+        };
+        let line = row![
+            mono(clock(s.t), TS_XS, t.text_faint).width(Length::Fixed(70.0)),
+            container(
+                row![bold(mark, TS_MD, c), bold(name, TS_XS, c)]
+                    .spacing(SP_1)
+                    .align_y(Alignment::Center)
+            )
+            .width(Length::Fixed(130.0)),
+            container(body).width(Length::Fill),
+            container(state).width(Length::Fixed(80.0)),
+            btn_sm(
+                &t,
+                "Show in the transcript",
+                Btn::Ghost,
+                d.has_transcript().then(|| m(MediaMsg::JumpTo(s.jump)))
+            ),
+        ]
+        .spacing(SP_2)
+        .align_y(Alignment::Start);
+        col = col.push(container(line).padding(Padding::from([SP_2, SP_4])));
+        col = col.push(hline(&t));
+    }
+    panel(&t, col)
+}
+
 fn first_lines<'a>(app: &'a App, d: &'a MeetingDetail) -> El<'a> {
     let t = app.t;
     let mut col = column![].spacing(SP_1);
@@ -572,9 +708,13 @@ fn summary_tab<'a>(app: &'a App, d: &'a MeetingDetail) -> El<'a> {
         );
         row![
             container(left).width(Length::FillPortion(3)),
-            column![proposals_panel(app, d), facts_panel(app, d)]
-                .spacing(SP_4)
-                .width(Length::FillPortion(2))
+            column![
+                kept_panel(app, d),
+                proposals_panel(app, d),
+                facts_panel(app, d)
+            ]
+            .spacing(SP_4)
+            .width(Length::FillPortion(2))
         ]
         .spacing(SP_4)
         .align_y(Alignment::Start)
@@ -582,7 +722,9 @@ fn summary_tab<'a>(app: &'a App, d: &'a MeetingDetail) -> El<'a> {
     } else {
         row![
             container(first_lines(app, d)).width(Length::FillPortion(3)),
-            container(facts_panel(app, d)).width(Length::FillPortion(2))
+            column![kept_panel(app, d), facts_panel(app, d)]
+                .spacing(SP_4)
+                .width(Length::FillPortion(2))
         ]
         .spacing(SP_4)
         .align_y(Alignment::Start)
@@ -806,6 +948,18 @@ pub fn view(app: &App) -> Element<'_, Message> {
         btn(&t, "← Meetings", Btn::Ghost, Some(m(MediaMsg::BackToList))),
         page_title(&t, &r.title),
         tag(r.state.word(), state_color(&t, r.state)),
+        if r.state == MeetingState::Recording && app.media.assist.realtime {
+            tag(
+                if app.media.assist.assistant_on() {
+                    "Realtime"
+                } else {
+                    "Realtime · live transcript only"
+                },
+                t.accent,
+            )
+        } else {
+            label("", TS_XS, t.text).into()
+        },
         label(
             format!(
                 "{} {} · {}",
@@ -831,7 +985,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .spacing(SP_3)
     .align_y(Alignment::Center);
     let mut page = column![head].spacing(SP_4);
-    if let Some(p) = state_panel(app, d) {
+    if r.state == MeetingState::Recording && app.media.assist.realtime {
+        // Realtime: the live panel takes the place of "Recording…" (milestone 11, F19.4a).
+        page = page.push(crate::screens::assist::panel_view(app));
+    } else if let Some(p) = state_panel(app, d) {
         page = page.push(p);
     }
     if let Some((tabs, cur)) = tab_row(app, d) {
@@ -839,6 +996,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             MTab::Summary => summary_tab(app, d),
             MTab::Transcript => transcript_tab(app, d),
             MTab::Notes => notes_tab(app, d),
+            MTab::Suggestions => suggestions_tab(app, d),
         });
     }
     let base: Element<'_, Message> = container(

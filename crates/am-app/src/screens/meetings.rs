@@ -3,7 +3,9 @@
 //! and the recording bar are M10-F04 and M10-F03. Without the `media` feature the screen says so
 //! (F18.10c). Criteria: F18.1a, F18.1e, F18.3a, F18.8b, F18.9b, F18.9d.
 
-use iced::widget::{column, container, mouse_area, opaque, row, scrollable, stack, text_input};
+use iced::widget::{
+    column, container, mouse_area, opaque, pick_list, row, scrollable, stack, text_input,
+};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 use crate::app::{App, Message};
@@ -416,6 +418,45 @@ fn notes_tick<'a>(t: &Tokens, on: bool) -> El<'a> {
     .into()
 }
 
+/// Under the two cards: why Realtime cannot be chosen, or the assistant pick and its two lines
+/// (F19.1b, F19.1c, F19.1d, F19.7c).
+fn assist_details<'a>(
+    app: &'a App,
+    f: &StartForm,
+    refusal: Option<&crate::assist::RealtimeRefusal>,
+    realtime: bool,
+) -> El<'a> {
+    use crate::assist::*;
+    let t = app.t;
+    if let Some(r) = refusal {
+        return callout(&t, CalloutKind::Warn, "▲", label(r.text(), TS_SM, t.text));
+    }
+    if !realtime {
+        return column![].into();
+    }
+    let orch = orchestrator_of(app.floor.as_ref());
+    let opts = app.assistant_options();
+    let cur = current_label(&opts, f.assistant, f.pick.as_ref());
+    let target = resolve(f.assistant, f.pick.as_ref(), orch.as_ref());
+    let labels: Vec<String> = opts.iter().map(|o| o.label.clone()).collect();
+    let tt = t;
+    let mut v = column![
+        label("Which AI helps in this meeting", TS_SM, t.text_muted),
+        pick_list(labels, Some(cur), |l| m(MediaMsg::DAssistant(l)))
+            .text_size(TS_MD)
+            .padding(Padding::from([6.0, SP_3]))
+            .width(Length::Fill)
+            .style(move |_, s| pick_style(&tt, s))
+            .menu_style(move |_| menu_style(&tt)),
+        label(provider_line(target.as_ref()), TS_XS, t.text_muted),
+    ]
+    .spacing(SP_1);
+    if let Some(n) = limit_line(app.floor.as_ref(), target.as_ref()) {
+        v = v.push(callout(&t, CalloutKind::Warn, "▲", label(n, TS_XS, t.text)));
+    }
+    v.into()
+}
+
 pub fn start_dialog(app: &App) -> Option<El<'_>> {
     let f = app.media.ui.dialog.as_ref()?;
     let t = app.t;
@@ -457,25 +498,30 @@ pub fn start_dialog(app: &App) -> Option<El<'_>> {
         ),
     ]
     .spacing(SP_3);
+    let refusal = crate::assist::realtime_refusal(d);
+    let realtime = f.assist == crate::assist::Assist::Realtime && refusal.is_none();
     let assist = row![
         radio_card(
             &t,
             "After finished",
             "Transcript and summary when the recording stops.",
-            true,
-            None,
+            !realtime,
+            Some(m(MediaMsg::DAssist(crate::assist::Assist::After))),
             None
         ),
         radio_card(
             &t,
             "Realtime",
-            "Live transcript and suggestions during the meeting. Not available yet.",
-            false,
-            None,
-            Some("milestone 11")
+            "Live transcript and suggestions during the meeting, from this folder's board, inbox and agents.",
+            realtime,
+            refusal
+                .is_none()
+                .then(|| m(MediaMsg::DAssist(crate::assist::Assist::Realtime))),
+            refusal.is_some().then_some("not available")
         ),
     ]
     .spacing(SP_3);
+    let assist_more = assist_details(app, f, refusal.as_ref(), realtime);
     let mut body = column![].spacing(SP_3);
     if !d.settings.notice_seen {
         body = body.push(callout(
@@ -503,7 +549,11 @@ pub fn start_dialog(app: &App) -> Option<El<'_>> {
     }
     let est = gb_per_hour(f.mode, &d.settings, 1440);
     body = body
-        .push(column![label("When to show the result", TS_SM, t.text_muted), assist].spacing(SP_1))
+        .push(
+            column![label("When to show the result", TS_SM, t.text_muted), assist]
+                .push(assist_more)
+                .spacing(SP_1),
+        )
         .push(notes_tick(&t, f.notes))
         .push(sound_section(app))
         .push(label(

@@ -228,6 +228,13 @@ pub fn window<'a>(app: &'a App, p: &'a PopOut) -> Element<'a, Message> {
                 editor_id: iced::widget::Id::from(format!("composer-box-pop-{}", p.floor)),
             },
         )
+        .map(|m| match m {
+            Message::Restore(id) => Message::PopRestore(id),
+            Message::Restart(id) => Message::PopRestart(id),
+            Message::StartFresh(id) => Message::PopStartFresh(id),
+            Message::QueuePauseToggle(id) => Message::PopQueuePauseToggle(id),
+            other => other,
+        })
     ])
     .width(Length::Fill)
     .height(Length::Fill)

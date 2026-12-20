@@ -9,7 +9,7 @@ use am_core::eventlog::{self, EventKind};
 use am_core::queue::{Delivery, Queue, QueueKind, QueueSource};
 use am_core::registry::NewAgent;
 use am_core::workflow::{
-    parse, render, BridgeAction, ReachState, SectionBody, WorkflowTarget, MAX_FILE_BYTES,
+    parse, render, ReachState, ReplicaAction, SectionBody, WorkflowTarget, MAX_FILE_BYTES,
 };
 use am_core::FloorLayout;
 use am_engine::{
@@ -185,7 +185,7 @@ fn parent_folder_detected_and_local_bridge_never_modifies_parent() {
         Some(parent_claude.to_string_lossy().to_ascii_lowercase())
     );
 
-    // Save AGENTS.md with bridge OFF -> Claude reach is NotRead because parent CLAUDE.md overrides AGENTS.md!
+    // Save AGENTS.md -> auto-replication creates local <child>/CLAUDE.md for claude lead, leaving <parent>/CLAUDE.md untouched!
     let mut doc = parse("# Child\n\n- Rule 1\n");
     doc.sections[0].dirty = true;
     rig.h
@@ -195,49 +195,85 @@ fn parent_folder_detected_and_local_bridge_never_modifies_parent() {
             expect_hash: None,
             write_claude_bridge: false,
             write_gemini_bridge: false,
+            replicate_targets: Vec::new(),
             notify_running: false,
         })));
-    let saved_no_bridge =
-        wait_wf_event(&mut rig, &mut cursor, "saved without bridge", |w| match w {
+    let saved_auto = wait_wf_event(
+        &mut rig,
+        &mut cursor,
+        "saved with auto-replicate",
+        |w| match w {
             WorkflowEvent::Saved(r) => Some(r.clone()),
             _ => None,
-        });
-    assert_eq!(saved_no_bridge.claude_bridge, None);
-    assert!(!child.join("CLAUDE.md").exists());
-    rig.wait("half_covered with parent CLAUDE.md trap", |r| {
-        let wf = &r.view().workflow;
-        wf.half_covered
-            && wf
-                .reach
-                .iter()
-                .any(|p| p.provider == "claude" && p.state == ReachState::NotRead)
-    });
-
-    // Save AGENTS.md with bridge ON -> creates local <child>/CLAUDE.md, leaves <parent>/CLAUDE.md untouched!
-    rig.h
-        .send(EngineCommand::WorkflowSave(Box::new(WorkflowSaveRequest {
-            target: WorkflowTarget::AgentsMd,
-            doc,
-            expect_hash: Some(saved_no_bridge.hash),
-            write_claude_bridge: true,
-            write_gemini_bridge: false,
-            notify_running: false,
-        })));
-    let saved_bridged = wait_wf_event(&mut rig, &mut cursor, "saved with bridge", |w| match w {
-        WorkflowEvent::Saved(r) if r.claude_bridge == Some(BridgeAction::Create) => Some(r.clone()),
-        _ => None,
-    });
-    assert_eq!(saved_bridged.claude_bridge, Some(BridgeAction::Create));
+        },
+    );
     assert_eq!(
         std::fs::read_to_string(child.join("CLAUDE.md")).unwrap(),
-        "@AGENTS.md\n"
+        "# Child\n\n- Rule 1\n"
     );
     assert_eq!(
         std::fs::read_to_string(&parent_claude).unwrap(),
         "# Parent rules\r\nPARENT_KEEP\r\n",
         "parent CLAUDE.md must never be modified"
     );
-    rig.wait("claude now reads via local bridge", |r| {
+    rig.wait("claude reads replicated CLAUDE.md", |r| {
+        let wf = &r.view().workflow;
+        !wf.half_covered
+            && wf
+                .reach
+                .iter()
+                .any(|p| p.provider == "claude" && p.state == ReachState::Reads)
+    });
+
+    // If local CLAUDE.md diverges, scan never auto-overwrites it; explicit replicate_targets updates it cleanly.
+    std::fs::write(child.join("CLAUDE.md"), "# Diverged local\n").unwrap();
+    rig.wait(
+        "half_covered when local CLAUDE.md differs from AGENTS.md",
+        |r| {
+            let wf = &r.view().workflow;
+            wf.half_covered
+                && wf
+                    .reach
+                    .iter()
+                    .any(|p| p.provider == "claude" && p.state == ReachState::NotRead)
+        },
+    );
+    assert_eq!(
+        std::fs::read_to_string(child.join("CLAUDE.md")).unwrap(),
+        "# Diverged local\n"
+    );
+
+    rig.h
+        .send(EngineCommand::WorkflowSave(Box::new(WorkflowSaveRequest {
+            target: WorkflowTarget::AgentsMd,
+            doc,
+            expect_hash: Some(saved_auto.hash),
+            write_claude_bridge: false,
+            write_gemini_bridge: false,
+            replicate_targets: vec![WorkflowTarget::ClaudeMd],
+            notify_running: false,
+        })));
+    let saved_rep = wait_wf_event(
+        &mut rig,
+        &mut cursor,
+        "saved with explicit replicate",
+        |w| match w {
+            WorkflowEvent::Saved(r) if !r.replicated.is_empty() => Some(r.clone()),
+            _ => None,
+        },
+    );
+    assert_eq!(saved_rep.replicated[0].target, WorkflowTarget::ClaudeMd);
+    assert_eq!(saved_rep.replicated[0].action, ReplicaAction::Update);
+    assert_eq!(
+        std::fs::read_to_string(child.join("CLAUDE.md")).unwrap(),
+        "# Child\n\n- Rule 1\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&parent_claude).unwrap(),
+        "# Parent rules\r\nPARENT_KEEP\r\n",
+        "parent CLAUDE.md must never be modified"
+    );
+    rig.wait("claude now reads after explicit replication", |r| {
         let wf = &r.view().workflow;
         !wf.half_covered
             && wf
@@ -363,17 +399,12 @@ fn open_refuses_oversized_and_non_utf8_and_roundtrips_example_file() {
     });
     let missing_res = wait_wf_event(&mut rig, &mut cursor, "missing AGENTS.md", |w| match w {
         WorkflowEvent::Opened(WorkflowOpenResult::Missing {
-            target,
-            claude_bridge,
-            ..
-        }) => Some((*target, claude_bridge.clone())),
+            target, replicas, ..
+        }) => Some((*target, replicas.clone())),
         _ => None,
     });
     assert_eq!(missing_res.0, WorkflowTarget::AgentsMd);
-    assert_eq!(
-        missing_res.1.as_ref().map(|b| &b.action),
-        Some(&BridgeAction::Create)
-    );
+    assert!(missing_res.1.is_empty());
 
     // 1. > 1 MiB file refused
     let big = vec![b'a'; (MAX_FILE_BYTES as usize) + 1];
@@ -424,6 +455,7 @@ fn open_refuses_oversized_and_non_utf8_and_roundtrips_example_file() {
             expect_hash: Some(loaded.hash.clone()),
             write_claude_bridge: false,
             write_gemini_bridge: false,
+            replicate_targets: Vec::new(),
             notify_running: false,
         })));
     let saved = wait_wf_event(
@@ -511,6 +543,7 @@ fn save_detects_conflicts_before_writing_and_notifies_only_running_non_assist_ag
             expect_hash: None,
             write_claude_bridge: false,
             write_gemini_bridge: false,
+            replicate_targets: Vec::new(),
             notify_running: false,
         })));
     let c1 = wait_wf_event(
@@ -552,6 +585,7 @@ fn save_detects_conflicts_before_writing_and_notifies_only_running_non_assist_ag
             expect_hash: Some(opened.hash),
             write_claude_bridge: false,
             write_gemini_bridge: false,
+            replicate_targets: Vec::new(),
             notify_running: false,
         })));
     let c2 = wait_wf_event(
@@ -599,6 +633,7 @@ fn save_detects_conflicts_before_writing_and_notifies_only_running_non_assist_ag
             expect_hash: Some(opened2.hash),
             write_claude_bridge: true,
             write_gemini_bridge: false,
+            replicate_targets: Vec::new(),
             notify_running: true,
         })));
     let saved = wait_wf_event(
@@ -752,7 +787,7 @@ fn start_brief_fallback_line_respects_l1_claude_no_double_load_and_all_providers
         }
     }
 
-    // Case 2: AGENTS.md WITHOUT @AGENTS.md in local CLAUDE.md (bridge off) -> Claude gets Project rules line!
+    // Case 2: AGENTS.md + local CLAUDE.md -> Claude does NOT get Project rules line (avoids double-load).
     {
         let p = project();
         std::fs::write(p.join("AGENTS.md"), "# Project\n\n- Rule\n").unwrap();
@@ -773,19 +808,20 @@ fn start_brief_fallback_line_respects_l1_claude_no_double_load_and_all_providers
         c.providers = vec![Arc::new(NamedShellProvider("claude"))];
         c.start_sessions = true;
         let mut rig = Rig::open_with(&p, c);
-        rig.wait("claude bridge-off brief", |r| {
+        rig.wait("claude local CLAUDE.md brief", |r| {
             Queue::load(&FloorLayout::new(&r.project), "lead")
                 .map(|q| q.items.iter().any(|i| i.kind == QueueKind::Brief))
                 .unwrap_or(false)
         });
         let txt = brief_text_of(&p, "lead");
         assert!(
-            txt.contains("Project rules:") && txt.contains("AGENTS.md. Read it first."),
-            "L1: Claude without @AGENTS.md bridge must get AGENTS.md line: {txt}"
+            !txt.contains("Project rules:"),
+            "L1: Claude with local CLAUDE.md must not double-load: {txt}"
         );
     }
 
-    // Case 3: CLAUDE.md only (no AGENTS.md) -> Claude does NOT get Project rules line, non-Claude DOES!
+    // Case 3: CLAUDE.md only initially, then agy temp spawns -> auto-replicates AGENTS.md,
+    // Claude does NOT get Project rules line, agy gets AGENTS.md fallback line!
     {
         let p = project();
         std::fs::write(p.join("CLAUDE.md"), "# Only Claude\n").unwrap();
@@ -819,7 +855,7 @@ fn start_brief_fallback_line_respects_l1_claude_no_double_load_and_all_providers
             "L1: Claude with CLAUDE.md only must not double-load: {claude_txt}"
         );
 
-        // Spawn a non-Claude temp in a spawn request -> gets CLAUDE.md fallback line!
+        // Spawn a non-Claude temp in a spawn request -> auto-replicates AGENTS.md and uses root file!
         let req_dir = FloorLayout::new(&p).spawn_requests();
         std::fs::create_dir_all(&req_dir).unwrap();
         std::fs::write(
@@ -853,8 +889,264 @@ fn start_brief_fallback_line_respects_l1_claude_no_double_load_and_all_providers
             .id;
         let temp_txt = brief_text_of(&p, &temp_id);
         assert!(
-            temp_txt.contains("Project rules:") && temp_txt.contains("CLAUDE.md. Read it first."),
-            "temp brief should include CLAUDE.md fallback line: {temp_txt}"
+            temp_txt.contains("Project rules:") && temp_txt.contains("AGENTS.md. Read it first."),
+            "temp brief should include replicated AGENTS.md fallback line: {temp_txt}"
         );
     }
+}
+
+#[test]
+fn auto_replicates_missing_needed_file_without_overwriting_existing_different_file() {
+    let p = project();
+    std::fs::write(p.join("CLAUDE.md"), "# Master from Claude\n\n- Rule 1\n").unwrap();
+    let settings = serde_json::json!({
+        "leadProvider": "antigravity",
+        "leadModel": "m",
+        "defaultProvider": "antigravity",
+        "defaultTempModel": "m",
+        "providerCommands": { "antigravity": shell_cmd(), "gemini": shell_cmd() }
+    });
+    std::fs::write(
+        p.join(".agentmonitor").join("settings.json"),
+        settings.to_string(),
+    )
+    .unwrap();
+
+    let mut c = fast_wf_cfg();
+    c.start_sessions = false;
+    c.providers = vec![
+        Arc::new(NamedShellProvider("antigravity")),
+        Arc::new(NamedShellProvider("gemini")),
+    ];
+    let mut rig = Rig::open_with(&p, c);
+
+    // On open, agy needs AGENTS.md -> auto-replicated from CLAUDE.md, and GEMINI.md is NOT created.
+    rig.wait("AGENTS.md auto-replicated on open", |r| {
+        let wf = &r.view().workflow;
+        wf.has_any_file
+            && wf
+                .reach
+                .iter()
+                .any(|x| x.provider == "antigravity" && x.state == ReachState::Reads)
+    });
+    assert_eq!(
+        std::fs::read_to_string(p.join("AGENTS.md")).unwrap(),
+        "# Master from Claude\n\n- Rule 1\n"
+    );
+    assert!(
+        !p.join("GEMINI.md").exists(),
+        "GEMINI.md must not be created without a gemini agent"
+    );
+
+    let logs = eventlog::read_all(&FloorLayout::new(&p)).unwrap();
+    assert!(logs.iter().any(|e| {
+        e.kind == EventKind::Workflow
+            && e.data.get("action").and_then(|v| v.as_str()) == Some("auto-replicate")
+    }));
+
+    // Pre-existing GEMINI.md with different content must NEVER be overwritten when a gemini agent is added.
+    std::fs::write(p.join("GEMINI.md"), "# Custom Gemini\n").unwrap();
+    rig.h.send(EngineCommand::CreateAgent(NewAgent {
+        name: "gem-dev".into(),
+        cwd: p.clone(),
+        provider: "gemini".into(),
+        model: "m".into(),
+        role: "Dev".into(),
+        goal: "Test".into(),
+        permission_mode: am_core::registry::PermissionMode::Bypass,
+        fixed_id: Some("gem-dev".into()),
+        ..Default::default()
+    }));
+    rig.wait("gemini half_covered when GEMINI.md differs", |r| {
+        let wf = &r.view().workflow;
+        wf.half_covered
+            && wf
+                .reach
+                .iter()
+                .any(|x| x.provider == "gemini" && x.state == ReachState::NotRead)
+    });
+    assert_eq!(
+        std::fs::read_to_string(p.join("GEMINI.md")).unwrap(),
+        "# Custom Gemini\n"
+    );
+}
+
+#[test]
+fn saved_config_create_replicate_and_skip_diverged_detection() {
+    let p = project();
+    let settings = serde_json::json!({
+        "leadProvider": "antigravity",
+        "leadModel": "m",
+        "defaultProvider": "gemini",
+        "defaultTempModel": "m",
+        "providerCommands": { "antigravity": shell_cmd(), "gemini": shell_cmd() }
+    });
+    std::fs::write(
+        p.join(".agentmonitor").join("settings.json"),
+        settings.to_string(),
+    )
+    .unwrap();
+
+    let mut c = fast_wf_cfg();
+    c.start_sessions = false;
+    c.providers = vec![
+        Arc::new(NamedShellProvider("antigravity")),
+        Arc::new(NamedShellProvider("gemini")),
+    ];
+    let mut rig = Rig::open_with(&p, c);
+    let mut cursor = 0usize;
+
+    // Add a gemini agent so SavedConfigMd previews include AgentsMd, ClaudeMd, and GeminiMd.
+    rig.h.send(EngineCommand::CreateAgent(NewAgent {
+        name: "gem".into(),
+        cwd: p.clone(),
+        provider: "gemini".into(),
+        model: "m".into(),
+        role: "Dev".into(),
+        goal: "Check".into(),
+        permission_mode: am_core::registry::PermissionMode::Bypass,
+        fixed_id: Some("gem".into()),
+        ..Default::default()
+    }));
+    rig.wait("gem added", |r| {
+        r.view().agents.iter().any(|a| a.record.id == "gem")
+    });
+
+    // Opening Missing SavedConfigMd lists Create for AgentsMd, ClaudeMd, GeminiMd.
+    rig.h.send(EngineCommand::WorkflowOpen {
+        target: WorkflowTarget::SavedConfigMd,
+    });
+    let missing_replicas =
+        wait_wf_event(&mut rig, &mut cursor, "missing savedconfig", |w| match w {
+            WorkflowEvent::Opened(WorkflowOpenResult::Missing {
+                target, replicas, ..
+            }) if *target == WorkflowTarget::SavedConfigMd => Some(replicas.clone()),
+            _ => None,
+        });
+    let targets: Vec<_> = missing_replicas
+        .iter()
+        .map(|r| (r.target, r.action))
+        .collect();
+    assert_eq!(
+        targets,
+        vec![
+            (WorkflowTarget::AgentsMd, ReplicaAction::Create),
+            (WorkflowTarget::ClaudeMd, ReplicaAction::Create),
+            (WorkflowTarget::GeminiMd, ReplicaAction::Create),
+        ]
+    );
+
+    // Save SavedConfigMd and replicate to AGENTS.md, CLAUDE.md, GEMINI.md.
+    let mut doc = parse("# Master\n\n## Rules\n\n- Rule A\n");
+    doc.sections[0].dirty = true;
+    rig.h
+        .send(EngineCommand::WorkflowSave(Box::new(WorkflowSaveRequest {
+            target: WorkflowTarget::SavedConfigMd,
+            doc,
+            expect_hash: None,
+            write_claude_bridge: false,
+            write_gemini_bridge: false,
+            replicate_targets: vec![
+                WorkflowTarget::AgentsMd,
+                WorkflowTarget::ClaudeMd,
+                WorkflowTarget::GeminiMd,
+            ],
+            notify_running: false,
+        })));
+    let saved = wait_wf_event(&mut rig, &mut cursor, "saved savedconfig", |w| match w {
+        WorkflowEvent::Saved(s) if s.target == WorkflowTarget::SavedConfigMd => Some(s.clone()),
+        _ => None,
+    });
+    assert_eq!(saved.replicated.len(), 3);
+    let expected_bytes = std::fs::read(p.join(".agentmonitor").join("savedconfig.md")).unwrap();
+    assert_eq!(std::fs::read(p.join("AGENTS.md")).unwrap(), expected_bytes);
+    assert_eq!(std::fs::read(p.join("CLAUDE.md")).unwrap(), expected_bytes);
+    assert_eq!(std::fs::read(p.join("GEMINI.md")).unwrap(), expected_bytes);
+
+    // Primary target is SavedConfigMd and status.files lists SavedConfigMd first.
+    rig.h.send(EngineCommand::WorkflowStatus);
+    let st = wait_wf_event(
+        &mut rig,
+        &mut cursor,
+        "status with savedconfig",
+        |w| match w {
+            WorkflowEvent::Status(s)
+                if s.summary.primary_target == Some(WorkflowTarget::SavedConfigMd) =>
+            {
+                Some(s.clone())
+            }
+            _ => None,
+        },
+    );
+    assert_eq!(st.files[0].target, WorkflowTarget::SavedConfigMd);
+
+    // Diverge CLAUDE.md externally -> opening SavedConfigMd shows UpToDate for AGENTS/GEMINI and SkipDiverged for CLAUDE!
+    std::fs::write(p.join("CLAUDE.md"), "# User edited Claude\n").unwrap();
+    rig.h.send(EngineCommand::WorkflowOpen {
+        target: WorkflowTarget::SavedConfigMd,
+    });
+    let loaded = wait_wf_event(&mut rig, &mut cursor, "loaded savedconfig", |w| match w {
+        WorkflowEvent::Opened(WorkflowOpenResult::Loaded(l))
+            if l.target == WorkflowTarget::SavedConfigMd =>
+        {
+            Some((**l).clone())
+        }
+        _ => None,
+    });
+    let loaded_replicas: Vec<_> = loaded
+        .replicas
+        .iter()
+        .map(|r| (r.target, r.action))
+        .collect();
+    assert_eq!(
+        loaded_replicas,
+        vec![
+            (WorkflowTarget::AgentsMd, ReplicaAction::UpToDate),
+            (WorkflowTarget::ClaudeMd, ReplicaAction::SkipDiverged),
+            (WorkflowTarget::GeminiMd, ReplicaAction::UpToDate),
+        ]
+    );
+}
+
+#[test]
+fn level3_subsections_open_save_roundtrip_byte_exact() {
+    let p = project();
+    let mut c = fast_wf_cfg();
+    c.start_sessions = false;
+    let mut rig = Rig::open_with(&p, c);
+    let mut cursor = 0usize;
+
+    let src = "# Project\r\n\r\n## Agents\r\n\r\n- Lead\r\n- Dev\r\n\r\n### Model table\r\n\r\n- haiku\r\n- sonnet\r\n";
+    std::fs::write(p.join("AGENTS.md"), src).unwrap();
+
+    rig.h.send(EngineCommand::WorkflowOpen {
+        target: WorkflowTarget::AgentsMd,
+    });
+    let loaded = wait_wf_event(&mut rig, &mut cursor, "opened ### doc", |w| match w {
+        WorkflowEvent::Opened(WorkflowOpenResult::Loaded(l)) => Some((**l).clone()),
+        _ => None,
+    });
+    assert_eq!(loaded.doc.sections.len(), 3);
+    assert_eq!(loaded.doc.sections[2].level, 3);
+    assert!(matches!(
+        loaded.doc.sections[2].body,
+        SectionBody::Description { .. }
+    ));
+
+    rig.h
+        .send(EngineCommand::WorkflowSave(Box::new(WorkflowSaveRequest {
+            target: WorkflowTarget::AgentsMd,
+            doc: loaded.doc,
+            expect_hash: Some(loaded.hash.clone()),
+            write_claude_bridge: false,
+            write_gemini_bridge: false,
+            replicate_targets: Vec::new(),
+            notify_running: false,
+        })));
+    let saved = wait_wf_event(&mut rig, &mut cursor, "saved ### doc", |w| match w {
+        WorkflowEvent::Saved(s) => Some(s.clone()),
+        _ => None,
+    });
+    assert_eq!(saved.hash, loaded.hash);
+    assert_eq!(std::fs::read(p.join("AGENTS.md")).unwrap(), src.as_bytes());
 }

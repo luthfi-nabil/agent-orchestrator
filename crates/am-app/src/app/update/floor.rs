@@ -32,8 +32,10 @@ impl App {
             Message::ToggleArchived => self.archived_open = !self.archived_open,
             Message::PaneResized(ev) => self.panes.resize(ev.split, ev.ratio),
             Message::Archive(id) => {
-                self.restart_pending.remove(&id);
-                self.send(EngineCommand::ArchiveAgent(id))
+                if let Some(fid) = self.active_floor_id() {
+                    self.restart_pending.remove(&(fid, id.clone()));
+                }
+                self.send(EngineCommand::ArchiveAgent(id));
             }
             Message::Restore(id) => self.send(EngineCommand::RestoreAgent(id)),
             Message::Remove(id) => {
@@ -49,7 +51,9 @@ impl App {
             }
             Message::RemoveGo => {
                 if let Some(Modal::RemoveAgent { id, .. }) = self.modal.take() {
-                    self.restart_pending.remove(&id);
+                    if let Some(fid) = self.active_floor_id() {
+                        self.restart_pending.remove(&(fid, id.clone()));
+                    }
                     if self.selected.as_deref() == Some(id.as_str()) {
                         self.select(None);
                     }
@@ -60,12 +64,14 @@ impl App {
                 }
             }
             Message::Restart(id) => {
-                self.restart_pending.remove(&id);
-                self.send(EngineCommand::RestartAgent(id))
+                if let Some(fid) = self.active_floor_id() {
+                    self.restart_agent_in(fid, id);
+                }
             }
             Message::StartFresh(id) => {
-                self.restart_pending.remove(&id);
-                self.send(EngineCommand::StartFreshAgent(id))
+                if let Some(fid) = self.active_floor_id() {
+                    self.start_fresh_in(fid, id);
+                }
             }
             Message::Clear(id) => {
                 let name = self.agent(&id).map(|a| a.name.clone()).unwrap_or_default();

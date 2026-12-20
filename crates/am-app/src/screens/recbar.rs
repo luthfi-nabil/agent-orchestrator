@@ -7,6 +7,7 @@ use iced::{Alignment, Length, Padding};
 
 use crate::app::{App, Message};
 use crate::media::*;
+use crate::model::FloorId;
 use crate::theme::*;
 use crate::ui::*;
 
@@ -22,6 +23,16 @@ pub fn elsewhere(app: &App, r: &RecInfo) -> bool {
     }
 }
 
+fn recording_matches_floor(app: &App, r: &RecInfo, floor: FloorId) -> bool {
+    match r.floor {
+        Some(f) => f == floor,
+        None => app
+            .tab_key_of_floor(floor)
+            .and_then(|k| app.tabs.iter().find(|t| t.key == k))
+            .is_some_and(|t| t.name == r.tab),
+    }
+}
+
 fn level<'a>(t: &Tokens, who: &'static str, pct: u8, note: &'static str) -> El<'a> {
     let mut r = row![label(who, TS_XS, t.text_muted), meter(t, pct, 70.0)]
         .spacing(SP_1)
@@ -32,11 +43,9 @@ fn level<'a>(t: &Tokens, who: &'static str, pct: u8, note: &'static str) -> El<'
     r.into()
 }
 
-/// The bar, or `None` when nothing records (or the build has no recording).
-pub fn bar(app: &App) -> Option<El<'_>> {
+fn render_bar<'a>(app: &'a App, r: &'a RecInfo, away: bool, wrap: bool) -> El<'a> {
     let t = app.t;
     let d = &app.media.data;
-    let r = d.recording.as_ref()?;
     let (you, others) = d.levels;
     let dot_on = app.ticks % 30 < 20;
     let dot = label("●", TS_MD, if dot_on { t.danger } else { t.danger_weak });
@@ -48,7 +57,6 @@ pub fn bar(app: &App) -> Option<El<'_>> {
     ]
     .spacing(SP_3)
     .align_y(Alignment::Center);
-    let away = elsewhere(app, r);
     if away {
         row_ = row_.push(tag(format!("in tab {}", r.tab), t.text_muted));
     }
@@ -131,13 +139,29 @@ pub fn bar(app: &App) -> Option<El<'_>> {
             Some(m(MediaMsg::StopRecording)),
         ));
     let (bg, line) = (t.danger_weak, t.danger);
-    Some(
-        container(row_)
-            .padding(Padding::from([SP_1, SP_4]))
-            .width(Length::Fill)
-            .style(move |_| boxed(bg, line, 0.0))
-            .into(),
-    )
+    let content: El<'a> = if wrap {
+        row_.wrap().vertical_spacing(SP_1).into()
+    } else {
+        row_.into()
+    };
+    container(content)
+        .padding(Padding::from([SP_1, SP_4]))
+        .width(Length::Fill)
+        .style(move |_| boxed(bg, line, 0.0))
+        .into()
+}
+
+/// The bar, or `None` when nothing records (or the build has no recording).
+pub fn bar(app: &App) -> Option<El<'_>> {
+    let r = app.media.data.recording.as_ref()?;
+    let away = elsewhere(app, r);
+    Some(render_bar(app, r, away, false))
+}
+
+/// The recording bar inside a moved floor window when `floor` owns the active recording (M24b).
+pub fn bar_for_floor(app: &App, floor: FloorId) -> Option<El<'_>> {
+    let r = app.media.data.recording.as_ref()?;
+    recording_matches_floor(app, r, floor).then(|| render_bar(app, r, false, true))
 }
 
 /// Closing a tab that records: stop and save first, or keep recording.

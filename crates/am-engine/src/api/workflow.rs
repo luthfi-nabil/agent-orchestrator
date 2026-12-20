@@ -4,8 +4,8 @@
 //! [`crate::EngineEvent`], and [`crate::FloorView`].
 
 pub use am_core::workflow::{
-    BridgeAction, BridgePlan, LineEnding, ListStyle, ProviderReach, ReachState, Section,
-    SectionBody, WorkflowDoc, WorkflowTarget,
+    BridgeAction, BridgePlan, LineEnding, ListStyle, ProviderReach, ReachState, ReplicaAction,
+    ReplicaPlan, Section, SectionBody, WorkflowDoc, WorkflowTarget,
 };
 use std::path::PathBuf;
 
@@ -42,6 +42,15 @@ pub struct WorkflowStatus {
     pub gemini_import_verified: bool,
 }
 
+/// One file replicated alongside a workflow save.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplicatedFile {
+    pub target: WorkflowTarget,
+    pub path: PathBuf,
+    pub action: ReplicaAction,
+}
+
 /// Payload for [`crate::EngineCommand::WorkflowSave`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,12 +58,16 @@ pub struct WorkflowSaveRequest {
     pub target: WorkflowTarget,
     pub doc: WorkflowDoc,
     pub expect_hash: Option<String>,
+    #[serde(default)]
     pub write_claude_bridge: bool,
+    #[serde(default)]
     pub write_gemini_bridge: bool,
+    #[serde(default)]
+    pub replicate_targets: Vec<WorkflowTarget>,
     pub notify_running: bool,
 }
 
-/// Loaded workflow file plus metadata and bridge previews.
+/// Loaded workflow file plus metadata and replication previews.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowLoaded {
@@ -65,7 +78,11 @@ pub struct WorkflowLoaded {
     pub raw_text: String,
     pub doc: WorkflowDoc,
     pub running_agents: usize,
+    #[serde(default)]
+    pub replicas: Vec<ReplicaPlan>,
+    #[serde(default)]
     pub claude_bridge: Option<BridgePlan>,
+    #[serde(default)]
     pub gemini_bridge: Option<BridgePlan>,
     pub status: WorkflowStatus,
 }
@@ -85,7 +102,11 @@ pub enum WorkflowOpenResult {
         target: WorkflowTarget,
         path: PathBuf,
         running_agents: usize,
+        #[serde(default)]
+        replicas: Vec<ReplicaPlan>,
+        #[serde(default)]
         claude_bridge: Option<BridgePlan>,
+        #[serde(default)]
         gemini_bridge: Option<BridgePlan>,
         status: WorkflowStatus,
     },
@@ -103,8 +124,15 @@ pub struct WorkflowSaveResult {
     pub target: WorkflowTarget,
     pub path: PathBuf,
     pub hash: String,
+    #[serde(default)]
+    pub replicated: Vec<ReplicatedFile>,
+    #[serde(default)]
+    pub replicate_warning: Option<String>,
+    #[serde(default)]
     pub claude_bridge: Option<BridgeAction>,
+    #[serde(default)]
     pub gemini_bridge: Option<BridgeAction>,
+    #[serde(default)]
     pub bridge_warning: Option<String>,
     pub notified_agents: usize,
 }

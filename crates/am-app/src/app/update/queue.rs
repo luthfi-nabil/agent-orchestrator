@@ -102,14 +102,9 @@ impl App {
                 });
             }
             Message::QueuePauseToggle(agent) => {
-                let paused = self
-                    .agent(&agent)
-                    .is_some_and(|a| a.queue.pause.is_paused());
-                self.send(if paused {
-                    EngineCommand::QueueResume(agent)
-                } else {
-                    EngineCommand::QueuePause(agent)
-                });
+                if let Some(fid) = self.active_floor_id() {
+                    self.toggle_queue_pause_in(fid, agent);
+                }
             }
             Message::QueueHistory => self.queue_ui.history_open = !self.queue_ui.history_open,
             Message::QueueCopy { agent, item } => {

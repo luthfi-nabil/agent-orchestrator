@@ -12,37 +12,45 @@ use iced::widget::text_editor;
 
 use am_core::workflow as core;
 
-/// Allowed root/dot-claude workflow targets.
+/// Allowed root/dot-claude/saved workflow targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[allow(clippy::enum_variant_names)]
 pub enum WorkflowTarget {
+    SavedConfigMd,
     AgentsMd,
     ClaudeMd,
     DotClaudeMd,
+    GeminiMd,
 }
 
 impl WorkflowTarget {
     pub fn default_name(self) -> &'static str {
         match self {
+            Self::SavedConfigMd => ".agentmonitor/savedconfig.md",
             Self::AgentsMd => "AGENTS.md",
             Self::ClaudeMd => "CLAUDE.md",
             Self::DotClaudeMd => ".claude/CLAUDE.md",
+            Self::GeminiMd => "GEMINI.md",
         }
     }
 
     pub fn to_core(self) -> core::WorkflowTarget {
         match self {
+            Self::SavedConfigMd => core::WorkflowTarget::SavedConfigMd,
             Self::AgentsMd => core::WorkflowTarget::AgentsMd,
             Self::ClaudeMd => core::WorkflowTarget::ClaudeMd,
             Self::DotClaudeMd => core::WorkflowTarget::DotClaudeMd,
+            Self::GeminiMd => core::WorkflowTarget::GeminiMd,
         }
     }
 
     pub fn from_core(t: core::WorkflowTarget) -> Self {
         match t {
+            core::WorkflowTarget::SavedConfigMd => Self::SavedConfigMd,
             core::WorkflowTarget::AgentsMd => Self::AgentsMd,
             core::WorkflowTarget::ClaudeMd => Self::ClaudeMd,
             core::WorkflowTarget::DotClaudeMd => Self::DotClaudeMd,
+            core::WorkflowTarget::GeminiMd => Self::GeminiMd,
         }
     }
 }
@@ -368,6 +376,49 @@ pub struct WorkflowConflict {
     pub disk_text: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplicaAction {
+    Create,
+    Update,
+    UpToDate,
+    SkipDiverged,
+}
+
+impl ReplicaAction {
+    pub fn from_core(a: core::ReplicaAction) -> Self {
+        match a {
+            core::ReplicaAction::Create => Self::Create,
+            core::ReplicaAction::Update => Self::Update,
+            core::ReplicaAction::UpToDate => Self::UpToDate,
+            core::ReplicaAction::SkipDiverged => Self::SkipDiverged,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplicaPlan {
+    pub target: WorkflowTarget,
+    pub file_name: String,
+    pub action: ReplicaAction,
+}
+
+impl ReplicaPlan {
+    pub fn from_core(p: &core::ReplicaPlan) -> Self {
+        Self {
+            target: WorkflowTarget::from_core(p.target),
+            file_name: p.file_name.clone(),
+            action: ReplicaAction::from_core(p.action),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplicatedFile {
+    pub target: WorkflowTarget,
+    pub path: PathBuf,
+    pub action: ReplicaAction,
+}
+
 #[derive(Debug, Clone)]
 pub enum WorkflowNote {
     Status(WorkflowStatus),
@@ -379,6 +430,7 @@ pub enum WorkflowNote {
         raw_text: String,
         doc: WorkflowDoc,
         running_agents: usize,
+        replicas: Vec<ReplicaPlan>,
         claude_bridge: Option<BridgePlan>,
         gemini_bridge: Option<BridgePlan>,
         status: WorkflowStatus,
@@ -387,6 +439,7 @@ pub enum WorkflowNote {
         target: WorkflowTarget,
         path: PathBuf,
         running_agents: usize,
+        replicas: Vec<ReplicaPlan>,
         claude_bridge: Option<BridgePlan>,
         gemini_bridge: Option<BridgePlan>,
         status: WorkflowStatus,
@@ -400,6 +453,8 @@ pub enum WorkflowNote {
         target: WorkflowTarget,
         path: PathBuf,
         hash: String,
+        replicated: Vec<ReplicatedFile>,
+        replicate_warning: Option<String>,
         claude_bridge: Option<BridgeAction>,
         gemini_bridge: Option<BridgeAction>,
         bridge_warning: Option<String>,
@@ -457,6 +512,79 @@ pub fn list_to_description(style: ListStyle, items: &[String]) -> String {
     core::list_to_description(style.to_core(), items)
 }
 
+pub fn section_subtree_range(sections: &[Section], idx: usize) -> std::ops::Range<usize> {
+    let core_secs: Vec<core::Section> = sections.iter().map(Section::to_core).collect();
+    core::section_subtree_range(&core_secs, idx)
+}
+
+pub fn parent_section_index(sections: &[Section], idx: usize) -> Option<usize> {
+    let core_secs: Vec<core::Section> = sections.iter().map(Section::to_core).collect();
+    core::parent_section_index(&core_secs, idx)
+}
+
+pub fn move_section_up(sections: &mut Vec<Section>, idx: usize, min_idx: usize) -> Option<usize> {
+    let mut core_secs: Vec<core::Section> = sections.iter().map(Section::to_core).collect();
+    let moved = core::move_section_up(&mut core_secs, idx, min_idx)?;
+    *sections = core_secs.iter().map(Section::from_core).collect();
+    Some(moved)
+}
+
+pub fn move_section_down(sections: &mut Vec<Section>, idx: usize, min_idx: usize) -> Option<usize> {
+    let mut core_secs: Vec<core::Section> = sections.iter().map(Section::to_core).collect();
+    let moved = core::move_section_down(&mut core_secs, idx, min_idx)?;
+    *sections = core_secs.iter().map(Section::from_core).collect();
+    Some(moved)
+}
+
+pub fn remove_section_subtree(sections: &mut Vec<Section>, idx: usize, min_idx: usize) -> bool {
+    let mut core_secs: Vec<core::Section> = sections.iter().map(Section::to_core).collect();
+    if !core::remove_section_subtree(&mut core_secs, idx, min_idx) {
+        return false;
+    }
+    *sections = core_secs.iter().map(Section::from_core).collect();
+    true
+}
+
+pub fn add_subsection(sections: &mut Vec<Section>, after_idx: usize, id: String) -> usize {
+    let mut core_secs: Vec<core::Section> = sections.iter().map(Section::to_core).collect();
+    let inserted = core::add_subsection(&mut core_secs, after_idx, id);
+    *sections = core_secs.iter().map(Section::from_core).collect();
+    inserted
+}
+
+pub fn can_move_section_up(sections: &[Section], idx: usize, min_idx: usize) -> bool {
+    if idx <= min_idx || idx >= sections.len() {
+        return false;
+    }
+    let level = sections[idx].level;
+    if level == 3 {
+        return sections[idx - 1].level == 3;
+    }
+    let mut p = idx;
+    while p > min_idx {
+        p -= 1;
+        if sections[p].level < level {
+            return false;
+        }
+        if sections[p].level == level {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn can_move_section_down(sections: &[Section], idx: usize, min_idx: usize) -> bool {
+    if idx < min_idx || idx >= sections.len() {
+        return false;
+    }
+    let level = sections[idx].level;
+    if level == 3 {
+        return idx + 1 < sections.len() && sections[idx + 1].level == 3;
+    }
+    let next_idx = section_subtree_range(sections, idx).end;
+    next_idx < sections.len() && sections[next_idx].level == level
+}
+
 pub fn has_placeholder(text: &str) -> bool {
     core::has_placeholder(text)
 }
@@ -491,15 +619,12 @@ pub fn doc_has_placeholder(doc: &WorkflowDoc) -> bool {
 }
 
 /// Compute the post-save "Read by" reach table for the Save Review modal (D7).
-/// Updates dynamically when the user toggles the Claude/Gemini bridge tick boxes.
+/// Updates dynamically when the user toggles provider replication checkboxes.
 pub fn compute_post_save_reach(
     target: WorkflowTarget,
     doc: &WorkflowDoc,
     status: &WorkflowStatus,
-    claude_bridge: Option<&BridgePlan>,
-    gemini_bridge: Option<&BridgePlan>,
-    write_claude_bridge: bool,
-    write_gemini_bridge: bool,
+    replicas: &[ReplicaChoice],
 ) -> Vec<ProviderReach> {
     let providers: Vec<String> = status
         .summary
@@ -508,39 +633,73 @@ pub fn compute_post_save_reach(
         .map(|r| r.provider.clone())
         .collect();
     let has_file = |t: WorkflowTarget| status.files.iter().any(|f| f.target == t);
+    let is_checked = |t: WorkflowTarget| replicas.iter().any(|r| r.plan.target == t && r.checked);
+    let is_up_to_date = |t: WorkflowTarget| {
+        replicas
+            .iter()
+            .any(|r| r.plan.target == t && r.plan.action == ReplicaAction::UpToDate)
+    };
+    let replica_exists = |t: WorkflowTarget| {
+        replicas
+            .iter()
+            .any(|r| r.plan.target == t && r.plan.action != ReplicaAction::Create)
+    };
     let rendered = doc_render(doc);
 
-    let has_agents = target == WorkflowTarget::AgentsMd || has_file(WorkflowTarget::AgentsMd);
+    let has_saved =
+        target == WorkflowTarget::SavedConfigMd || has_file(WorkflowTarget::SavedConfigMd);
+    let has_agents = target == WorkflowTarget::AgentsMd
+        || has_file(WorkflowTarget::AgentsMd)
+        || is_checked(WorkflowTarget::AgentsMd);
     let has_claude = target == WorkflowTarget::ClaudeMd
         || has_file(WorkflowTarget::ClaudeMd)
-        || (target == WorkflowTarget::AgentsMd && write_claude_bridge);
-    let has_dot_claude =
-        target == WorkflowTarget::DotClaudeMd || has_file(WorkflowTarget::DotClaudeMd);
-    let has_gemini = (target == WorkflowTarget::AgentsMd
-        && write_gemini_bridge
-        && status.has_gemini_agent
-        && status.gemini_import_verified)
-        || gemini_bridge.is_some();
-
-    let claude_imports = if target == WorkflowTarget::AgentsMd {
-        write_claude_bridge
-            || claude_bridge.is_some_and(|b| b.action == BridgeAction::AlreadyPresent)
-    } else if target == WorkflowTarget::ClaudeMd {
-        core::has_agents_import(&rendered)
-    } else {
-        status
+        || is_checked(WorkflowTarget::ClaudeMd);
+    let has_dot_claude = target == WorkflowTarget::DotClaudeMd
+        || has_file(WorkflowTarget::DotClaudeMd)
+        || is_checked(WorkflowTarget::DotClaudeMd);
+    let has_gemini = target == WorkflowTarget::GeminiMd
+        || is_checked(WorkflowTarget::GeminiMd)
+        || replica_exists(WorkflowTarget::GeminiMd)
+        || status
             .summary
             .reach
             .iter()
-            .find(|r| r.provider == "claude")
-            .is_some_and(|r| r.detail.contains("@AGENTS.md"))
+            .any(|r| r.provider == "gemini" && r.state == ReachState::Reads);
+
+    let claude_replicated = is_checked(WorkflowTarget::ClaudeMd)
+        || is_checked(WorkflowTarget::DotClaudeMd)
+        || is_up_to_date(WorkflowTarget::ClaudeMd)
+        || is_up_to_date(WorkflowTarget::DotClaudeMd);
+    let agents_replicated =
+        is_checked(WorkflowTarget::AgentsMd) || is_up_to_date(WorkflowTarget::AgentsMd);
+    let gemini_replicated =
+        is_checked(WorkflowTarget::GeminiMd) || is_up_to_date(WorkflowTarget::GeminiMd);
+
+    let claude_matches_agents = match target {
+        WorkflowTarget::SavedConfigMd | WorkflowTarget::AgentsMd => claude_replicated,
+        WorkflowTarget::ClaudeMd | WorkflowTarget::DotClaudeMd => !has_agents || agents_replicated,
+        WorkflowTarget::GeminiMd => claude_replicated && agents_replicated,
     };
 
-    let gemini_imports = if target == WorkflowTarget::AgentsMd {
-        (write_gemini_bridge && status.has_gemini_agent && status.gemini_import_verified)
-            || gemini_bridge.is_some_and(|b| b.action == BridgeAction::AlreadyPresent)
+    let gemini_matches_agents = match target {
+        WorkflowTarget::SavedConfigMd | WorkflowTarget::AgentsMd => gemini_replicated,
+        WorkflowTarget::GeminiMd => !has_agents || agents_replicated,
+        WorkflowTarget::ClaudeMd | WorkflowTarget::DotClaudeMd => gemini_replicated,
+    };
+
+    let claude_imports = if matches!(
+        target,
+        WorkflowTarget::ClaudeMd | WorkflowTarget::DotClaudeMd
+    ) {
+        core::has_agents_import(&rendered)
     } else {
-        false
+        !claude_matches_agents
+            && status
+                .summary
+                .reach
+                .iter()
+                .find(|r| r.provider == "claude")
+                .is_some_and(|r| r.detail.contains("@AGENTS.md"))
     };
 
     let parent_claude = status
@@ -554,12 +713,15 @@ pub fn compute_post_save_reach(
         .cloned();
 
     let facts = core::ScanFacts {
+        saved_config_md: has_saved.then(|| WorkflowTarget::SavedConfigMd.default_name().into()),
         agents_md: has_agents.then(|| "AGENTS.md".into()),
         claude_md: has_claude.then(|| "CLAUDE.md".into()),
         dot_claude_md: has_dot_claude.then(|| ".claude/CLAUDE.md".into()),
         gemini_md: has_gemini.then(|| "GEMINI.md".into()),
         claude_imports_agents: claude_imports,
-        gemini_imports_agents: gemini_imports,
+        gemini_imports_agents: false,
+        claude_matches_agents,
+        gemini_matches_agents,
         parent_claude_md: parent_claude,
         parent_file: status.summary.parent_file.clone(),
     };
@@ -568,22 +730,6 @@ pub fn compute_post_save_reach(
         .iter()
         .map(ProviderReach::from_core)
         .collect()
-}
-
-/// Format reach items as a single compact summary string for tooltips.
-pub fn format_reach_inline(reach: &[ProviderReach]) -> String {
-    reach
-        .iter()
-        .map(|r| {
-            let sym = match r.state {
-                ReachState::Reads | ReachState::ViaBrief => "✓",
-                ReachState::NotRead => "✗",
-                ReachState::Unverified => "?",
-            };
-            format!("{} {sym}", r.label)
-        })
-        .collect::<Vec<_>>()
-        .join(" · ")
 }
 
 /// Shorten a SHA-256 hex digest for compact display (e.g. `3b91…04`).
@@ -641,10 +787,15 @@ pub enum WorkflowStage {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplicaChoice {
+    pub plan: ReplicaPlan,
+    pub checked: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct SaveReviewState {
-    pub write_claude_bridge: bool,
-    pub write_gemini_bridge: bool,
+    pub replicas: Vec<ReplicaChoice>,
     pub notify_running: bool,
     pub saving: bool,
     pub error: Option<String>,
@@ -664,6 +815,7 @@ pub struct WorkflowUi {
     pub mode: EditorMode,
     pub desc_editor: text_editor::Content,
     pub running_agents: usize,
+    pub replicas: Vec<ReplicaPlan>,
     pub claude_bridge: Option<BridgePlan>,
     pub gemini_bridge: Option<BridgePlan>,
     pub conflict: Option<WorkflowConflict>,
@@ -692,6 +844,7 @@ impl Default for WorkflowUi {
             mode: EditorMode::Edit,
             desc_editor: text_editor::Content::new(),
             running_agents: 0,
+            replicas: Vec::new(),
             claude_bridge: None,
             gemini_bridge: None,
             conflict: None,
@@ -799,9 +952,9 @@ impl WorkflowUi {
 pub enum WorkflowMsg {
     /// Open the workflow screen (smart: keeps unsaved draft, else opens primary or creator).
     OpenScreen,
-    /// Open the creator choice for `AGENTS.md`.
+    /// Open the creator choice for `.agentmonitor/savedconfig.md`.
     OpenCreator,
-    /// Open a specific target (`AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`).
+    /// Open a specific target (`savedconfig.md`, `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`, `GEMINI.md`).
     OpenTarget(WorkflowTarget),
     /// Show the file picker when multiple files exist.
     ShowPicker,
@@ -821,6 +974,7 @@ pub enum WorkflowMsg {
     /// Section list operations.
     SelectSection(String),
     AddSection,
+    AddSubSection,
     MoveSectionUp(usize),
     MoveSectionDown(usize),
     RemoveSection(usize),
@@ -839,8 +993,7 @@ pub enum WorkflowMsg {
     /// Save review modal.
     OpenSaveReview,
     CloseSaveReview,
-    ToggleClaudeBridge(bool),
-    ToggleGeminiBridge(bool),
+    ToggleReplica(WorkflowTarget, bool),
     ToggleNotifyRunning(bool),
     ConfirmSave,
     DismissToast,

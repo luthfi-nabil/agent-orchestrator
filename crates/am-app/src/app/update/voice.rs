@@ -50,6 +50,16 @@ impl App {
                     key: p.agent.clone(),
                 })
             }
+            Some(w) if self.moved_windows.contains_key(&w) => {
+                let mw = self.moved_windows.get(&w)?;
+                let key = mw.selected.clone()?;
+                Some(VoiceTarget {
+                    win: Some(w),
+                    tab_key: mw.tab_key,
+                    floor: mw.floor,
+                    key,
+                })
+            }
             Some(w) if !self.is_main_win(w) => None,
             _ => {
                 let key = if self.screen == Screen::Chat {

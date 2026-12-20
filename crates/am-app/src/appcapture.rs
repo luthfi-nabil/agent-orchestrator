@@ -7,6 +7,8 @@
 //! says "hidden" when Windows refused. The usage window shows limits only, no meeting content, so
 //! it is not touched. The suggestions window has its own switch (`overlay.rs`).
 
+use std::collections::HashMap;
+
 use iced::Task;
 
 use crate::app::{App, Message};
@@ -17,6 +19,7 @@ use crate::win;
 pub enum AppWin {
     Main,
     Pop,
+    Moved(iced::window::Id),
 }
 
 /// One window of the app: its handle and what was last set on it.
@@ -33,6 +36,7 @@ pub struct CaptureWin {
 pub struct AppCapture {
     pub main: CaptureWin,
     pub pop: CaptureWin,
+    pub moved: HashMap<iced::window::Id, CaptureWin>,
 }
 
 impl AppCapture {
@@ -40,13 +44,15 @@ impl AppCapture {
         match w {
             AppWin::Main => &mut self.main,
             AppWin::Pop => &mut self.pop,
+            AppWin::Moved(id) => self.moved.entry(id).or_default(),
         }
     }
 
     /// Some window the switch is on for could not be left out of captures.
     pub fn refused(&self) -> bool {
-        [self.main, self.pop]
-            .iter()
+        [&self.main, &self.pop]
+            .into_iter()
+            .chain(self.moved.values())
             .any(|w| matches!(w.applied, Some((_, true))) && !w.hidden)
     }
 }
@@ -88,6 +94,7 @@ impl App {
         let id = match which {
             AppWin::Main => self.main_win,
             AppWin::Pop => self.popout.as_ref().map(|p| p.win),
+            AppWin::Moved(id) => self.moved_windows.contains_key(&id).then_some(id),
         };
         match id {
             Some(id) => {
@@ -98,28 +105,56 @@ impl App {
     }
 
     pub(crate) fn app_handle(&mut self, which: AppWin, hwnd: u64) -> Task<Message> {
+        if let AppWin::Moved(id) = which {
+            if !self.moved_windows.contains_key(&id) {
+                return Task::none();
+            }
+        }
         self.app_capture.win_mut(which).hwnd = Some(hwnd);
-        if which != AppWin::Pop {
-            return Task::none();
-        }
-        // S12: a terminal window opened hidden is shown now: the switch is applied first and read
-        // back. If Windows refuses, the window is still shown (never left invisible); the refusal
-        // is reported by `app_capture_refused`.
         let want = self.app_capture_wanted();
-        let Some(p) = self.popout.as_mut() else {
-            return Task::none();
-        };
-        self.app_capture.pop.apply(want);
-        if p.shown {
-            return Task::none();
+        match which {
+            AppWin::Main => Task::none(),
+            AppWin::Pop => {
+                // S12: a terminal window opened hidden is shown now: the switch is applied first and read
+                // back. If Windows refuses, the window is still shown (never left invisible); the refusal
+                // is reported by `app_capture_refused`.
+                let Some(p) = self.popout.as_mut() else {
+                    return Task::none();
+                };
+                self.app_capture.pop.apply(want);
+                if p.shown {
+                    return Task::none();
+                }
+                p.shown = true;
+                iced::window::set_mode(p.win, iced::window::Mode::Windowed)
+            }
+            AppWin::Moved(id) => {
+                let Some(mw) = self.moved_windows.get_mut(&id) else {
+                    return Task::none();
+                };
+                self.app_capture.moved.entry(id).or_default().apply(want);
+                if mw.shown {
+                    return Task::none();
+                }
+                mw.shown = true;
+                let show = iced::window::set_mode(id, iced::window::Mode::Windowed);
+                if mw.place.maximized {
+                    Task::batch([show, iced::window::maximize(id, true)])
+                } else {
+                    show
+                }
+            }
         }
-        p.shown = true;
-        iced::window::set_mode(p.win, iced::window::Mode::Windowed)
     }
 
     /// The terminal window closed: forget its handle.
     pub(crate) fn app_capture_pop_closed(&mut self) {
         self.app_capture.pop = CaptureWin::default();
+    }
+
+    /// A moved floor window closed: forget its handle.
+    pub(crate) fn app_capture_moved_closed(&mut self, id: iced::window::Id) {
+        self.app_capture.moved.remove(&id);
     }
 
     /// After every update: keep the switch on the windows true to the setting and the recording.
@@ -128,6 +163,13 @@ impl App {
         self.app_capture.main.apply(want);
         if self.popout.is_some() {
             self.app_capture.pop.apply(want);
+        }
+        let open_ids: Vec<iced::window::Id> = self.moved_windows.keys().copied().collect();
+        self.app_capture
+            .moved
+            .retain(|k, _| self.moved_windows.contains_key(k));
+        for id in open_ids {
+            self.app_capture.moved.entry(id).or_default().apply(want);
         }
     }
 }

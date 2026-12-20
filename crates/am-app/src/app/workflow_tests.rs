@@ -10,8 +10,8 @@ use crate::fake::FakeBackend;
 use crate::screens;
 use crate::workflow::{
     can_convert_to_list, compute_post_save_reach, doc_diff_hunks, doc_render, list_to_description,
-    ContentKind, EditorMode, ListStyle, ReachState, SectionBody, WorkflowMsg, WorkflowStage,
-    WorkflowTarget,
+    ContentKind, EditorMode, ListStyle, ReachState, ReplicaAction, ReplicaChoice, ReplicaPlan,
+    SectionBody, WorkflowMsg, WorkflowStage, WorkflowTarget,
 };
 
 struct Rig {
@@ -68,12 +68,14 @@ fn flag_visibility_dismiss_and_show_again_round_trip() {
     let _ = screens::floor::view(&rig.app);
     let _ = screens::welcome::view(&rig.app);
 
-    // Dismiss hides flag & banner, keeping dismissed = true.
+    // Dismiss hides flag & banner, keeping dismissed = true and sidebar yellow flag visible.
     rig.send(WorkflowMsg::DismissFlag(true));
     let wf = &rig.app.floor.as_ref().unwrap().workflow;
     assert!(!wf.flagged);
     assert!(wf.dismissed);
+    assert!(!wf.has_any_file);
     let _ = screens::floor::view(&rig.app);
+    let _ = rig.app.view(iced::window::Id::unique());
 
     // Toggle floor overflow menu and "Show workflow flag again".
     rig.send(WorkflowMsg::ToggleFloorMenu);
@@ -169,15 +171,10 @@ fn tab_badge_never_collides_with_m23_6_or_m17_and_keeps_close_unclipped_at_20_ta
     let combined = crate::screens::tabs::combine_notifications(tab1_stats).unwrap();
     assert_eq!(combined.total, 2);
 
-    // Narrower character budget when both M17 and workflow flag are present (plus M24b `⋯` button).
-    assert_eq!(
-        crate::screens::tabs::tab_title_max_chars_with_workflow(true, true, true),
-        6
-    );
-    assert_eq!(
-        crate::screens::tabs::tab_title_max_chars_with_workflow(false, true, true),
-        9
-    );
+    // Folder tab restores full title char budget (no workflow mark shrinkage).
+    assert_eq!(crate::screens::tabs::tab_title_max_chars(true, true), 8);
+    assert_eq!(crate::screens::tabs::tab_title_max_chars(false, true), 12);
+    assert_eq!(crate::screens::tabs::tab_title_max_chars(false, false), 8);
 
     let _ = screens::tabs::bar(&app);
     let _ = screens::tabs::menu_layer(&app, TabMenu::More);
@@ -187,16 +184,23 @@ fn tab_badge_never_collides_with_m23_6_or_m17_and_keeps_close_unclipped_at_20_ta
 fn creator_template_and_empty_flows_save_with_bridge_and_clear_flag() {
     let mut rig = Rig::new("creator");
 
-    // Open creator -> Missing -> CreateChoice
+    // Open creator -> Missing SavedConfigMd -> CreateChoice
     rig.send(WorkflowMsg::OpenCreator);
     assert_eq!(rig.app.screen, Screen::Workflow);
-    assert!(matches!(rig.ui().stage, WorkflowStage::CreateChoice { .. }));
+    assert!(matches!(
+        rig.ui().stage,
+        WorkflowStage::CreateChoice {
+            target: WorkflowTarget::SavedConfigMd,
+            ..
+        }
+    ));
     let _ = screens::workflow::view(&rig.app);
 
     // Start Empty
     rig.send(WorkflowMsg::StartEmpty);
     assert!(matches!(rig.ui().stage, WorkflowStage::Editing));
     assert!(rig.ui().is_new);
+    assert_eq!(rig.ui().target, Some(WorkflowTarget::SavedConfigMd));
     assert!(rig.ui().can_save());
     assert_eq!(rig.ui().doc.as_ref().unwrap().sections.len(), 1);
 
@@ -213,24 +217,36 @@ fn creator_template_and_empty_flows_save_with_bridge_and_clear_flag() {
     let _ = screens::workflow::view(&rig.app);
     rig.send(WorkflowMsg::SetMode(EditorMode::Edit));
 
-    // Open Save Review modal and confirm save
+    // Open Save Review modal: replicas for AGENTS.md and CLAUDE.md are checked by default.
     rig.send(WorkflowMsg::OpenSaveReview);
     assert!(matches!(rig.app.modal, Some(Modal::WorkflowSaveReview)));
-    assert!(rig.ui().save_review.as_ref().unwrap().write_claude_bridge);
-    assert!(rig.ui().save_review.as_ref().unwrap().notify_running);
+    let sr = rig.ui().save_review.as_ref().unwrap();
+    assert!(sr
+        .replicas
+        .iter()
+        .any(|r| r.plan.target == WorkflowTarget::AgentsMd && r.checked));
+    assert!(sr
+        .replicas
+        .iter()
+        .any(|r| r.plan.target == WorkflowTarget::ClaudeMd && r.checked));
+    assert!(sr.notify_running);
     let _ = screens::workflow::save_review_modal(&rig.app);
 
     rig.send(WorkflowMsg::ConfirmSave);
     assert!(rig.app.modal.is_none());
     assert!(!rig.ui().is_dirty());
-    assert!(rig
-        .ui()
-        .toast
-        .as_deref()
-        .unwrap()
-        .contains("Saved AGENTS.md"));
-    assert!(!rig.app.floor.as_ref().unwrap().workflow.flagged);
-    assert!(rig.app.floor.as_ref().unwrap().workflow.has_any_file);
+    let toast = rig.ui().toast.as_deref().unwrap();
+    assert!(
+        toast.contains("Saved .agentmonitor/savedconfig.md"),
+        "{toast}"
+    );
+    assert!(toast.contains("AGENTS.md"), "{toast}");
+    assert!(toast.contains("CLAUDE.md"), "{toast}");
+    let wf = &rig.app.floor.as_ref().unwrap().workflow;
+    assert!(!wf.flagged);
+    assert!(wf.has_any_file);
+    assert!(!wf.half_covered);
+    assert_eq!(wf.primary_target, Some(WorkflowTarget::SavedConfigMd));
 }
 
 #[test]
@@ -333,7 +349,7 @@ fn list_and_description_conversion_guards_and_dirty_tracking() {
 fn conflict_reload_and_compare_and_read_only_save_failed() {
     let mut rig = Rig::new("conflict");
 
-    // Seed existing AGENTS.md via creator save.
+    // Seed existing SavedConfigMd via creator save.
     rig.send(WorkflowMsg::OpenCreator);
     rig.send(WorkflowMsg::StartFromTemplate);
     rig.send(WorkflowMsg::OpenSaveReview);
@@ -356,7 +372,7 @@ fn conflict_reload_and_compare_and_read_only_save_failed() {
     {
         if let Some(w) = fake.workflow_mut(fid) {
             w.set_file(
-                WorkflowTarget::AgentsMd,
+                WorkflowTarget::SavedConfigMd,
                 "# External change\n\n## Rules\n\n- Disk edit.\n",
             );
         }
@@ -415,7 +431,7 @@ fn conflict_reload_and_compare_and_read_only_save_failed() {
     assert!(!sr.saving);
     assert_eq!(
         sr.error.as_deref(),
-        Some("Could not save AGENTS.md: Access is denied (os error 5)")
+        Some("Could not save .agentmonitor/savedconfig.md: Access is denied (os error 5)")
     );
     let _ = screens::workflow::save_review_modal(&rig.app);
 }
@@ -433,6 +449,7 @@ fn half_covered_parent_note_and_refused_file_states_render() {
         if let Some(w) = fake.workflow_mut(fid) {
             w.parent_file = Some(PathBuf::from("D:\\Koding\\CLAUDE.md"));
             w.set_file(WorkflowTarget::ClaudeMd, "# Local\n");
+            w.set_file(WorkflowTarget::AgentsMd, "# Different\n");
             w.refused.insert(
                 WorkflowTarget::DotClaudeMd,
                 "File is larger than 1 MB.".into(),
@@ -452,6 +469,12 @@ fn half_covered_parent_note_and_refused_file_states_render() {
     let _ = screens::floor::view(&rig.app);
     let _ = screens::tabs::bar(&rig.app);
 
+    // Dismissing the half-covered banner hides it on floor while keeping dismissed = true.
+    rig.send(WorkflowMsg::DismissFlag(true));
+    assert!(rig.app.floor.as_ref().unwrap().workflow.dismissed);
+    let _ = screens::floor::view(&rig.app);
+    let _ = rig.app.view(iced::window::Id::unique());
+
     // Refused target renders refused card cleanly.
     rig.send(WorkflowMsg::OpenTarget(WorkflowTarget::DotClaudeMd));
     assert!(matches!(rig.ui().stage, WorkflowStage::Refused { .. }));
@@ -459,7 +482,7 @@ fn half_covered_parent_note_and_refused_file_states_render() {
 }
 
 #[test]
-fn save_review_bridge_toggle_updates_read_by_dynamically() {
+fn save_review_replica_toggle_updates_read_by_dynamically() {
     let mut rig = Rig::new("reach");
     rig.send(WorkflowMsg::OpenCreator);
     rig.send(WorkflowMsg::StartFromTemplate);
@@ -468,31 +491,257 @@ fn save_review_bridge_toggle_updates_read_by_dynamically() {
     let ui = rig.ui();
     let doc = ui.doc.as_ref().unwrap();
 
-    // Bridge ON: Claude Reads via @AGENTS.md, Antigravity (agy) Reads AGENTS.md.
+    let replicas_on = vec![
+        ReplicaChoice {
+            plan: ReplicaPlan {
+                target: WorkflowTarget::AgentsMd,
+                file_name: "AGENTS.md".into(),
+                action: ReplicaAction::Create,
+            },
+            checked: true,
+        },
+        ReplicaChoice {
+            plan: ReplicaPlan {
+                target: WorkflowTarget::ClaudeMd,
+                file_name: "CLAUDE.md".into(),
+                action: ReplicaAction::Create,
+            },
+            checked: true,
+        },
+        ReplicaChoice {
+            plan: ReplicaPlan {
+                target: WorkflowTarget::GeminiMd,
+                file_name: "GEMINI.md".into(),
+                action: ReplicaAction::Create,
+            },
+            checked: true,
+        },
+    ];
+    let mut status_with_gemini = ui.status.clone();
+    status_with_gemini
+        .summary
+        .reach
+        .push(crate::workflow::ProviderReach {
+            provider: "gemini".into(),
+            label: "Gemini".into(),
+            state: ReachState::NotRead,
+            detail: "Gemini reads GEMINI.md".into(),
+        });
     let reach_on = compute_post_save_reach(
-        WorkflowTarget::AgentsMd,
+        WorkflowTarget::SavedConfigMd,
         doc,
-        &ui.status,
-        ui.claude_bridge.as_ref(),
-        ui.gemini_bridge.as_ref(),
-        true,
-        false,
+        &status_with_gemini,
+        &replicas_on,
     );
-    let claude_on = reach_on.iter().find(|r| r.provider == "claude").unwrap();
-    assert_eq!(claude_on.state, ReachState::Reads);
+    assert_eq!(
+        reach_on
+            .iter()
+            .find(|r| r.provider == "claude")
+            .unwrap()
+            .state,
+        ReachState::Reads
+    );
+    assert_eq!(
+        reach_on
+            .iter()
+            .find(|r| r.provider == "antigravity")
+            .unwrap()
+            .state,
+        ReachState::Reads
+    );
+    assert_eq!(
+        reach_on
+            .iter()
+            .find(|r| r.provider == "gemini")
+            .unwrap()
+            .state,
+        ReachState::Reads
+    );
 
-    // Simulate parent CLAUDE.md present, and toggle bridge OFF -> Claude becomes NotRead!
-    let mut status_with_parent = ui.status.clone();
-    status_with_parent.summary.parent_file = Some(PathBuf::from("D:\\Koding\\CLAUDE.md"));
+    // Unchecking CLAUDE.md (with parent CLAUDE.md) and AGENTS.md and GEMINI.md flips them to NotRead.
+    status_with_gemini.summary.parent_file = Some(PathBuf::from("D:\\Koding\\CLAUDE.md"));
+    let replicas_off: Vec<ReplicaChoice> = replicas_on
+        .into_iter()
+        .map(|mut r| {
+            r.checked = false;
+            r
+        })
+        .collect();
     let reach_off = compute_post_save_reach(
-        WorkflowTarget::AgentsMd,
+        WorkflowTarget::SavedConfigMd,
         doc,
-        &status_with_parent,
-        ui.claude_bridge.as_ref(),
-        ui.gemini_bridge.as_ref(),
-        false,
-        false,
+        &status_with_gemini,
+        &replicas_off,
     );
-    let claude_off = reach_off.iter().find(|r| r.provider == "claude").unwrap();
-    assert_eq!(claude_off.state, ReachState::NotRead);
+    assert_eq!(
+        reach_off
+            .iter()
+            .find(|r| r.provider == "claude")
+            .unwrap()
+            .state,
+        ReachState::NotRead
+    );
+    assert_eq!(
+        reach_off
+            .iter()
+            .find(|r| r.provider == "antigravity")
+            .unwrap()
+            .state,
+        ReachState::NotRead
+    );
+    assert_eq!(
+        reach_off
+            .iter()
+            .find(|r| r.provider == "gemini")
+            .unwrap()
+            .state,
+        ReachState::NotRead
+    );
+}
+
+#[test]
+fn fake_backend_auto_replicates_missing_needed_files_and_skips_diverged() {
+    let mut rig = Rig::new("autorep");
+    let fid = rig.fid;
+    if let Some(fake) = rig
+        .app
+        .backend
+        .as_any_mut()
+        .and_then(|a| a.downcast_mut::<FakeBackend>())
+    {
+        if let Some(w) = fake.workflow_mut(fid) {
+            w.set_file(WorkflowTarget::SavedConfigMd, "# Master\n\n- Rule 1\n");
+        }
+    }
+    rig.send(WorkflowMsg::OpenTarget(WorkflowTarget::SavedConfigMd));
+    let wf = &rig.app.floor.as_ref().unwrap().workflow;
+    assert!(!wf.half_covered);
+    assert!(rig
+        .ui()
+        .status
+        .files
+        .iter()
+        .any(|f| f.target == WorkflowTarget::AgentsMd));
+    assert!(rig
+        .ui()
+        .status
+        .files
+        .iter()
+        .any(|f| f.target == WorkflowTarget::ClaudeMd));
+
+    // Diverged CLAUDE.md is preserved as SkipDiverged and unchecked by default in Save Review.
+    if let Some(fake) = rig
+        .app
+        .backend
+        .as_any_mut()
+        .and_then(|a| a.downcast_mut::<FakeBackend>())
+    {
+        if let Some(w) = fake.workflow_mut(fid) {
+            w.set_file(WorkflowTarget::ClaudeMd, "# Diverged\n");
+        }
+    }
+    rig.send(WorkflowMsg::OpenTarget(WorkflowTarget::SavedConfigMd));
+    let rules_id = rig.ui().doc.as_ref().unwrap().sections[0].id.clone();
+    rig.send(WorkflowMsg::SelectSection(rules_id));
+    rig.send(WorkflowMsg::ListItemEdit(0, "Rule 1 edited".into()));
+    rig.send(WorkflowMsg::OpenSaveReview);
+    let sr = rig.ui().save_review.as_ref().unwrap();
+    let claude_choice = sr
+        .replicas
+        .iter()
+        .find(|r| r.plan.target == WorkflowTarget::ClaudeMd)
+        .unwrap();
+    assert_eq!(claude_choice.plan.action, ReplicaAction::SkipDiverged);
+    assert!(!claude_choice.checked);
+
+    // Toggling SkipDiverged ON updates it on save.
+    rig.send(WorkflowMsg::ToggleReplica(WorkflowTarget::ClaudeMd, true));
+    assert!(
+        rig.ui()
+            .save_review
+            .as_ref()
+            .unwrap()
+            .replicas
+            .iter()
+            .find(|r| r.plan.target == WorkflowTarget::ClaudeMd)
+            .unwrap()
+            .checked
+    );
+}
+
+#[test]
+fn subsection_add_edit_rename_move_delete_and_always_description() {
+    let mut rig = Rig::new("subsec");
+    rig.send(WorkflowMsg::OpenCreator);
+    rig.send(WorkflowMsg::StartFromTemplate);
+
+    // Select ## Rules (index 1) and add two ### sub-sections.
+    let rules_id = rig.ui().doc.as_ref().unwrap().sections[1].id.clone();
+    rig.send(WorkflowMsg::SelectSection(rules_id.clone()));
+    rig.send(WorkflowMsg::AddSubSection);
+    let sub1_id = rig.ui().selected_sec.clone().unwrap();
+    assert_eq!(rig.ui().selected_section().unwrap().level, 3);
+    assert!(matches!(
+        rig.ui().selected_section().unwrap().body,
+        SectionBody::Description { .. }
+    ));
+
+    // Rename sub1 and edit description; level == 3 must refuse switching to ContentKind::List.
+    rig.send(WorkflowMsg::SectionTitle("First sub".into()));
+    rig.send(WorkflowMsg::DescAction(text_editor::Action::Edit(
+        text_editor::Edit::Insert('X'),
+    )));
+    rig.send(WorkflowMsg::SetContentKind(ContentKind::List));
+    assert!(matches!(
+        rig.ui().selected_section().unwrap().body,
+        SectionBody::Description { .. }
+    ));
+    let _ = screens::workflow::view(&rig.app);
+
+    // Add second ### sub-section under the same ## parent.
+    rig.send(WorkflowMsg::AddSubSection);
+    let sub2_id = rig.ui().selected_sec.clone().unwrap();
+    rig.send(WorkflowMsg::SectionTitle("Second sub".into()));
+
+    let titles = |rig: &Rig| -> Vec<String> {
+        rig.ui()
+            .doc
+            .as_ref()
+            .unwrap()
+            .sections
+            .iter()
+            .map(|s| format!("{}:{}", s.level, s.title))
+            .collect()
+    };
+    let t0 = titles(&rig);
+    assert_eq!(t0[1], "2:Rules");
+    assert_eq!(t0[2], "3:First sub");
+    assert_eq!(t0[3], "3:Second sub");
+    assert_eq!(t0[4], "2:Agents");
+
+    // Moving sub2 up swaps within ## Rules; moving sub1 up further is a no-op (bounded by parent).
+    rig.send(WorkflowMsg::MoveSectionUp(3));
+    let t1 = titles(&rig);
+    assert_eq!(t1[2], "3:Second sub");
+    assert_eq!(t1[3], "3:First sub");
+    rig.send(WorkflowMsg::MoveSectionUp(2));
+    assert_eq!(titles(&rig), t1);
+
+    // Moving parent ## Rules down moves the whole subtree (Rules + Second sub + First sub) past ## Agents!
+    rig.send(WorkflowMsg::MoveSectionDown(1));
+    let t2 = titles(&rig);
+    assert_eq!(t2[1], "2:Agents");
+    assert_eq!(t2[2], "2:Rules");
+    assert_eq!(t2[3], "3:Second sub");
+    assert_eq!(t2[4], "3:First sub");
+
+    // Removing parent ## Rules removes its entire subtree (including both ### children).
+    rig.send(WorkflowMsg::SelectSection(sub1_id.clone()));
+    rig.send(WorkflowMsg::RemoveSection(2));
+    let t3 = titles(&rig);
+    assert!(!t3
+        .iter()
+        .any(|s| s.contains("Rules") || s.contains("First sub") || s.contains("Second sub")));
+    assert_ne!(rig.ui().selected_sec.as_deref(), Some(sub1_id.as_str()));
+    assert_ne!(rig.ui().selected_sec.as_deref(), Some(sub2_id.as_str()));
 }

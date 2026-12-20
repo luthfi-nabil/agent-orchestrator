@@ -106,7 +106,7 @@ fn same_agent_id_lead_terminals_stay_isolated_across_two_floors() {
 
     // Closing tab 0 (`f1`) prunes ONLY `f1`'s snapshots, keeping `f2`'s intact.
     let key0 = app.tabs[0].key;
-    app.close_tab(key0);
+    let _ = app.close_tab(key0);
     assert!(app.term_snapshot(f1, "lead").is_none());
     assert_eq!(
         snap_text(app.term_snapshot(f2, "lead").unwrap()),
@@ -385,7 +385,7 @@ fn per_tab_menu_handles_20_tabs_single_tab_disable_copy_and_guarded_explorer() {
         app.error
     );
 
-    // 20 tabs with working + workflow flag + combined notifications + `⋯` + `✕` render without panic.
+    // 20 tabs with working + combined notifications + `⋯` + `✕` render without panic.
     app.tabs = (0..MAX_TABS)
         .map(|i| {
             let mut t = Tab::new(

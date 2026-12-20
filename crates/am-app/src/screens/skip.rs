@@ -78,7 +78,10 @@ pub fn skip_badge<'a>(app: &'a App, a: &AgentInfo) -> Option<Element<'a, Message
 /// Small note on an agent row: a saved edit waits for a restart.
 pub fn restart_note<'a>(app: &'a App, a: &AgentInfo) -> Option<Element<'a, Message>> {
     let t = app.t;
-    (app.restart_pending.contains(&a.id) && !a.is_archived()).then(|| {
+    let pending = app
+        .active_floor_id()
+        .is_some_and(|fid| app.restart_pending.contains(&(fid, a.id.clone())));
+    (pending && !a.is_archived()).then(|| {
         tooltip(
             badge("restart pending", t.warn, t.state_paused_weak),
             container(label(

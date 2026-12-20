@@ -18,8 +18,15 @@ impl App {
             let mut tasks: Vec<Task<Message>> = vec![];
             self.ticks += 1;
             self.faults.tick();
-            if let (true, true, Some(main)) = (self.win_save, self.ticks % 45 == 0, self.main_win) {
-                tasks.push(iced::window::is_maximized(main).map(Message::WinMaximized));
+            if self.win_save && self.ticks % 45 == 0 {
+                if let Some(main) = self.main_win {
+                    tasks.push(iced::window::is_maximized(main).map(Message::WinMaximized));
+                }
+                for &win in self.moved_windows.keys() {
+                    tasks.push(iced::window::is_maximized(win).map(move |m| {
+                        Message::FloorWin(win, crate::moved_win::FloorWinMsg::Maximized(m))
+                    }));
+                }
             }
             if self.screen == Screen::Fleet && self.fleet_ui.live && self.ticks % 45 == 0 {
                 self.read_fleet();
@@ -150,6 +157,7 @@ impl App {
             }
             self.chat_ensure_loaded();
             self.auto_tick();
+            self.moved_win_tick();
             tasks.push(self.media_tick());
             return Task::batch(tasks);
         }

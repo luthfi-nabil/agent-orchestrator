@@ -5,8 +5,9 @@
 //! `@AGENTS.md` bridge writes, and queued re-read notes to running agents.
 
 use crate::api::{
-    EngineConfig, EngineEvent, WorkflowConflict, WorkflowEvent, WorkflowFileEntry, WorkflowLoaded,
-    WorkflowOpenResult, WorkflowSaveRequest, WorkflowSaveResult, WorkflowStatus, WorkflowSummary,
+    EngineConfig, EngineEvent, ReplicatedFile, WorkflowConflict, WorkflowEvent, WorkflowFileEntry,
+    WorkflowLoaded, WorkflowOpenResult, WorkflowSaveRequest, WorkflowSaveResult, WorkflowStatus,
+    WorkflowSummary,
 };
 use crate::floor::Floor;
 use am_core::appstate::{lock_app_json, AppState};
@@ -15,9 +16,10 @@ use am_core::fsutil;
 use am_core::queue::{QueueItem, QueueSource};
 use am_core::workflow::{
     canonical_provider, compute_reach, has_agents_import, is_agents_md_name, is_claude_md_name,
-    is_gemini_md_name, is_half_covered, parse, plan_bridge, render, BridgePlan, LineEnding,
-    ScanFacts, WorkflowTarget, GEMINI_IMPORT_VERIFIED, MAX_FILE_BYTES,
+    is_gemini_md_name, is_half_covered, needed_replica_targets, parse, plan_replica, render,
+    ReplicaAction, ReplicaPlan, ScanFacts, WorkflowTarget, GEMINI_IMPORT_VERIFIED, MAX_FILE_BYTES,
 };
+use am_core::FloorLayout;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -25,6 +27,7 @@ use std::time::Instant;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ScannedPaths {
+    pub saved_config_md: Option<PathBuf>,
     pub agents_md: Option<PathBuf>,
     pub claude_md: Option<PathBuf>,
     pub dot_claude_md: Option<PathBuf>,
@@ -89,6 +92,14 @@ fn read_text_within_cap(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
+fn read_bytes_within_cap(path: &Path) -> Option<Vec<u8>> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
+
 /// Choose a deterministic matching filename in a directory (`exact_preferred` wins over other
 /// case variants on case-sensitive filesystems). Checks filename BEFORE calling `is_file()` so
 /// unrelated directory entries incur zero `stat` syscalls.
@@ -130,6 +141,12 @@ fn find_parent_named_file(
 
 fn scan_project_paths(root: &Path) -> ScannedPaths {
     let mut out = ScannedPaths::default();
+    let saved_path = FloorLayout::new(root).saved_config_md();
+    if saved_path.is_file() {
+        out.facts.saved_config_md = Some(WorkflowTarget::SavedConfigMd.default_name().to_owned());
+        out.saved_config_md = Some(saved_path);
+    }
+
     if let Ok(rd) = std::fs::read_dir(root) {
         let mut entries: Vec<(String, PathBuf)> = rd
             .flatten()
@@ -214,6 +231,21 @@ fn scan_project_paths(root: &Path) -> ScannedPaths {
         }
     }
 
+    let ref_bytes = out
+        .saved_config_md
+        .as_deref()
+        .and_then(read_bytes_within_cap)
+        .or_else(|| out.agents_md.as_deref().and_then(read_bytes_within_cap));
+    if let Some(ref_b) = ref_bytes {
+        let claude_path = out.claude_md.as_deref().or(out.dot_claude_md.as_deref());
+        if let Some(cp) = claude_path {
+            out.facts.claude_matches_agents = read_bytes_within_cap(cp).is_some_and(|b| b == ref_b);
+        }
+        if let Some(gp) = out.gemini_md.as_deref() {
+            out.facts.gemini_matches_agents = read_bytes_within_cap(gp).is_some_and(|b| b == ref_b);
+        }
+    }
+
     out
 }
 
@@ -222,6 +254,12 @@ impl Floor {
     fn resolve_workflow_path(&self, target: WorkflowTarget) -> PathBuf {
         let root = self.layout.project();
         match target {
+            WorkflowTarget::SavedConfigMd => self
+                .workflow
+                .scanned
+                .saved_config_md
+                .clone()
+                .unwrap_or_else(|| self.layout.saved_config_md()),
             WorkflowTarget::AgentsMd => self
                 .workflow
                 .scanned
@@ -240,6 +278,12 @@ impl Floor {
                 .dot_claude_md
                 .clone()
                 .unwrap_or_else(|| root.join(".claude").join("CLAUDE.md")),
+            WorkflowTarget::GeminiMd => self
+                .workflow
+                .scanned
+                .gemini_md
+                .clone()
+                .unwrap_or_else(|| root.join("GEMINI.md")),
         }
     }
 
@@ -254,21 +298,30 @@ impl Floor {
             .or_else(|| self.workflow.scanned.dot_claude_md.clone())
     }
 
-    /// Workflow path to include in a fresh start brief for `rec`, applying the L1 override:
-    /// - For Claude: ONLY when the folder has `AGENTS.md` and its own local `CLAUDE.md` does NOT
-    ///   import `@AGENTS.md` (bridge off), so Claude never double-loads.
-    /// - For all other providers: `primary_workflow_path()`.
+    /// Workflow path to include in a fresh start brief for `rec`:
+    /// - Prefer root files (`AGENTS.md` -> `CLAUDE.md` -> `.claude/CLAUDE.md`), never
+    ///   `.agentmonitor/savedconfig.md` if root files exist.
+    /// - For `claude`: return `None` if local `CLAUDE.md` or `.claude/CLAUDE.md` exists
+    ///   (avoids double-load).
     pub(crate) fn workflow_path_for_agent(
         &self,
         rec: &am_core::registry::AgentRecord,
     ) -> Option<PathBuf> {
         if canonical_provider(&rec.provider) == "claude" {
-            if !self.workflow.scanned.facts.claude_imports_agents {
-                return self.workflow.scanned.agents_md.clone();
+            if self.workflow.scanned.claude_md.is_some()
+                || self.workflow.scanned.dot_claude_md.is_some()
+            {
+                return None;
             }
-            return None;
+            return self
+                .workflow
+                .scanned
+                .agents_md
+                .clone()
+                .or_else(|| self.workflow.scanned.saved_config_md.clone());
         }
         self.primary_workflow_path()
+            .or_else(|| self.workflow.scanned.saved_config_md.clone())
     }
 
     fn running_workflow_agent_ids(&self) -> Vec<String> {
@@ -281,49 +334,118 @@ impl Floor {
             .collect()
     }
 
-    fn bridge_previews(
+    fn replica_previews(
         &self,
         target: WorkflowTarget,
+        opened_bytes: Option<&[u8]>,
         has_gemini_agent: bool,
-        default_eol: LineEnding,
-    ) -> (Option<BridgePlan>, Option<BridgePlan>) {
-        if target != WorkflowTarget::AgentsMd {
-            return (None, None);
-        }
-        let existing_claude = self
-            .workflow
-            .scanned
-            .claude_md
-            .as_deref()
-            .and_then(read_text_within_cap);
-        let claude_bridge = Some(plan_bridge(
-            "CLAUDE.md",
-            existing_claude.as_deref(),
-            default_eol,
-        ));
-        let gemini_bridge = if has_gemini_agent && GEMINI_IMPORT_VERIFIED {
-            let existing_gemini = self
-                .workflow
-                .scanned
-                .gemini_md
-                .as_deref()
-                .and_then(read_text_within_cap);
-            Some(plan_bridge(
-                "GEMINI.md",
-                existing_gemini.as_deref(),
-                default_eol,
-            ))
+    ) -> Vec<ReplicaPlan> {
+        let floor_providers: Vec<String> = self
+            .registry
+            .agents
+            .iter()
+            .filter(|a| !a.archived && !a.is_assist())
+            .map(|a| canonical_provider(&a.provider))
+            .collect();
+
+        let candidates: Vec<WorkflowTarget> = if target == WorkflowTarget::SavedConfigMd {
+            let mut list = needed_replica_targets(&floor_providers, true);
+            if self.workflow.scanned.gemini_md.is_some()
+                && !list.contains(&WorkflowTarget::GeminiMd)
+            {
+                list.push(WorkflowTarget::GeminiMd);
+            }
+            list
         } else {
-            None
+            let needed = needed_replica_targets(&floor_providers, false);
+            let mut list = Vec::new();
+            if (needed.contains(&WorkflowTarget::AgentsMd)
+                || self.workflow.scanned.agents_md.is_some())
+                && target != WorkflowTarget::AgentsMd
+            {
+                list.push(WorkflowTarget::AgentsMd);
+            }
+            let claude_partner = if self.workflow.scanned.claude_md.is_some() {
+                Some(WorkflowTarget::ClaudeMd)
+            } else if self.workflow.scanned.dot_claude_md.is_some() {
+                Some(WorkflowTarget::DotClaudeMd)
+            } else if needed.contains(&WorkflowTarget::ClaudeMd) {
+                Some(WorkflowTarget::ClaudeMd)
+            } else {
+                None
+            };
+            if let Some(ct) = claude_partner {
+                if ct != target {
+                    list.push(ct);
+                }
+            }
+            if (has_gemini_agent
+                || needed.contains(&WorkflowTarget::GeminiMd)
+                || self.workflow.scanned.gemini_md.is_some())
+                && target != WorkflowTarget::GeminiMd
+            {
+                list.push(WorkflowTarget::GeminiMd);
+            }
+            list
         };
-        (claude_bridge, gemini_bridge)
+
+        candidates
+            .into_iter()
+            .filter(|&t| t != target)
+            .map(|t| {
+                let path = self.resolve_workflow_path(t);
+                let file_name = match t {
+                    WorkflowTarget::SavedConfigMd => t.default_name().to_owned(),
+                    WorkflowTarget::AgentsMd => self
+                        .workflow
+                        .scanned
+                        .facts
+                        .agents_md
+                        .clone()
+                        .unwrap_or_else(|| t.default_name().to_owned()),
+                    WorkflowTarget::ClaudeMd => self
+                        .workflow
+                        .scanned
+                        .facts
+                        .claude_md
+                        .clone()
+                        .unwrap_or_else(|| t.default_name().to_owned()),
+                    WorkflowTarget::DotClaudeMd => self
+                        .workflow
+                        .scanned
+                        .facts
+                        .dot_claude_md
+                        .clone()
+                        .unwrap_or_else(|| t.default_name().to_owned()),
+                    WorkflowTarget::GeminiMd => self
+                        .workflow
+                        .scanned
+                        .facts
+                        .gemini_md
+                        .clone()
+                        .unwrap_or_else(|| t.default_name().to_owned()),
+                };
+                let exists = path.exists();
+                let existing_bytes = if exists {
+                    read_bytes_within_cap(&path)
+                } else {
+                    None
+                };
+                let matches_source = match (opened_bytes, existing_bytes.as_deref()) {
+                    (Some(src), Some(eb)) => src == eb,
+                    _ => false,
+                };
+                plan_replica(t, &file_name, exists, matches_source, false)
+            })
+            .collect()
     }
 
-    /// Scan the project root and parent folders for workflow files, update reachability and flag
-    /// status, and emit `EngineEvent::Workflow(WorkflowEvent::Status(..))` when changed or forced.
+    /// Scan the project root and parent folders for workflow files, auto-replicate missing needed
+    /// provider files (never overwriting existing files), update reachability and flag status,
+    /// and emit `EngineEvent::Workflow(WorkflowEvent::Status(..))` when changed or forced.
     pub(crate) fn scan_workflow(&mut self, force_emit: bool) {
-        let scanned = scan_project_paths(self.layout.project());
-        let facts = &scanned.facts;
+        let root = self.layout.project().to_path_buf();
+        let mut scanned = scan_project_paths(&root);
 
         let floor_providers: Vec<String> = self
             .registry
@@ -334,11 +456,78 @@ impl Floor {
             .collect();
         let has_gemini_agent = floor_providers.iter().any(|p| p == "gemini");
 
-        let has_any_file =
-            facts.agents_md.is_some() || facts.claude_md.is_some() || facts.dot_claude_md.is_some();
+        // Auto-replicate source bytes to any missing provider-needed file (never overwrite existing).
+        let source_path = scanned
+            .saved_config_md
+            .clone()
+            .or_else(|| scanned.agents_md.clone())
+            .or_else(|| scanned.claude_md.clone())
+            .or_else(|| scanned.dot_claude_md.clone());
+        if let Some(src_path) = source_path {
+            if let Some(src_bytes) = read_bytes_within_cap(&src_path) {
+                let needed = needed_replica_targets(&floor_providers, false);
+                let mut did_replicate = false;
+                for target in needed {
+                    let exists = match target {
+                        WorkflowTarget::SavedConfigMd => scanned.saved_config_md.is_some(),
+                        WorkflowTarget::AgentsMd => {
+                            scanned.agents_md.is_some() || root.join("AGENTS.md").exists()
+                        }
+                        WorkflowTarget::ClaudeMd => {
+                            scanned.claude_md.is_some()
+                                || scanned.dot_claude_md.is_some()
+                                || root.join("CLAUDE.md").exists()
+                        }
+                        WorkflowTarget::DotClaudeMd => scanned.dot_claude_md.is_some(),
+                        WorkflowTarget::GeminiMd => {
+                            scanned.gemini_md.is_some() || root.join("GEMINI.md").exists()
+                        }
+                    };
+                    if exists {
+                        continue;
+                    }
+                    let dest = root.join(target.default_name());
+                    if !dest.starts_with(&root) {
+                        continue;
+                    }
+                    match fsutil::atomic_write(&dest, &src_bytes) {
+                        Ok(()) => {
+                            self.log(
+                                EventKind::Workflow,
+                                None,
+                                json!({
+                                    "action": "auto-replicate",
+                                    "from": src_path,
+                                    "to": dest,
+                                }),
+                            );
+                            did_replicate = true;
+                        }
+                        Err(e) => {
+                            self.fault(
+                                "workflow.replicate",
+                                None,
+                                format!("cannot auto-replicate to {}: {e}", dest.display()),
+                            );
+                        }
+                    }
+                }
+                if did_replicate {
+                    scanned = scan_project_paths(&root);
+                }
+            }
+        }
+
+        let facts = &scanned.facts;
+        let has_any_file = facts.saved_config_md.is_some()
+            || facts.agents_md.is_some()
+            || facts.claude_md.is_some()
+            || facts.dot_claude_md.is_some();
         let flagged = !has_any_file && !self.workflow.dismissed;
 
-        let (primary_target, primary_name) = if let Some(n) = &facts.agents_md {
+        let (primary_target, primary_name) = if let Some(n) = &facts.saved_config_md {
+            (Some(WorkflowTarget::SavedConfigMd), Some(n.clone()))
+        } else if let Some(n) = &facts.agents_md {
             (Some(WorkflowTarget::AgentsMd), Some(n.clone()))
         } else if let Some(n) = &facts.claude_md {
             (Some(WorkflowTarget::ClaudeMd), Some(n.clone()))
@@ -349,6 +538,13 @@ impl Floor {
         };
 
         let mut files = Vec::new();
+        if let (Some(name), Some(path)) = (&facts.saved_config_md, &scanned.saved_config_md) {
+            files.push(WorkflowFileEntry {
+                target: WorkflowTarget::SavedConfigMd,
+                name: name.clone(),
+                path: path.clone(),
+            });
+        }
         if let (Some(name), Some(path)) = (&facts.agents_md, &scanned.agents_md) {
             files.push(WorkflowFileEntry {
                 target: WorkflowTarget::AgentsMd,
@@ -444,18 +640,15 @@ impl Floor {
         let running_agents = self.running_workflow_agent_ids().len();
 
         if !path.exists() {
-            let (claude_bridge, gemini_bridge) = self.bridge_previews(
-                target,
-                status.has_gemini_agent,
-                LineEnding::default_for_os(),
-            );
+            let replicas = self.replica_previews(target, None, status.has_gemini_agent);
             self.emit(EngineEvent::Workflow(WorkflowEvent::Opened(
                 WorkflowOpenResult::Missing {
                     target,
                     path,
                     running_agents,
-                    claude_bridge,
-                    gemini_bridge,
+                    replicas,
+                    claude_bridge: None,
+                    gemini_bridge: None,
                     status,
                 },
             )));
@@ -538,8 +731,8 @@ impl Floor {
         let hash = sha256_hex(text.as_bytes());
         let mod_iso = modified_iso(&meta);
         let doc = parse(&text);
-        let (claude_bridge, gemini_bridge) =
-            self.bridge_previews(target, status.has_gemini_agent, doc.eol);
+        let replicas =
+            self.replica_previews(target, Some(text.as_bytes()), status.has_gemini_agent);
 
         self.emit(EngineEvent::Workflow(WorkflowEvent::Opened(
             WorkflowOpenResult::Loaded(Box::new(WorkflowLoaded {
@@ -550,8 +743,9 @@ impl Floor {
                 raw_text: text,
                 doc,
                 running_agents,
-                claude_bridge,
-                gemini_bridge,
+                replicas,
+                claude_bridge: None,
+                gemini_bridge: None,
                 status,
             })),
         )));
@@ -665,37 +859,45 @@ impl Floor {
         }
 
         let new_hash = sha256_hex(rendered.as_bytes());
-        let mut claude_bridge = None;
-        let mut gemini_bridge = None;
-        let mut bridge_warning: Option<String> = None;
-
-        if req.target == WorkflowTarget::AgentsMd {
-            if req.write_claude_bridge {
-                let claude_path = self.resolve_workflow_path(WorkflowTarget::ClaudeMd);
-                let (action, warn) = write_local_bridge("CLAUDE.md", &claude_path, req.doc.eol);
-                claude_bridge = action;
-                if let Some(w) = warn {
-                    self.fault("workflow.bridge", None, w.clone());
-                    bridge_warning = Some(w);
+        let mut replicated = Vec::new();
+        let mut replicate_warning: Option<String> = None;
+        let mut seen_targets = Vec::new();
+        let root = self.layout.project().to_path_buf();
+        for t in req.replicate_targets {
+            if t == req.target || seen_targets.contains(&t) {
+                continue;
+            }
+            seen_targets.push(t);
+            let rpath = self.resolve_workflow_path(t);
+            if !rpath.starts_with(&root) {
+                let warn = format!(
+                    "refused to replicate outside project root: {}",
+                    rpath.display()
+                );
+                self.fault("workflow.replicate", None, warn.clone());
+                replicate_warning.get_or_insert(warn);
+                continue;
+            }
+            let action = if !rpath.exists() {
+                ReplicaAction::Create
+            } else if read_bytes_within_cap(&rpath).as_deref() == Some(rendered.as_bytes()) {
+                ReplicaAction::UpToDate
+            } else {
+                ReplicaAction::Update
+            };
+            if action != ReplicaAction::UpToDate {
+                if let Err(e) = fsutil::atomic_write(&rpath, rendered.as_bytes()) {
+                    let warn = format!("cannot replicate to {}: {e}", rpath.display());
+                    self.fault("workflow.replicate", None, warn.clone());
+                    replicate_warning.get_or_insert(warn);
+                    continue;
                 }
             }
-            if req.write_gemini_bridge
-                && self.workflow.status.has_gemini_agent
-                && GEMINI_IMPORT_VERIFIED
-            {
-                let gemini_path = self
-                    .workflow
-                    .scanned
-                    .gemini_md
-                    .clone()
-                    .unwrap_or_else(|| self.layout.project().join("GEMINI.md"));
-                let (action, warn) = write_local_bridge("GEMINI.md", &gemini_path, req.doc.eol);
-                gemini_bridge = action;
-                if let Some(w) = warn {
-                    self.fault("workflow.bridge", None, w.clone());
-                    bridge_warning.get_or_insert(w);
-                }
-            }
+            replicated.push(ReplicatedFile {
+                target: t,
+                path: rpath,
+                action,
+            });
         }
 
         let mut notified_agents = 0usize;
@@ -721,8 +923,7 @@ impl Floor {
                 "action": "save",
                 "target": req.target,
                 "path": path,
-                "claudeBridge": claude_bridge,
-                "geminiBridge": gemini_bridge,
+                "replicated": replicated,
                 "notified": notified_agents,
             }),
         );
@@ -733,42 +934,13 @@ impl Floor {
                 target: req.target,
                 path,
                 hash: new_hash,
-                claude_bridge,
-                gemini_bridge,
-                bridge_warning,
+                replicated,
+                replicate_warning,
+                claude_bridge: None,
+                gemini_bridge: None,
+                bridge_warning: None,
                 notified_agents,
             },
         )));
     }
-}
-
-fn write_local_bridge(
-    file_name: &str,
-    local_path: &Path,
-    default_eol: LineEnding,
-) -> (Option<am_core::workflow::BridgeAction>, Option<String>) {
-    let existing = if local_path.exists() {
-        match std::fs::read_to_string(local_path) {
-            Ok(s) => Some(s),
-            Err(e) => {
-                return (
-                    None,
-                    Some(format!("cannot read {}: {e}", local_path.display())),
-                );
-            }
-        }
-    } else {
-        None
-    };
-    let plan = plan_bridge(file_name, existing.as_deref(), default_eol);
-    let action = plan.action.clone();
-    if let Some(text) = plan.new_text {
-        if let Err(e) = fsutil::atomic_write(local_path, text.as_bytes()) {
-            return (
-                None,
-                Some(format!("cannot write {}: {e}", local_path.display())),
-            );
-        }
-    }
-    (Some(action), None)
 }

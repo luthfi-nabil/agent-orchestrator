@@ -16,6 +16,9 @@ impl App {
                 if self.overlay.win == Some(id) {
                     return self.update_overlay(crate::overlay::OverlayMsg::Resized(id, size));
                 }
+                if self.moved_windows.contains_key(&id) {
+                    return self.moved_win_resize(id, size);
+                }
                 if self.main_win.is_none_or(|m| m == id) {
                     return self.update_main(Message::WindowResized(size));
                 }
@@ -30,6 +33,10 @@ impl App {
                     self.voice_stop_if_win(Some(id));
                 }
                 if self.overlay.win == Some(id) {
+                    return Task::none();
+                }
+                if self.moved_windows.contains_key(&id) {
+                    self.moved_win_focus(id, on);
                     return Task::none();
                 }
                 if self.is_main_win(id) {
@@ -62,6 +69,9 @@ impl App {
                 }
                 if self.popout.as_ref().is_some_and(|p| p.win == id) {
                     return self.dock_back();
+                }
+                if self.moved_windows.contains_key(&id) {
+                    return self.rejoin_moved_window(id);
                 }
                 // Any other window (the suggestions window, M11-F05) closes alone; only the main
                 // window asks to quit (a running recording asks first, M10-F03).
@@ -114,6 +124,26 @@ impl App {
                 {
                     self.backend
                         .term_input(floor, &agent, term::paste_bytes(&s));
+                }
+            }
+            Message::PopRestore(id) => {
+                if let Some(floor) = self.popout.as_ref().map(|p| p.floor) {
+                    self.backend.send(floor, EngineCommand::RestoreAgent(id));
+                }
+            }
+            Message::PopRestart(id) => {
+                if let Some(floor) = self.popout.as_ref().map(|p| p.floor) {
+                    self.restart_agent_in(floor, id);
+                }
+            }
+            Message::PopStartFresh(id) => {
+                if let Some(floor) = self.popout.as_ref().map(|p| p.floor) {
+                    self.start_fresh_in(floor, id);
+                }
+            }
+            Message::PopQueuePauseToggle(agent) => {
+                if let Some(floor) = self.popout.as_ref().map(|p| p.floor) {
+                    self.toggle_queue_pause_in(floor, agent);
                 }
             }
             _ => {}
@@ -241,6 +271,13 @@ impl App {
         self.backend.watch_terminal_extra(p.floor, None);
         if Some(p.floor) == self.active_floor_id() && self.selected.as_deref() == Some(&p.agent) {
             let (cols, rows) = self.term_grid;
+            self.backend.term_resize(p.floor, &p.agent, cols, rows);
+        } else if let Some(mw) = self
+            .moved_windows
+            .values()
+            .find(|mw| mw.floor == p.floor && mw.selected.as_deref() == Some(&p.agent))
+        {
+            let (cols, rows) = mw.term_grid;
             self.backend.term_resize(p.floor, &p.agent, cols, rows);
         }
         window::close(p.win)

@@ -83,10 +83,10 @@ impl App {
                 );
             }
             Message::FolderPicked(Some(p)) | Message::OpenRecent(p) => {
-                self.open_path(p);
+                let focus_task = self.open_path_task(p);
                 self.modal = None;
                 // Events arrive on the next tick; poll now so the floor shows at once.
-                return Task::done(Message::Tick);
+                return iced::Task::batch([focus_task, Task::done(Message::Tick)]);
             }
             Message::FolderPicked(None) => {}
             Message::ForgetRecent(p) => {
@@ -129,26 +129,29 @@ impl App {
                     }
                 }
             }
-            Message::TabClose(key) => self.request_close(key),
+            Message::TabClose(key) => return self.request_close(key),
             Message::CloseTabConfirmed(key) => {
                 self.modal = None;
-                self.close_tab(key);
+                return self.close_tab(key);
             }
             Message::CloseActiveTab => {
                 if let Some(t) = self.tabs.get(self.active) {
                     let key = t.key;
-                    self.request_close(key);
+                    return self.request_close(key);
                 }
             }
             Message::CycleTab(forward) => {
-                let n = self.tabs.len();
-                if n > 1 {
-                    let next = if forward {
-                        (self.active + 1) % n
+                let visible: Vec<usize> = (0..self.tabs.len())
+                    .filter(|&i| !self.is_tab_moved(self.tabs[i].key))
+                    .collect();
+                if visible.len() > 1 {
+                    let pos = visible.iter().position(|&i| i == self.active).unwrap_or(0);
+                    let next_pos = if forward {
+                        (pos + 1) % visible.len()
                     } else {
-                        (self.active + n - 1) % n
+                        (pos + visible.len() - 1) % visible.len()
                     };
-                    self.activate(next);
+                    self.activate(visible[next_pos]);
                 }
             }
             Message::TabMenu(m) => {
@@ -183,16 +186,16 @@ impl App {
             }
             Message::OpenFolderGo(p) => {
                 self.modal = None;
-                self.open_path(p);
-                return Task::done(Message::Tick);
+                let focus_task = self.open_path_task(p);
+                return iced::Task::batch([focus_task, Task::done(Message::Tick)]);
             }
             Message::ReopenClosed(p) => {
                 self.tab_menu = None;
                 if self.tabs.len() >= MAX_TABS {
                     self.modal = Some(Modal::OpenFolder(String::new()));
                 } else {
-                    self.open_path(p);
-                    return Task::done(Message::Tick);
+                    let focus_task = self.open_path_task(p);
+                    return iced::Task::batch([focus_task, Task::done(Message::Tick)]);
                 }
             }
             Message::ReopenLast => {
@@ -200,12 +203,12 @@ impl App {
                     return Task::done(Message::ReopenClosed(p));
                 }
             }
-            Message::MoveTabToWindow(_key) => {
-                self.tab_menu = None;
-                if self.main_visible_tab_count() <= 1 {
-                    return Task::none();
-                }
-                // Step 2 (m24b-fe2) opens the reduced floor window for `_key`.
+            Message::MoveTabToWindow(key) => return self.move_tab_to_window(key),
+            Message::FocusMovedTab(key) => return self.focus_moved_tab(key),
+            Message::QuitConfirmed => {
+                self.modal = None;
+                self.flush_all_moved_places();
+                return iced::exit();
             }
             Message::TabCopyPath(key) => {
                 self.tab_menu = None;

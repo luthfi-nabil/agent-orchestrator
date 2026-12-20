@@ -37,6 +37,7 @@ mod guard_map;
 mod media;
 mod meeting;
 mod model;
+mod moved_win;
 mod overlay;
 mod screens;
 mod shortcuts;

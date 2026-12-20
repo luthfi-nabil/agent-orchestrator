@@ -217,7 +217,6 @@ pub enum ComposerOrigin {
         tab_key: TabKey,
         floor: FloorId,
     },
-    #[allow(dead_code)] // Constructed by M24b Step 2 (m24b-fe2) for reduced floor windows.
     Moved {
         win: iced::window::Id,
         tab_key: TabKey,

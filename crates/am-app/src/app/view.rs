@@ -85,6 +85,9 @@ impl App {
         if self.overlay.win == Some(win) {
             return screens::overlay::window(self);
         }
+        if let Some(mw) = self.moved_windows.get(&win) {
+            return screens::floor_win::window(self, mw);
+        }
         match self.popout.as_ref().filter(|p| p.win == win) {
             Some(p) => screens::popout::window(self, p),
             None => self.main_view(),
@@ -116,6 +119,7 @@ impl App {
                 Modal::CloseTab(key) => screens::tabs::close_dialog(self, *key),
                 Modal::CloseRecording(key) => screens::recbar::close_dialog(self, *key),
                 Modal::QuitRecording => screens::recbar::quit_dialog(self),
+                Modal::QuitWithMoved => screens::tabs::quit_with_moved_dialog(self),
                 Modal::NewCard(c) => screens::board::new_card_dialog(self, c),
                 Modal::Prefix(p) => screens::board::prefix_dialog(self, p),
                 Modal::Shortcuts => screens::shortcuts::sheet(self),
@@ -279,6 +283,39 @@ impl App {
                 .height(Length::Fixed(28.0))
                 .align_y(Alignment::Center)
                 .style(move |_| boxed(t.bg_raised, t.border, R_MD)),
+            );
+        }
+        if !self.moved_windows.is_empty() {
+            let n = self.moved_windows.len();
+            let chip_label = if n == 1 {
+                "● 1 folder in another window".to_string()
+            } else {
+                format!("● {n} folders in other windows")
+            };
+            let menu_open = self.tab_menu == Some(TabMenu::Moved);
+            r = r.push(
+                button(vcenter(
+                    label(chip_label, TS_XS, t.accent)
+                        .font(UI_BOLD)
+                        .wrapping(iced::widget::text::Wrapping::None),
+                ))
+                .height(Length::Fixed(26.0))
+                .padding(Padding::from([0.0, SP_2]))
+                .style(move |_, _| iced::widget::button::Style {
+                    background: Some(iced::Background::Color(if menu_open {
+                        t.bg_selected
+                    } else {
+                        t.accent_weak
+                    })),
+                    text_color: t.accent,
+                    border: iced::Border {
+                        color: t.accent,
+                        width: 1.0,
+                        radius: iced::border::radius(R_PILL),
+                    },
+                    ..Default::default()
+                })
+                .on_press(Message::TabMenu(Some(TabMenu::Moved))),
             );
         }
         if let Some(m) = self.backend.mode_label() {
@@ -506,15 +543,16 @@ impl App {
                 .on_press(Message::Nav(Screen::Chat))
                 .into()
         };
-        let wf_flagged = floor.is_some_and(|f| {
-            f.workflow.flagged || (f.workflow.half_covered && !f.workflow.dismissed)
-        });
+        let wf_flagged = floor.is_some_and(|f| !f.workflow.has_any_file || f.workflow.half_covered);
         let workflow_item: Element<'_, Message> = {
             let selected = self.screen == Screen::Workflow;
             let mut r = row![
-                container(label("⚑", TS_MD, t.text_muted))
-                    .width(Length::Fixed(16.0))
-                    .center_x(Length::Fixed(16.0)),
+                container(
+                    label("⚑", TS_MD, if wf_flagged { t.warn } else { t.text_muted })
+                        .font(if wf_flagged { UI_BOLD } else { UI })
+                )
+                .width(Length::Fixed(16.0))
+                .center_x(Length::Fixed(16.0)),
                 label(
                     "Workflow",
                     TS_MD,
@@ -525,7 +563,7 @@ impl App {
             .spacing(SP_2)
             .align_y(Alignment::Center);
             if wf_flagged {
-                r = r.push(label("●", TS_XS, t.warn));
+                r = r.push(label("⚑", TS_XS, t.warn).font(UI_BOLD));
             }
             let kind = if selected { Btn::Selected } else { Btn::Ghost };
             button(vcenter(r))

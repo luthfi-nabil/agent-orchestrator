@@ -97,6 +97,10 @@ impl FloorLayout {
     pub fn settings(&self) -> PathBuf {
         self.floor().join("settings.json")
     }
+    /// Master workflow configuration saved by the app (`<project>\.agentmonitor\savedconfig.md`).
+    pub fn saved_config_md(&self) -> PathBuf {
+        self.floor().join("savedconfig.md")
+    }
     pub fn spawn_requests(&self) -> PathBuf {
         self.floor().join("spawn-requests")
     }

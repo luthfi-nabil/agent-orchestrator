@@ -147,7 +147,7 @@ impl App {
             MediaMsg::AssistCard(key) => return self.update(Message::BoardSelectOpen(key)),
             MediaMsg::AssistDetach => self.media.assist.detach_asked = true,
             MediaMsg::AssistOpenPanel => {
-                self.go_to_recording_page();
+                return self.go_to_recording_page();
             }
             MediaMsg::AssistScrolled(at_end) => self.media.assist.follow = at_end,
             MediaMsg::AssistLatest => {
@@ -176,9 +176,18 @@ impl App {
     }
 
     /// The chip: bring the recording's tab to the front and open the meeting's page.
-    pub(crate) fn go_to_recording_page(&mut self) {
+    pub(crate) fn go_to_recording_page(&mut self) -> Task<Message> {
+        let mut task = Task::none();
         if let Some(i) = (0..self.tabs.len()).find(|&i| self.records_in(i)) {
-            self.activate(i);
+            let key = self.tabs[i].key;
+            if let Some(win) = self.moved_win_of_tab(key).map(|mw| mw.win) {
+                task = self.rejoin_moved_window(win);
+            } else {
+                self.activate(i);
+                if let Some(main) = self.main_win {
+                    task = iced::window::gain_focus(main);
+                }
+            }
         }
         self.screen = Screen::Meetings;
         if let Some(id) = self.recording_meeting() {
@@ -191,5 +200,6 @@ impl App {
             self.media_send(MediaCmd::MeetingOpen(id));
         }
         self.media.assist.mark_seen();
+        task
     }
 }

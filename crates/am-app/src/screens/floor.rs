@@ -7,7 +7,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length, Padding};
 
-use crate::app::{App, Filter, Message, PaneKind};
+use crate::app::{App, Filter, Message, PaneKind, TermFindState};
 use crate::model::*;
 use crate::term::TermCanvas;
 use crate::theme::*;
@@ -105,14 +105,14 @@ fn floor_menu_item<'a>(
 fn floor_menu_layer(app: &App) -> Element<'_, Message> {
     let t = app.t;
     let wf = app.floor.as_ref().map(|f| &f.workflow);
-    let dismissed_missing = wf.is_some_and(|w| !w.has_any_file && w.dismissed);
+    let dismissed_banner = wf.is_some_and(|w| w.dismissed && (!w.has_any_file || w.half_covered));
     let has_any = wf.is_some_and(|w| w.has_any_file);
 
     let mut items = column![
         container(label("WORKFLOW FILE", TS_XS, t.text_faint)).padding(Padding::from([SP_2, SP_3])),
         floor_menu_item(
             &t,
-            "Create workflow (AGENTS.md)",
+            "Create workflow (savedconfig.md)",
             None,
             Some(Message::Workflow(WorkflowMsg::OpenCreator)),
         ),
@@ -125,7 +125,7 @@ fn floor_menu_layer(app: &App) -> Element<'_, Message> {
             Some(Message::Workflow(WorkflowMsg::OpenScreen)),
         ));
     }
-    items = items.push(if dismissed_missing {
+    items = items.push(if dismissed_banner {
         floor_menu_item(
             &t,
             "Show workflow flag again",
@@ -182,19 +182,12 @@ fn list_pane(app: &App) -> Element<'_, Message> {
     let arch = n(&|a| a.is_archived());
 
     let quiet_wf: Option<Element<'_, Message>> =
-        if !floor.workflow.has_any_file && floor.workflow.dismissed {
-            Some(btn_sm(
-                &t,
-                "Workflow: none · Create",
-                Btn::Default,
-                Some(Message::Workflow(WorkflowMsg::OpenCreator)),
-            ))
-        } else if floor.workflow.has_any_file && !floor.workflow.half_covered {
+        if floor.workflow.has_any_file && !floor.workflow.half_covered {
             let name = floor
                 .workflow
                 .primary_name
                 .as_deref()
-                .unwrap_or("AGENTS.md");
+                .unwrap_or(".agentmonitor/savedconfig.md");
             Some(btn_sm(
                 &t,
                 format!("✓ Workflow: {name}"),
@@ -445,12 +438,13 @@ pub fn assist_badge<'a>(t: &Tokens, a: &AgentInfo) -> Option<Element<'a, Message
 
 /// Red badge for a start problem (brief unconfirmed, not logged in), else the state badge.
 /// The state badge, or `paused · <reason>` when a guardrail or the user holds the agent.
-fn state_cell<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
-    let t = app.t;
-    let reasons = app
-        .floor
-        .as_ref()
-        .and_then(|f| f.guard.agent(&a.id))
+pub fn state_cell_with<'a>(
+    t: Tokens,
+    guard: Option<&'a GuardData>,
+    a: &'a AgentInfo,
+) -> Element<'a, Message> {
+    let reasons = guard
+        .and_then(|g| g.agent(&a.id))
         .map(|g| g.pause.clone())
         .unwrap_or_default();
     match strongest(&reasons) {
@@ -471,6 +465,10 @@ fn state_cell<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
         }
         _ => status_badge(&t, a),
     }
+}
+
+fn state_cell<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
+    state_cell_with(app.t, app.floor.as_ref().map(|f| &f.guard), a)
 }
 
 pub fn status_badge<'a>(t: &Tokens, a: &AgentInfo) -> Element<'a, Message> {
@@ -842,11 +840,14 @@ pub fn needs_recovery(a: &AgentInfo) -> bool {
 }
 
 /// Banner above the terminal when the saved session was not found (M22.2); empty otherwise.
-pub fn recovery_banner<'a>(app: &'a App, a: &AgentInfo) -> Element<'a, Message> {
+pub fn recovery_banner_with<'a>(
+    t: Tokens,
+    a: &'a AgentInfo,
+    on_start_fresh: Message,
+) -> Element<'a, Message> {
     if !needs_recovery(a) {
         return Space::new().into();
     }
-    let t = app.t;
     container(
         row![
             label("●", 8.0, t.danger),
@@ -859,12 +860,7 @@ pub fn recovery_banner<'a>(app: &'a App, a: &AgentInfo) -> Element<'a, Message> 
                 t.text
             ))
             .width(Length::Fill),
-            btn_sm(
-                &t,
-                "Start fresh",
-                Btn::Primary,
-                Some(Message::StartFresh(a.id.clone()))
-            ),
+            btn_sm(&t, "Start fresh", Btn::Primary, Some(on_start_fresh)),
         ]
         .spacing(SP_2)
         .align_y(Alignment::Center),
@@ -875,47 +871,57 @@ pub fn recovery_banner<'a>(app: &'a App, a: &AgentInfo) -> Element<'a, Message> 
     .into()
 }
 
+/// Banner above the terminal when the saved session was not found (M22.2); empty otherwise.
+pub fn recovery_banner<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
+    recovery_banner_with(app.t, a, Message::StartFresh(a.id.clone()))
+}
+
 /// Id of the terminal search box (Ctrl+Shift+F focuses it).
 pub const TERM_FIND_ID: &str = "term-find";
 
-/// The terminal canvas with the search bar above it while the bar is open.
-pub fn terminal_canvas<'a>(app: &'a App, a: &AgentInfo) -> Element<'a, Message> {
-    let t = app.t;
+/// Context-driven terminal canvas with optional search bar (shared by main & moved windows, M24b).
+pub fn terminal_canvas_ctx<'a>(
+    t: Tokens,
+    snapshot: Option<&'a crate::term::TermSnapshot>,
+    focused: bool,
+    find: Option<&'a TermFindState>,
+    find_id: iced::widget::Id,
+    a: &AgentInfo,
+) -> Element<'a, Message> {
     let placeholder = if a.is_archived() {
         "Process ended. Agent archived; folder and memory kept.\nRestore to start it again."
     } else {
         "Waiting for the terminal…"
     };
-    let snapshot = app
-        .active_floor_id()
-        .and_then(|fid| app.term_snapshot(fid, &a.id))
-        .filter(|_| !a.is_archived());
-    let matches = if app.term_find.open && app.selected.as_deref() == Some(a.id.as_str()) {
+    let snapshot = snapshot.filter(|_| !a.is_archived());
+    let find_open = find.filter(|f| f.open);
+    let matches = if let Some(f) = find_open {
         snapshot
-            .map(|s| crate::term::find_matches(s, &app.term_find.query))
+            .map(|s| crate::term::find_matches(s, &f.query))
             .unwrap_or_default()
     } else {
         vec![]
     };
-    let current = app.term_find.current.min(matches.len().saturating_sub(1));
+    let current = find_open.map_or(0, |f| f.current.min(matches.len().saturating_sub(1)));
+    let seq = find_open.map_or(0, |f| f.seq);
     let canvas_el: Element<'a, Message> = canvas(TermCanvas {
         snapshot,
         tokens: t,
-        focused: app.term_focused,
+        focused,
         placeholder,
         find: (!matches.is_empty()).then(|| crate::term::FindView {
             matches: matches.clone(),
             current,
-            seq: app.term_find.seq,
+            seq,
         }),
     })
     .width(Length::Fill)
     .height(Length::Fill)
     .into();
-    if !(app.term_find.open && app.selected.as_deref() == Some(a.id.as_str())) {
+    let Some(f) = find_open else {
         return canvas_el;
-    }
-    let count = if app.term_find.query.is_empty() {
+    };
+    let count = if f.query.is_empty() {
         String::new()
     } else if matches.is_empty() {
         "no match".to_string()
@@ -925,8 +931,8 @@ pub fn terminal_canvas<'a>(app: &'a App, a: &AgentInfo) -> Element<'a, Message> 
     let bar = container(
         row![
             label("Find", TS_XS, t.text_faint),
-            text_input("Search this terminal's output…", &app.term_find.query)
-                .id(TERM_FIND_ID)
+            text_input("Search this terminal's output…", &f.query)
+                .id(find_id)
                 .on_input(Message::TermFindQuery)
                 .on_submit(Message::TermFindStep(true))
                 .size(TS_SM)
@@ -957,6 +963,23 @@ pub fn terminal_canvas<'a>(app: &'a App, a: &AgentInfo) -> Element<'a, Message> 
     .width(Length::Fill)
     .style(move |_| fill(t.bg_surface));
     column![bar, hline(&t), canvas_el].into()
+}
+
+/// The terminal canvas with the search bar above it while the bar is open.
+pub fn terminal_canvas<'a>(app: &'a App, a: &AgentInfo) -> Element<'a, Message> {
+    let snapshot = app
+        .active_floor_id()
+        .and_then(|fid| app.term_snapshot(fid, &a.id));
+    let find = (app.term_find.open && app.selected.as_deref() == Some(a.id.as_str()))
+        .then_some(&app.term_find);
+    terminal_canvas_ctx(
+        app.t,
+        snapshot,
+        app.term_focused,
+        find,
+        iced::widget::Id::new(TERM_FIND_ID),
+        a,
+    )
 }
 
 /// The live terminal drawer: the watched agent's terminal docked under any screen (watch and
@@ -1080,7 +1103,7 @@ pub fn remove_dialog<'a>(app: &'a App, _id: &'a str, name: &'a str) -> Element<'
 
 fn workflow_banner<'a>(t: &Tokens, wf: &WorkflowSummary) -> Option<Element<'a, Message>> {
     let t = *t;
-    if !(wf.flagged || (wf.half_covered && wf.has_any_file)) {
+    if !(wf.flagged || (wf.half_covered && wf.has_any_file && !wf.dismissed)) {
         return None;
     }
 
@@ -1154,6 +1177,12 @@ fn workflow_banner<'a>(t: &Tokens, wf: &WorkflowSummary) -> Option<Element<'a, M
                 Some(Message::Workflow(WorkflowMsg::OpenScreen)),
             ));
         }
+        acts = acts.push(btn_sm(
+            &t,
+            "Dismiss",
+            Btn::Ghost,
+            Some(Message::Workflow(WorkflowMsg::DismissFlag(true))),
+        ));
     }
 
     let content = row![

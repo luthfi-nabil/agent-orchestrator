@@ -259,9 +259,9 @@ pub const CODES: &[(&str, Severity, &str)] = &[
         "the workflow file could not be saved",
     ),
     (
-        "workflow.bridge",
+        "workflow.replicate",
         W,
-        "the workflow bridge file could not be updated",
+        "the workflow replica file could not be updated",
     ),
     (
         "workflow.dismiss",

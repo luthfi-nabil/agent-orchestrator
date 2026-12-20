@@ -5,9 +5,11 @@
 use crate::app::*;
 use crate::bridge::EngineCommand;
 use crate::workflow::{
-    can_convert_to_list, doc_default_template, doc_empty_template, doc_render, list_to_description,
-    BridgeAction, ContentKind, EditorMode, LineEnding, ListStyle, SaveReviewState, Section,
-    SectionBody, WorkflowMsg, WorkflowNote, WorkflowStage, WorkflowTarget, WorkflowUi,
+    add_subsection, can_convert_to_list, doc_default_template, doc_empty_template, doc_render,
+    list_to_description, move_section_down, move_section_up, remove_section_subtree, BridgeAction,
+    ContentKind, EditorMode, LineEnding, ListStyle, ReplicaAction, ReplicaChoice, ReplicaPlan,
+    SaveReviewState, Section, SectionBody, WorkflowMsg, WorkflowNote, WorkflowStage,
+    WorkflowTarget, WorkflowUi,
 };
 use iced::Task;
 
@@ -43,7 +45,7 @@ impl App {
             .status
             .summary
             .primary_target
-            .unwrap_or(WorkflowTarget::AgentsMd);
+            .unwrap_or(WorkflowTarget::SavedConfigMd);
         self.backend.send(fid, EngineCommand::WorkflowStatus);
         self.backend.send(
             fid,
@@ -82,7 +84,7 @@ impl App {
                 self.backend.send(
                     fid,
                     EngineCommand::WorkflowOpen {
-                        target: WorkflowTarget::AgentsMd.to_core(),
+                        target: WorkflowTarget::SavedConfigMd.to_core(),
                     },
                 );
             }
@@ -131,12 +133,14 @@ impl App {
                 let default_path = self
                     .floor
                     .as_ref()
-                    .map(|f| f.folder_path.join("AGENTS.md"))
-                    .unwrap_or_else(|| std::path::PathBuf::from("AGENTS.md"));
+                    .map(|f| f.folder_path.join(".agentmonitor").join("savedconfig.md"))
+                    .unwrap_or_else(|| {
+                        std::path::PathBuf::from(".agentmonitor").join("savedconfig.md")
+                    });
                 let ui = self.workflow_ui.entry(fid).or_default();
                 let (target, path) = match &ui.stage {
                     WorkflowStage::CreateChoice { target, path, .. } => (*target, path.clone()),
-                    _ => (WorkflowTarget::AgentsMd, default_path),
+                    _ => (WorkflowTarget::SavedConfigMd, default_path),
                 };
                 let doc = if matches!(msg, WorkflowMsg::StartFromTemplate) {
                     doc_default_template(&project_name, LineEnding::default_for_os())
@@ -158,7 +162,7 @@ impl App {
                     .workflow_ui
                     .get(&fid)
                     .and_then(|u| u.target)
-                    .unwrap_or(WorkflowTarget::AgentsMd);
+                    .unwrap_or(WorkflowTarget::SavedConfigMd);
                 self.backend.send(
                     fid,
                     EngineCommand::WorkflowOpen {
@@ -220,6 +224,26 @@ impl App {
                     }
                 }
             }
+            WorkflowMsg::AddSubSection => {
+                if let Some(ui) = self.workflow_ui.get_mut(&fid) {
+                    let after_idx = ui.selected_sec.as_deref().and_then(|sel| {
+                        ui.doc.as_ref().and_then(|d| {
+                            d.sections
+                                .iter()
+                                .position(|s| s.id == sel && (s.level == 2 || s.level == 3))
+                        })
+                    });
+                    if let Some(after_idx) = after_idx {
+                        ui.next_sec_seq += 1;
+                        let id = format!("new-{}", ui.next_sec_seq);
+                        if let Some(doc) = ui.doc.as_mut() {
+                            add_subsection(&mut doc.sections, after_idx, id.clone());
+                            ui.structure_dirty = true;
+                            ui.select_section(id);
+                        }
+                    }
+                }
+            }
             WorkflowMsg::MoveSectionUp(idx) => {
                 if let Some(ui) = self.workflow_ui.get_mut(&fid) {
                     if let Some(doc) = ui.doc.as_mut() {
@@ -228,8 +252,7 @@ impl App {
                         } else {
                             0
                         };
-                        if idx > min_idx && idx < doc.sections.len() {
-                            doc.sections.swap(idx, idx - 1);
+                        if move_section_up(&mut doc.sections, idx, min_idx).is_some() {
                             ui.structure_dirty = true;
                         }
                     }
@@ -243,8 +266,7 @@ impl App {
                         } else {
                             0
                         };
-                        if idx >= min_idx && idx + 1 < doc.sections.len() {
-                            doc.sections.swap(idx, idx + 1);
+                        if move_section_down(&mut doc.sections, idx, min_idx).is_some() {
                             ui.structure_dirty = true;
                         }
                     }
@@ -252,18 +274,25 @@ impl App {
             }
             WorkflowMsg::RemoveSection(idx) => {
                 if let Some(ui) = self.workflow_ui.get_mut(&fid) {
+                    let prev_sel = ui.selected_sec.clone();
                     let next_sel = if let Some(doc) = ui.doc.as_mut() {
                         let min_idx = if doc.sections.first().is_some_and(|s| s.level <= 1) {
                             1
                         } else {
                             0
                         };
-                        if idx >= min_idx && idx < doc.sections.len() {
-                            doc.sections.remove(idx);
+                        if remove_section_subtree(&mut doc.sections, idx, min_idx) {
                             ui.structure_dirty = true;
-                            doc.sections
-                                .get(idx.min(doc.sections.len().saturating_sub(1)))
-                                .map(|s| s.id.clone())
+                            let still_exists = prev_sel
+                                .as_deref()
+                                .is_some_and(|id| doc.sections.iter().any(|s| s.id == id));
+                            if still_exists {
+                                None
+                            } else {
+                                doc.sections
+                                    .get(idx.min(doc.sections.len().saturating_sub(1)))
+                                    .map(|s| s.id.clone())
+                            }
                         } else {
                             None
                         }
@@ -292,26 +321,30 @@ impl App {
             WorkflowMsg::SetContentKind(kind) => {
                 if let Some(ui) = self.workflow_ui.get_mut(&fid) {
                     let converted = if let Some(sec) = ui.selected_section_mut() {
-                        match (kind, &sec.body) {
-                            (ContentKind::Description, SectionBody::List { style, items }) => {
-                                let text = list_to_description(*style, items);
-                                sec.body = SectionBody::Description {
-                                    text,
-                                    kept_verbatim: false,
-                                };
-                                sec.dirty = true;
-                                true
-                            }
-                            (ContentKind::List, SectionBody::Description { text, .. }) => {
-                                if let Some((style, items)) = can_convert_to_list(text) {
-                                    sec.body = SectionBody::List { style, items };
+                        if sec.level == 3 && kind == ContentKind::List {
+                            false
+                        } else {
+                            match (kind, &sec.body) {
+                                (ContentKind::Description, SectionBody::List { style, items }) => {
+                                    let text = list_to_description(*style, items);
+                                    sec.body = SectionBody::Description {
+                                        text,
+                                        kept_verbatim: false,
+                                    };
                                     sec.dirty = true;
                                     true
-                                } else {
-                                    false
                                 }
+                                (ContentKind::List, SectionBody::Description { text, .. }) => {
+                                    if let Some((style, items)) = can_convert_to_list(text) {
+                                        sec.body = SectionBody::List { style, items };
+                                        sec.dirty = true;
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                _ => false,
                             }
-                            _ => false,
                         }
                     } else {
                         false
@@ -421,23 +454,39 @@ impl App {
             WorkflowMsg::OpenSaveReview => {
                 if let Some(ui) = self.workflow_ui.get_mut(&fid) {
                     if ui.can_save() {
-                        let is_agents = ui.target == Some(WorkflowTarget::AgentsMd);
-                        let write_claude = is_agents
-                            && ui
-                                .claude_bridge
+                        let content_changed = ui.is_new
+                            || ui
+                                .doc
                                 .as_ref()
-                                .is_some_and(|b| b.action != BridgeAction::AlreadyPresent);
-                        let write_gemini = is_agents
-                            && ui.status.has_gemini_agent
-                            && ui.status.gemini_import_verified
-                            && ui
-                                .gemini_bridge
-                                .as_ref()
-                                .is_some_and(|b| b.action != BridgeAction::AlreadyPresent);
+                                .is_some_and(|d| doc_render(d) != ui.raw_text);
+                        let replicas = ui
+                            .replicas
+                            .iter()
+                            .map(|plan| {
+                                let action =
+                                    if content_changed && plan.action == ReplicaAction::UpToDate {
+                                        ReplicaAction::Update
+                                    } else {
+                                        plan.action
+                                    };
+                                let checked = matches!(
+                                    action,
+                                    ReplicaAction::Create
+                                        | ReplicaAction::Update
+                                        | ReplicaAction::UpToDate
+                                );
+                                ReplicaChoice {
+                                    plan: ReplicaPlan {
+                                        action,
+                                        ..plan.clone()
+                                    },
+                                    checked,
+                                }
+                            })
+                            .collect();
                         let notify_running = ui.running_agents > 0;
                         ui.save_review = Some(SaveReviewState {
-                            write_claude_bridge: write_claude,
-                            write_gemini_bridge: write_gemini,
+                            replicas,
                             notify_running,
                             saving: false,
                             error: None,
@@ -455,22 +504,17 @@ impl App {
                     self.modal = None;
                 }
             }
-            WorkflowMsg::ToggleClaudeBridge(on) => {
+            WorkflowMsg::ToggleReplica(target, on) => {
                 if let Some(sr) = self
                     .workflow_ui
                     .get_mut(&fid)
                     .and_then(|u| u.save_review.as_mut())
                 {
-                    sr.write_claude_bridge = on;
-                }
-            }
-            WorkflowMsg::ToggleGeminiBridge(on) => {
-                if let Some(sr) = self
-                    .workflow_ui
-                    .get_mut(&fid)
-                    .and_then(|u| u.save_review.as_mut())
-                {
-                    sr.write_gemini_bridge = on;
+                    if let Some(choice) = sr.replicas.iter_mut().find(|r| {
+                        r.plan.target == target && r.plan.action != ReplicaAction::UpToDate
+                    }) {
+                        choice.checked = on;
+                    }
                 }
             }
             WorkflowMsg::ToggleNotifyRunning(on) => {
@@ -494,12 +538,19 @@ impl App {
                     }
                     sr.saving = true;
                     sr.error = None;
+                    let replicate_targets = sr
+                        .replicas
+                        .iter()
+                        .filter(|r| r.checked && r.plan.action != ReplicaAction::UpToDate)
+                        .map(|r| r.plan.target.to_core())
+                        .collect();
                     Some(am_engine::WorkflowSaveRequest {
                         target: target.to_core(),
                         doc: doc.to_core(),
                         expect_hash: if ui.is_new { None } else { ui.hash.clone() },
-                        write_claude_bridge: sr.write_claude_bridge,
-                        write_gemini_bridge: sr.write_gemini_bridge,
+                        write_claude_bridge: false,
+                        write_gemini_bridge: false,
+                        replicate_targets,
                         notify_running: sr.notify_running,
                     })
                 } else {
@@ -548,6 +599,7 @@ impl App {
                 raw_text,
                 doc,
                 running_agents,
+                replicas,
                 claude_bridge,
                 gemini_bridge,
                 status,
@@ -577,6 +629,7 @@ impl App {
                 ui.doc = Some(doc);
                 ui.stage = WorkflowStage::Editing;
                 ui.running_agents = running_agents;
+                ui.replicas = replicas;
                 ui.claude_bridge = claude_bridge;
                 ui.gemini_bridge = gemini_bridge;
                 ui.conflict = None;
@@ -591,6 +644,7 @@ impl App {
                 target,
                 path,
                 running_agents,
+                replicas,
                 claude_bridge,
                 gemini_bridge,
                 status,
@@ -610,6 +664,7 @@ impl App {
                 ui.raw_text.clear();
                 ui.doc = None;
                 ui.running_agents = running_agents;
+                ui.replicas = replicas;
                 ui.claude_bridge = claude_bridge.clone();
                 ui.gemini_bridge = gemini_bridge.clone();
                 ui.conflict = None;
@@ -648,6 +703,8 @@ impl App {
                 target,
                 path,
                 hash,
+                replicated,
+                replicate_warning,
                 claude_bridge,
                 gemini_bridge,
                 bridge_warning,
@@ -673,6 +730,14 @@ impl App {
                     }
                 }
                 let mut parts = vec![format!("Saved {}", target.default_name())];
+                let written: Vec<&str> = replicated
+                    .iter()
+                    .filter(|r| r.action != ReplicaAction::UpToDate)
+                    .map(|r| r.target.default_name())
+                    .collect();
+                if !written.is_empty() {
+                    parts.push(format!("replicated to {}", written.join(", ")));
+                }
                 match claude_bridge {
                     Some(BridgeAction::Create) => {
                         parts.push("created CLAUDE.md (@AGENTS.md)".into())
@@ -696,6 +761,9 @@ impl App {
                         "told {notified_agents} running agent{}",
                         if notified_agents == 1 { "" } else { "s" }
                     ));
+                }
+                if let Some(w) = replicate_warning {
+                    parts.push(format!("replication warning: {w}"));
                 }
                 if let Some(w) = bridge_warning {
                     parts.push(format!("bridge warning: {w}"));

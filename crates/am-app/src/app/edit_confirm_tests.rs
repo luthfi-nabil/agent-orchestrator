@@ -82,29 +82,32 @@ fn cancel_returns_to_the_form_with_the_edit_intact() {
 #[test]
 fn later_saves_and_marks_the_restart_pending() {
     let mut app = app_with_floor();
+    let fid = app.active_floor_id().unwrap();
     let a = running(&app);
     open_edit(&mut app, &a);
     let _ = app.update(Message::Form(FormMsg::Submit));
     let _ = app.update(Message::Form(FormMsg::ConfirmLater));
     assert!(app.modal.is_none());
-    assert!(app.restart_pending.contains(&a.id));
+    assert!(app.restart_pending.contains(&(fid, a.id)));
 }
 
 #[test]
 fn restart_now_saves_and_leaves_nothing_pending() {
     let mut app = app_with_floor();
+    let fid = app.active_floor_id().unwrap();
     let a = running(&app);
     open_edit(&mut app, &a);
     let _ = app.update(Message::Form(FormMsg::Submit));
     let _ = app.update(Message::Form(FormMsg::ConfirmRestart));
     assert!(app.modal.is_none());
-    assert!(!app.restart_pending.contains(&a.id));
+    assert!(!app.restart_pending.contains(&(fid, a.id)));
 }
 
 #[test]
 fn a_manual_restart_clears_the_pending_note() {
     let mut app = app_with_floor();
-    app.restart_pending.insert("x".into());
+    let fid = app.active_floor_id().unwrap();
+    app.restart_pending.insert((fid, "x".into()));
     let _ = app.update(Message::Restart("x".into()));
     assert!(app.restart_pending.is_empty());
 }
@@ -147,6 +150,7 @@ fn a_name_only_edit_of_a_running_agent_saves_without_asking() {
 #[test]
 fn cancel_then_later_still_works_from_the_form_that_came_back() {
     let mut app = app_with_floor();
+    let fid = app.active_floor_id().unwrap();
     let a = running(&app);
     open_edit(&mut app, &a);
     let _ = app.update(Message::Form(FormMsg::Submit));
@@ -156,18 +160,19 @@ fn cancel_then_later_still_works_from_the_form_that_came_back() {
     assert!(matches!(app.modal, Some(Modal::EditConfirm(_))));
     let _ = app.update(Message::Form(FormMsg::ConfirmLater));
     assert!(app.modal.is_none());
-    assert!(app.restart_pending.contains(&a.id));
+    assert!(app.restart_pending.contains(&(fid, a.id)));
 }
 
 #[test]
 fn restart_now_clears_an_older_pending_note() {
     let mut app = app_with_floor();
+    let fid = app.active_floor_id().unwrap();
     let a = running(&app);
-    app.restart_pending.insert(a.id.clone());
+    app.restart_pending.insert((fid, a.id.clone()));
     open_edit(&mut app, &a);
     let _ = app.update(Message::Form(FormMsg::Submit));
     let _ = app.update(Message::Form(FormMsg::ConfirmRestart));
-    assert!(!app.restart_pending.contains(&a.id));
+    assert!(!app.restart_pending.contains(&(fid, a.id)));
 }
 
 #[test]

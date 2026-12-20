@@ -110,77 +110,12 @@ pub(crate) fn combine_notifications(s: TabStats) -> Option<CombinedNotify> {
 }
 
 /// Character budget for a tab title so the close button stays pinned on the right (M17).
-#[cfg(test)]
 pub(crate) fn tab_title_max_chars(has_notify: bool, ready: bool) -> usize {
-    tab_title_max_chars_with_workflow(has_notify, false, ready)
-}
-
-/// Character budget accounting for the optional M24a workflow flag mark and M24b `⋯` button.
-pub(crate) fn tab_title_max_chars_with_workflow(
-    has_notify: bool,
-    has_wf_mark: bool,
-    ready: bool,
-) -> usize {
-    if !ready {
+    if !ready || has_notify {
         8
-    } else if has_notify && has_wf_mark {
-        6
-    } else if has_notify {
-        8
-    } else if has_wf_mark {
-        9
     } else {
         12
     }
-}
-
-fn workflow_mark<'a>(
-    t: &Tokens,
-    wf: &crate::workflow::WorkflowSummary,
-    with_tip: bool,
-) -> Option<Element<'a, Message>> {
-    if !(wf.flagged || (wf.half_covered && !wf.dismissed)) {
-        return None;
-    }
-    let tt = *t;
-    let bg = if wf.flagged {
-        tt.state_paused_weak
-    } else {
-        Color::TRANSPARENT
-    };
-    let fg = tt.warn;
-    let mark = container(
-        label("⚑", 10.0, fg)
-            .font(UI_BOLD)
-            .wrapping(iced::widget::text::Wrapping::None),
-    )
-    .padding(Padding::from([0.0, 5.0]))
-    .height(Length::Fixed(18.0))
-    .center_y(Length::Fixed(18.0))
-    .style(move |_| boxed(bg, fg, R_SM));
-
-    if !with_tip {
-        return Some(mark.into());
-    }
-    let tip_text = if wf.flagged {
-        "No CLAUDE.md or AGENTS.md in this folder".to_owned()
-    } else {
-        format!(
-            "{} only · Read by: {}",
-            wf.primary_name.as_deref().unwrap_or("Workflow"),
-            crate::workflow::format_reach_inline(&wf.reach)
-        )
-    };
-    Some(
-        tooltip(
-            mark,
-            label(tip_text, TS_XS, tt.text),
-            tooltip::Position::Bottom,
-        )
-        .style(move |_| boxed(tt.bg_raised, tt.border_strong, R_SM))
-        .padding(SP_1)
-        .into(),
-    )
 }
 
 /// Counts for the badges of tab `i`: active agents in a turn, open questions (milestone 3) and things
@@ -273,27 +208,6 @@ fn tab_tooltip<'a>(app: &'a App, i: usize) -> Element<'a, Message> {
         };
         col = col.push(label(notify.tooltip, TS_XS, fg));
     }
-    if tab.ready {
-        if let Some(f) = app.tab_snapshot(i) {
-            if f.workflow.flagged {
-                col = col.push(label(
-                    "No CLAUDE.md or AGENTS.md in this folder",
-                    TS_XS,
-                    t.warn,
-                ));
-            } else if f.workflow.half_covered && !f.workflow.dismissed {
-                col = col.push(label(
-                    format!(
-                        "{} only · Read by: {}",
-                        f.workflow.primary_name.as_deref().unwrap_or("Workflow"),
-                        crate::workflow::format_reach_inline(&f.workflow.reach)
-                    ),
-                    TS_XS,
-                    t.warn,
-                ));
-            }
-        }
-    }
     col.into()
 }
 
@@ -318,12 +232,6 @@ fn badges<'a>(app: &'a App, i: usize, with_notify_tip: bool) -> iced::widget::Ro
     } else {
         faint_pill("idle".into(), t.text_faint, t.bg_raised)
     });
-    if let Some(wf) = app
-        .tab_snapshot(i)
-        .and_then(|f| workflow_mark(&t, &f.workflow, with_notify_tip))
-    {
-        r = r.push(wf);
-    }
     if let Some(notify) = combine_notifications(s) {
         let (fg, bg) = match notify.severity {
             NotifySeverity::Danger => (t.danger, t.danger_weak),
@@ -355,13 +263,16 @@ fn tab_width(app: &App, i: usize) -> f32 {
     }
 }
 
-/// Total width of all open tabs laid out side by side.
+/// Total width of all open non-moved tabs laid out side by side.
 fn total_tabs_width(app: &App) -> f32 {
-    if app.tabs.is_empty() {
+    let vis: Vec<usize> = (0..app.tabs.len())
+        .filter(|&i| !app.is_tab_moved(app.tabs[i].key))
+        .collect();
+    if vis.is_empty() {
         return 0.0;
     }
-    let sum: f32 = (0..app.tabs.len()).map(|i| tab_width(app, i)).sum();
-    sum + TAB_GAP * (app.tabs.len().saturating_sub(1) as f32)
+    let sum: f32 = vis.iter().map(|&i| tab_width(app, i)).sum();
+    sum + TAB_GAP * (vis.len().saturating_sub(1) as f32)
 }
 
 /// Maximum horizontal width available to the scrollable tab strip.
@@ -381,10 +292,13 @@ fn tabs_overflow(app: &App) -> bool {
 
 /// Indexes of the tabs shown in the bar without scrolling: the first ones that fit, plus the front tab.
 fn visible(app: &App) -> Vec<usize> {
+    let all_vis: Vec<usize> = (0..app.tabs.len())
+        .filter(|&i| !app.is_tab_moved(app.tabs[i].key))
+        .collect();
     let room = ((app.window_w - BAR_RESERVED) / (TAB_W + TAB_GAP)).floor();
     let n = (room as usize).clamp(1, MAX_TABS);
-    let mut v: Vec<usize> = (0..app.tabs.len().min(n)).collect();
-    if app.active >= n && app.active < app.tabs.len() {
+    let mut v: Vec<usize> = all_vis.iter().copied().take(n).collect();
+    if !v.contains(&app.active) && all_vis.contains(&app.active) {
         v.push(app.active);
     }
     v
@@ -392,7 +306,9 @@ fn visible(app: &App) -> Vec<usize> {
 
 fn hidden(app: &App) -> Vec<usize> {
     let v = visible(app);
-    (0..app.tabs.len()).filter(|i| !v.contains(i)).collect()
+    (0..app.tabs.len())
+        .filter(|&i| !app.is_tab_moved(app.tabs[i].key) && !v.contains(&i))
+        .collect()
 }
 
 pub fn bar(app: &App) -> Element<'_, Message> {
@@ -400,10 +316,18 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     let mut tabs_row = row![].spacing(TAB_GAP).align_y(Alignment::End);
     for i in 0..app.tabs.len() {
         let tab = &app.tabs[i];
+        if app.is_tab_moved(tab.key) {
+            continue;
+        }
         let front = i == app.active;
         let dragging = app.drag == Some(tab.key);
         let key: TabKey = tab.key;
-        let accent = if front { t.accent } else { Color::TRANSPARENT };
+        let rejoin_hl = app.is_rejoin_highlighted(key);
+        let accent = if front || rejoin_hl {
+            t.accent
+        } else {
+            Color::TRANSPARENT
+        };
         let (bg, fg) = if front {
             (t.bg_surface, t.text)
         } else {
@@ -411,11 +335,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
         };
         let s = stats(app, i);
         let has_notify = combine_notifications(s).is_some();
-        let has_wf_mark = tab.ready
-            && app.tab_snapshot(i).is_some_and(|f| {
-                f.workflow.flagged || (f.workflow.half_covered && !f.workflow.dismissed)
-            });
-        let max_chars = tab_title_max_chars_with_workflow(has_notify, has_wf_mark, tab.ready);
+        let max_chars = tab_title_max_chars(has_notify, tab.ready);
         let title = container(
             label(ellipsize(&tab.name, max_chars), TS_SM, fg)
                 .wrapping(iced::widget::text::Wrapping::None),
@@ -470,7 +390,11 @@ pub fn bar(app: &App) -> Element<'_, Message> {
                 .height(Length::Fixed(H_TABBAR - TAB_SCROLLBAR_H - 3.0))
                 .align_y(Alignment::Center),
         ];
-        let line = if dragging { t.accent } else { t.border };
+        let line = if dragging || rejoin_hl {
+            t.accent
+        } else {
+            t.border
+        };
         let w = tab_width(app, i);
         let cell = container(body)
             .width(Length::Fixed(w))
@@ -486,7 +410,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     }
 
     let mut r = row![].spacing(TAB_GAP).align_y(Alignment::End);
-    if !app.tabs.is_empty() {
+    if app.main_visible_tab_count() > 0 {
         let strip = scrollable(tabs_row)
             .direction(scrollable::Direction::Horizontal(
                 scrollable::Scrollbar::new()
@@ -573,23 +497,33 @@ fn menu_label<'a>(t: &Tokens, s: &'a str) -> Element<'a, Message> {
 /// The open dropdown, placed under the bar. A full-window catcher closes it on any click.
 pub fn menu_layer(app: &App, menu: TabMenu) -> Element<'_, Message> {
     let t = app.t;
-    let top = H_TITLEBAR + 1.0 + H_TABBAR + 1.0 + 2.0;
+    let mut top = H_TITLEBAR + 1.0 + H_TABBAR + 1.0 + 2.0;
     let more_left = (SP_2 + strip_width(app)).min((app.window_w - 300.0).max(SP_2));
     let (left, panel): (f32, Element<'_, Message>) = match menu {
         TabMenu::More => {
             let mut c = column![menu_label(&t, "All open tabs")];
             for (i, tab) in app.tabs.iter().enumerate() {
+                let moved = app.is_tab_moved(tab.key);
                 let prefix = if i == app.active { "● " } else { "" };
+                let mut item_row = row![
+                    label(format!("{prefix}{}", tab.name), TS_SM, t.text),
+                    grow()
+                ]
+                .spacing(SP_2)
+                .align_y(Alignment::Center);
+                if moved {
+                    item_row = item_row.push(tag("in own window ↗", t.accent));
+                } else {
+                    item_row = item_row.push(badges(app, i, true));
+                }
                 c = c.push(menu_item(
                     &t,
-                    row![
-                        label(format!("{prefix}{}", tab.name), TS_SM, t.text),
-                        grow(),
-                        badges(app, i, true)
-                    ]
-                    .spacing(SP_2)
-                    .align_y(Alignment::Center),
-                    Some(Message::TabPress(tab.key)),
+                    item_row,
+                    Some(if moved {
+                        Message::FocusMovedTab(tab.key)
+                    } else {
+                        Message::TabPress(tab.key)
+                    }),
                 ));
             }
             (more_left, scrollable(c).height(Length::Shrink).into())
@@ -638,7 +572,10 @@ pub fn menu_layer(app: &App, menu: TabMenu) -> Element<'_, Message> {
                 return container(Space::new()).into();
             };
             let tab = &app.tabs[i];
-            let offset: f32 = (0..i).map(|j| tab_width(app, j) + TAB_GAP).sum();
+            let offset: f32 = (0..i)
+                .filter(|&j| !app.is_tab_moved(app.tabs[j].key))
+                .map(|j| tab_width(app, j) + TAB_GAP)
+                .sum();
             let strip_room = (max_strip_width(app) - TAB_W).max(0.0);
             let left = (SP_2 + offset.min(strip_room))
                 .min((app.window_w - 330.0).max(SP_2))
@@ -706,6 +643,44 @@ pub fn menu_layer(app: &App, menu: TabMenu) -> Element<'_, Message> {
                 ),
             ];
             (left, c.into())
+        }
+        TabMenu::Moved => {
+            top = H_TITLEBAR + 2.0;
+            let mut c = column![menu_label(&t, "Open in other windows")];
+            let mut count = 0usize;
+            for tab in &app.tabs {
+                if !app.is_tab_moved(tab.key) {
+                    continue;
+                }
+                count += 1;
+                let status = if !tab.ready {
+                    label("starting…", TS_XS, t.text_faint).into()
+                } else if tab.is_working() {
+                    pill("● working".into(), t.state_active, t.state_active_weak)
+                } else {
+                    faint_pill("idle".into(), t.state_idle, t.state_idle_weak)
+                };
+                c = c.push(menu_item(
+                    &t,
+                    row![
+                        bold(tab.name.clone(), TS_SM, t.text),
+                        grow(),
+                        status,
+                        label("Focus ↗", TS_XS, t.text_faint),
+                    ]
+                    .spacing(SP_2)
+                    .align_y(Alignment::Center),
+                    Some(Message::FocusMovedTab(tab.key)),
+                ));
+            }
+            if count == 0 {
+                c = c.push(
+                    container(label("No folders in other windows.", TS_XS, t.text_faint))
+                        .padding(Padding::from([SP_2, SP_3])),
+                );
+            }
+            let left = 260.0_f32.min((app.window_w - 330.0).max(SP_2));
+            (left, scrollable(c).height(Length::Shrink).into())
         }
     };
     let panel = container(panel)
@@ -776,13 +751,21 @@ pub fn open_dialog<'a>(app: &'a App, path: &'a str) -> Element<'a, Message> {
     );
     let mut recent = column![].spacing(0);
     for r in &app.recent {
-        let open = app.tabs.iter().any(|x| x.path == r.path);
-        let action: Element<'_, Message> = if open {
+        let open_tab = app.tabs.iter().find(|x| x.path == r.path);
+        let action: Element<'_, Message> = if let Some(tab) = open_tab {
+            let moved = app.is_tab_moved(tab.key);
             row![
-                tag("already open", t.text_muted),
+                tag(
+                    if moved {
+                        "in own window"
+                    } else {
+                        "already open"
+                    },
+                    if moved { t.accent } else { t.text_muted }
+                ),
                 btn_sm(
                     &t,
-                    "Go to tab",
+                    if moved { "Focus window" } else { "Go to tab" },
                     Btn::Default,
                     Some(Message::OpenFolderGo(r.path.clone()))
                 )
@@ -897,6 +880,78 @@ pub fn close_dialog(app: &App, key: TabKey) -> Element<'_, Message> {
         body.into(),
         foot.into(),
     )
+}
+
+/// Confirmation when closing the main window while folders are open in other windows (D9, G8).
+pub fn quit_with_moved_dialog(app: &App) -> Element<'_, Message> {
+    let t = app.t;
+    let moved_tabs: Vec<(usize, &crate::app::Tab)> = app
+        .tabs
+        .iter()
+        .enumerate()
+        .filter(|(_, tab)| app.is_tab_moved(tab.key))
+        .collect();
+    let n = moved_tabs.len();
+    let lead_copy = if n == 1 {
+        "Quit Agent Monitor? 1 folder is open in another window. Its agents stop, and the folder comes back as a tab next time.".to_string()
+    } else {
+        format!(
+            "Quit Agent Monitor? {n} folders are open in other windows. Their agents stop, and the folders come back as tabs next time."
+        )
+    };
+
+    let mut list_col =
+        column![label("OPEN IN OTHER WINDOWS", TS_XS, t.text_faint).font(UI_BOLD)].spacing(SP_1);
+    for (i, tab) in moved_tabs {
+        let status = if !tab.ready {
+            label("starting…", TS_XS, t.text_faint).into()
+        } else if tab.is_working() {
+            pill("● working".into(), t.state_active, t.state_active_weak)
+        } else {
+            faint_pill("idle".into(), t.state_idle, t.state_idle_weak)
+        };
+        let active_n = app.tab_snapshot(i).map_or(0, |f| {
+            f.agents
+                .iter()
+                .filter(|a| a.state == AgentState::Active)
+                .count()
+        });
+        let active_label = if active_n == 1 {
+            "1 agent active".to_string()
+        } else {
+            format!("{active_n} agents active")
+        };
+        list_col = list_col.push(
+            row![
+                bold(tab.name.clone(), TS_SM, t.text),
+                status,
+                grow(),
+                label(active_label, TS_XS, t.text_faint),
+            ]
+            .spacing(SP_2)
+            .align_y(Alignment::Center),
+        );
+    }
+
+    let list_box = container(list_col)
+        .padding(Padding::from([SP_2, SP_3]))
+        .width(Length::Fill)
+        .style(move |_| boxed(t.bg_app, t.border, R_MD));
+
+    let body = column![
+        label(lead_copy, TS_MD, t.text).wrapping(iced::widget::text::Wrapping::Word),
+        list_box,
+    ]
+    .spacing(SP_3);
+
+    let foot = row![
+        grow(),
+        btn(&t, "Cancel", Btn::Default, Some(Message::CloseModal)),
+        btn(&t, "Quit", Btn::Danger, Some(Message::QuitConfirmed)),
+    ]
+    .spacing(SP_2);
+
+    dialog_frame(&t, "Quit Agent Monitor?", body.into(), foot.into())
 }
 
 pub(crate) fn dialog_frame<'a>(

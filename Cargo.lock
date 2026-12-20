@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "am-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "am-core",
  "am-engine",
@@ -99,7 +99,7 @@ dependencies = [
 
 [[package]]
 name = "am-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "fs4",
@@ -111,7 +111,7 @@ dependencies = [
 
 [[package]]
 name = "am-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "am-core",
  "am-media",
@@ -138,14 +138,14 @@ dependencies = [
 
 [[package]]
 name = "am-helper"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "am-engine",
 ]
 
 [[package]]
 name = "am-media"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cpal",
  "hound",
@@ -157,7 +157,7 @@ dependencies = [
 
 [[package]]
 name = "am-term"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "portable-pty",

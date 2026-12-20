@@ -76,6 +76,7 @@ impl App {
         self.media.data.available = self.backend.media_available();
         // Quit was asked while recording: leave as soon as the recording is saved.
         if self.media.ui.quit_after_stop && self.media.data.recording.is_none() {
+            self.flush_all_moved_places();
             return iced::exit();
         }
         if !self.media.data.available || !self.tabs.get(self.active).is_some_and(|t| t.ready) {
@@ -319,6 +320,9 @@ impl App {
                 if self.media.data.recording.is_some() {
                     self.modal = Some(Modal::QuitRecording);
                     self.term_focused = false;
+                } else if !self.moved_windows.is_empty() {
+                    self.modal = Some(Modal::QuitWithMoved);
+                    self.term_focused = false;
                 } else {
                     return iced::exit();
                 }
@@ -326,12 +330,13 @@ impl App {
             MediaMsg::QuitStop => {
                 self.modal = None;
                 self.media.ui.quit_after_stop = true;
+                self.flush_all_moved_places();
                 self.stop_recording();
             }
             MediaMsg::CloseTabStop(key) => {
                 self.modal = None;
                 self.stop_recording();
-                self.close_tab(key);
+                return self.close_tab(key);
             }
             MediaMsg::Mute => {
                 let on = !self.media.data.recording.as_ref().is_some_and(|r| r.muted);
@@ -343,7 +348,7 @@ impl App {
                 }
                 self.rec_send(MediaCmd::MeetingMute(on));
             }
-            MediaMsg::GoToRecording => self.go_to_recording(),
+            MediaMsg::GoToRecording => return self.go_to_recording(),
             m @ (MediaMsg::AssistAskEdit(_)
             | MediaMsg::AssistAskSend
             | MediaMsg::AssistPin(_)
@@ -492,11 +497,21 @@ impl App {
     }
 
     /// The bar's "Go to the meeting": bring the recording tab to the front, on the Meetings screen.
-    fn go_to_recording(&mut self) {
+    fn go_to_recording(&mut self) -> Task<Message> {
+        let mut task = Task::none();
         if let Some(i) = (0..self.tabs.len()).find(|&i| self.records_in(i)) {
-            self.activate(i);
+            let key = self.tabs[i].key;
+            if let Some(win) = self.moved_win_of_tab(key).map(|mw| mw.win) {
+                task = self.rejoin_moved_window(win);
+            } else {
+                self.activate(i);
+                if let Some(main) = self.main_win {
+                    task = iced::window::gain_focus(main);
+                }
+            }
             self.screen = Screen::Meetings;
         }
+        task
     }
 
     fn dialog_edit(&mut self, f: impl FnOnce(&mut StartForm)) {

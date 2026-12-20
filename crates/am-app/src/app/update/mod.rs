@@ -14,6 +14,7 @@ mod meeting;
 pub(crate) use media::raw_key;
 mod memory;
 mod monitor;
+mod moved_win;
 mod nav;
 mod popout;
 mod queue;

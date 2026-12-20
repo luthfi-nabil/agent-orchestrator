@@ -342,6 +342,11 @@ pub enum Message {
     },
     PopPaste,
     PopPasteText(Option<String>),
+    /// Floor-scoped composer notice actions originating inside `PopOut` (M24bR-3).
+    PopRestore(String),
+    PopRestart(String),
+    PopStartFresh(String),
+    PopQueuePauseToggle(String),
     QueueEditStart {
         agent: String,
         item: String,
@@ -513,6 +518,11 @@ pub enum Message {
     MoveTabToWindow(TabKey),
     TabCopyPath(TabKey),
     TabShowInExplorer(TabKey),
+    /// Reduced floor window messages and lifecycle (M24b-F04).
+    FloorWin(iced::window::Id, crate::moved_win::FloorWinMsg),
+    MovedOpened(iced::window::Id),
+    FocusMovedTab(TabKey),
+    QuitConfirmed,
 }
 
 /// Which dropdown under the tab bar is open.
@@ -522,6 +532,8 @@ pub enum TabMenu {
     Add,
     /// M24b: per-tab context menu (right-click or `⋯` button on a tab).
     Tab(TabKey),
+    /// M24b: title-bar dropdown listing folders open in other windows.
+    Moved,
 }
 
 pub enum Modal {
@@ -544,6 +556,8 @@ pub enum Modal {
     CloseRecording(TabKey),
     /// Closing the window while a recording runs.
     QuitRecording,
+    /// M24b: closing the main window while one or more folders are open in other windows.
+    QuitWithMoved,
     NewCard(Box<NewCardState>),
     Prefix(String),
     /// `F1`: the list of shortcuts.
@@ -769,10 +783,14 @@ pub struct App {
     pub composer_h: Option<f32>,
     /// Handle being dragged: (pointer y at the first move, box height when it started).
     pub composer_drag: Option<(Option<f32>, f32)>,
-    /// Agents whose saved edit waits for a restart ("Later" in the edit dialog).
-    pub restart_pending: std::collections::HashSet<String>,
+    /// Agents whose saved edit waits for a restart ("Later" in the edit dialog), keyed by floor.
+    pub restart_pending: std::collections::HashSet<(FloorId, String)>,
     /// The main window (set when the daemon opens it).
     pub main_win: Option<iced::window::Id>,
+    /// M24b: folders currently detached into their own reduced floor windows (UI-only runtime state).
+    pub moved_windows: HashMap<iced::window::Id, crate::moved_win::MovedFloorWin>,
+    /// M24b: recently rejoined tab highlighted for 2 s in the main tab bar (State 6).
+    pub rejoin_highlight: Option<(TabKey, std::time::Instant)>,
     /// Which window currently has OS focus (M24b).
     pub focused_win: Option<iced::window::Id>,
     /// Exact folder path last copied via TabMenu::Tab (for unit tests, M24b).

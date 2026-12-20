@@ -18,18 +18,22 @@ pub const GEMINI_IMPORT_VERIFIED: bool = false;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkflowTarget {
+    SavedConfigMd,
     AgentsMd,
     ClaudeMd,
     DotClaudeMd,
+    GeminiMd,
 }
 
 impl WorkflowTarget {
     /// Canonical relative filename for this target.
     pub fn default_name(self) -> &'static str {
         match self {
+            WorkflowTarget::SavedConfigMd => ".agentmonitor/savedconfig.md",
             WorkflowTarget::AgentsMd => "AGENTS.md",
             WorkflowTarget::ClaudeMd => "CLAUDE.md",
             WorkflowTarget::DotClaudeMd => ".claude/CLAUDE.md",
+            WorkflowTarget::GeminiMd => "GEMINI.md",
         }
     }
 }
@@ -108,9 +112,9 @@ pub enum SectionBody {
 pub struct Section {
     /// Stable client-side id (e.g. `s0`, `s1`, ...).
     pub id: String,
-    /// `0` = Intro preamble before the first `#`/`##` heading; `1` = `# `; `2` = `## `.
+    /// `0` = Intro preamble before the first `#`/`##`/`###` heading; `1` = `# `; `2` = `## `; `3` = `### `.
     pub level: u8,
-    /// Heading text without leading `# ` / `## ` and without trailing EOL. Empty when `level == 0`.
+    /// Heading text without leading `# ` / `## ` / `### ` and without trailing EOL. Empty when `level == 0`.
     pub title: String,
     pub body: SectionBody,
     /// Exact original slice of the file (excluding file BOM) covering this section's heading,
@@ -246,6 +250,8 @@ fn parse_heading(line: &str) -> Option<(u8, &str)> {
         Some((1, title))
     } else if let Some(title) = line.strip_prefix("## ") {
         Some((2, title))
+    } else if let Some(title) = line.strip_prefix("### ") {
+        Some((3, title))
     } else {
         None
     }
@@ -287,7 +293,7 @@ fn is_sub_heading(line: &str) -> bool {
         return false;
     }
     let hashes = t.bytes().take_while(|&b| b == b'#').count();
-    hashes >= 3
+    hashes >= 4
         && (t.len() == hashes || t.as_bytes()[hashes] == b' ' || t.as_bytes()[hashes] == b'\t')
 }
 
@@ -342,7 +348,7 @@ fn detect_kept_verbatim(body_lines: &[&str]) -> bool {
     false
 }
 
-fn parse_body(lines: &[&str]) -> SectionBody {
+fn parse_body(lines: &[&str], level: u8) -> SectionBody {
     let start = lines.iter().position(|l| !is_blank(l));
     let Some(first) = start else {
         return SectionBody::Description {
@@ -353,8 +359,10 @@ fn parse_body(lines: &[&str]) -> SectionBody {
     let last = lines.iter().rposition(|l| !is_blank(l)).unwrap_or(first);
     let trimmed = &lines[first..=last];
 
-    if let Some((style, items)) = try_parse_flat_list(trimmed) {
-        return SectionBody::List { style, items };
+    if level <= 2 {
+        if let Some((style, items)) = try_parse_flat_list(trimmed) {
+            return SectionBody::List { style, items };
+        }
     }
 
     SectionBody::Description {
@@ -448,7 +456,7 @@ pub fn parse(input: &str) -> WorkflowDoc {
                 .iter()
                 .map(|l| l.content)
                 .collect();
-            let body = parse_body(&body_lines);
+            let body = parse_body(&body_lines, level);
             Section {
                 id: format!("s{sec_idx}"),
                 level,
@@ -593,6 +601,141 @@ pub fn render(doc: &WorkflowDoc) -> String {
     }
 
     out
+}
+
+// ---- Section Subtree Helpers ----------------------------------------------------------------
+
+/// Return the contiguous range `idx..end` covering `sections[idx]` and any nested child
+/// sub-sections (`level > sections[idx].level`). Level-0 Intro sections have no children.
+pub fn section_subtree_range(sections: &[Section], idx: usize) -> std::ops::Range<usize> {
+    if idx >= sections.len() {
+        return idx..idx;
+    }
+    let base_level = sections[idx].level;
+    if base_level == 0 {
+        return idx..idx + 1;
+    }
+    let mut end = idx + 1;
+    while end < sections.len() && sections[end].level > base_level {
+        end += 1;
+    }
+    idx..end
+}
+
+/// Return the index of the owning `##` (`level == 2`) parent for a `###` (`level == 3`)
+/// sub-section, or `None` for top-level/Intro sections or orphan `###` sections.
+pub fn parent_section_index(sections: &[Section], idx: usize) -> Option<usize> {
+    if idx >= sections.len() || sections[idx].level != 3 {
+        return None;
+    }
+    for j in (0..idx).rev() {
+        match sections[j].level {
+            2 => return Some(j),
+            0 | 1 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Move `sections[idx]` up one sibling slot (within its `##` parent if `level == 3`, or as a
+/// full subtree if `level <= 2`), respecting `min_idx`. Returns the moved section's new index.
+#[allow(clippy::ptr_arg)]
+pub fn move_section_up(sections: &mut Vec<Section>, idx: usize, min_idx: usize) -> Option<usize> {
+    if idx <= min_idx || idx >= sections.len() {
+        return None;
+    }
+    let level = sections[idx].level;
+    if level == 3 {
+        if sections[idx - 1].level != 3 {
+            return None;
+        }
+        sections.swap(idx, idx - 1);
+        return Some(idx - 1);
+    }
+    let my_range = section_subtree_range(sections, idx);
+    let mut p = idx;
+    let prev_start = loop {
+        if p <= min_idx {
+            return None;
+        }
+        p -= 1;
+        if sections[p].level < level {
+            return None;
+        }
+        if sections[p].level == level {
+            break p;
+        }
+    };
+    sections[prev_start..my_range.end].rotate_left(idx - prev_start);
+    Some(prev_start)
+}
+
+/// Move `sections[idx]` down one sibling slot (within its `##` parent if `level == 3`, or as a
+/// full subtree if `level <= 2`), respecting `min_idx`. Returns the moved section's new index.
+#[allow(clippy::ptr_arg)]
+pub fn move_section_down(sections: &mut Vec<Section>, idx: usize, min_idx: usize) -> Option<usize> {
+    if idx < min_idx || idx >= sections.len() {
+        return None;
+    }
+    let level = sections[idx].level;
+    if level == 3 {
+        if idx + 1 >= sections.len() || sections[idx + 1].level != 3 {
+            return None;
+        }
+        sections.swap(idx, idx + 1);
+        return Some(idx + 1);
+    }
+    let my_range = section_subtree_range(sections, idx);
+    let next_idx = my_range.end;
+    if next_idx >= sections.len() || sections[next_idx].level != level {
+        return None;
+    }
+    let next_range = section_subtree_range(sections, next_idx);
+    let my_len = my_range.len();
+    let next_len = next_range.len();
+    sections[idx..next_range.end].rotate_left(my_len);
+    Some(idx + next_len)
+}
+
+/// Remove `sections[idx]` together with any nested child sub-sections, respecting `min_idx`.
+pub fn remove_section_subtree(sections: &mut Vec<Section>, idx: usize, min_idx: usize) -> bool {
+    if idx < min_idx || idx >= sections.len() {
+        return false;
+    }
+    let range = section_subtree_range(sections, idx);
+    sections.drain(range);
+    true
+}
+
+/// Insert a new `level: 3` `SectionBody::Description` child at the end of `after_idx`'s `##`
+/// parent subtree, or right after `after_idx` if `level == 3`. Returns the inserted index.
+pub fn add_subsection(sections: &mut Vec<Section>, after_idx: usize, id: String) -> usize {
+    let insert_idx = if after_idx >= sections.len() {
+        sections.len()
+    } else if sections[after_idx].level == 3 {
+        after_idx + 1
+    } else if sections[after_idx].level == 2 {
+        section_subtree_range(sections, after_idx).end
+    } else {
+        after_idx + 1
+    };
+    sections.insert(
+        insert_idx,
+        Section {
+            id,
+            level: 3,
+            title: "New sub-section".to_owned(),
+            body: SectionBody::Description {
+                text: String::new(),
+                kept_verbatim: false,
+            },
+            raw: String::new(),
+            dirty: true,
+            title_dirty: false,
+        },
+    );
+    insert_idx
 }
 
 // ---- Templates ------------------------------------------------------------------------------
@@ -1103,6 +1246,83 @@ fn detect_eol_or_default(s: &str, default_eol: LineEnding) -> &'static str {
     }
 }
 
+// ---- Replication Planning -------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReplicaAction {
+    /// Target file does not exist on disk and will be created with replicated bytes.
+    Create,
+    /// Target file exists and matches the previous source, so it will be updated cleanly.
+    Update,
+    /// Target file already matches the source bytes.
+    UpToDate,
+    /// Target file exists with different content (not matching current or previous source).
+    SkipDiverged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplicaPlan {
+    pub target: WorkflowTarget,
+    pub file_name: String,
+    pub action: ReplicaAction,
+}
+
+/// Determine the provider-required replica targets in deterministic order:
+/// `AgentsMd`, `ClaudeMd`, `GeminiMd` (`GeminiMd` only when a `gemini` agent is present).
+/// When `include_defaults` is true, always includes `AgentsMd` and `ClaudeMd`.
+pub fn needed_replica_targets(providers: &[String], include_defaults: bool) -> Vec<WorkflowTarget> {
+    let mut need_agents = include_defaults;
+    let mut need_claude = include_defaults;
+    let mut need_gemini = false;
+    for raw in providers {
+        match canonical_provider(raw).as_str() {
+            "claude" => need_claude = true,
+            "antigravity" | "codex" | "opencode" | "opencode-go" | "cursor" => {
+                need_agents = true;
+            }
+            "gemini" => need_gemini = true,
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    if need_agents {
+        out.push(WorkflowTarget::AgentsMd);
+    }
+    if need_claude {
+        out.push(WorkflowTarget::ClaudeMd);
+    }
+    if need_gemini {
+        out.push(WorkflowTarget::GeminiMd);
+    }
+    out
+}
+
+/// Pure replication decision for a single target file.
+pub fn plan_replica(
+    target: WorkflowTarget,
+    file_name: &str,
+    exists: bool,
+    matches_source: bool,
+    matches_prev_source: bool,
+) -> ReplicaPlan {
+    let action = if !exists {
+        ReplicaAction::Create
+    } else if matches_source {
+        ReplicaAction::UpToDate
+    } else if matches_prev_source {
+        ReplicaAction::Update
+    } else {
+        ReplicaAction::SkipDiverged
+    };
+    ReplicaPlan {
+        target,
+        file_name: file_name.to_owned(),
+        action,
+    }
+}
+
 // ---- Provider Reach -------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1131,12 +1351,18 @@ pub struct ProviderReach {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanFacts {
+    #[serde(default)]
+    pub saved_config_md: Option<String>,
     pub agents_md: Option<String>,
     pub claude_md: Option<String>,
     pub dot_claude_md: Option<String>,
     pub gemini_md: Option<String>,
     pub claude_imports_agents: bool,
     pub gemini_imports_agents: bool,
+    #[serde(default)]
+    pub claude_matches_agents: bool,
+    #[serde(default)]
+    pub gemini_matches_agents: bool,
     pub parent_claude_md: Option<PathBuf>,
     pub parent_file: Option<PathBuf>,
 }
@@ -1190,7 +1416,9 @@ pub fn compute_reach(
             "claude" => {
                 if has_claude {
                     if has_agents {
-                        if facts.claude_imports_agents {
+                        if facts.claude_matches_agents {
+                            (ReachState::Reads, "reads CLAUDE.md".to_owned())
+                        } else if facts.claude_imports_agents {
                             (
                                 ReachState::Reads,
                                 "reads CLAUDE.md -> @AGENTS.md".to_owned(),
@@ -1198,7 +1426,7 @@ pub fn compute_reach(
                         } else {
                             (
                                 ReachState::NotRead,
-                                "CLAUDE.md overrides AGENTS.md; add @AGENTS.md".to_owned(),
+                                "CLAUDE.md differs from AGENTS.md; sync or replicate".to_owned(),
                             )
                         }
                     } else {
@@ -1260,7 +1488,7 @@ pub fn compute_reach(
             }
             "gemini" => {
                 if facts.gemini_md.is_some() {
-                    if !has_agents {
+                    if !has_agents || facts.gemini_matches_agents {
                         (ReachState::Reads, "reads GEMINI.md".to_owned())
                     } else if facts.gemini_imports_agents {
                         if gemini_import_verified {
@@ -1277,7 +1505,7 @@ pub fn compute_reach(
                     } else {
                         (
                             ReachState::NotRead,
-                            "GEMINI.md does not import AGENTS.md".to_owned(),
+                            "GEMINI.md differs from AGENTS.md; sync or replicate".to_owned(),
                         )
                     }
                 } else {
@@ -1303,11 +1531,13 @@ pub fn compute_reach(
     out
 }
 
-/// True when a root workflow file exists AND at least one provider on this floor has
+/// True when a workflow file exists AND at least one provider on this floor has
 /// `ReachState::NotRead`.
 pub fn is_half_covered(facts: &ScanFacts, floor_reach: &[ProviderReach]) -> bool {
-    let has_any_root =
-        facts.agents_md.is_some() || facts.claude_md.is_some() || facts.dot_claude_md.is_some();
+    let has_any_root = facts.saved_config_md.is_some()
+        || facts.agents_md.is_some()
+        || facts.claude_md.is_some()
+        || facts.dot_claude_md.is_some();
     has_any_root && floor_reach.iter().any(|r| r.state == ReachState::NotRead)
 }
 
@@ -1338,9 +1568,8 @@ mod tests {
         assert!(!doc.has_bom);
         assert_eq!(doc.eol, LineEnding::Crlf);
         assert!(doc.ends_with_newline);
-        assert_eq!(doc.sections.len(), 7);
+        assert_eq!(doc.sections.len(), 8);
 
-        // Verified breakdown from plan-m24.md §3.3:
         assert_eq!(doc.sections[0].level, 1);
         assert_eq!(doc.sections[0].title, "Agent Monitor workspace");
         assert!(matches!(
@@ -1353,10 +1582,9 @@ mod tests {
 
         for (idx, expected_title) in [
             (1, "Rules"),
-            (2, "Agents"),
-            (3, "Work queue"),
-            (4, "Features and acceptance criteria"),
-            (5, "Priority order (set by the user 2026-11-14)"),
+            (4, "Work queue"),
+            (5, "Features and acceptance criteria"),
+            (6, "Priority order (set by the user 2026-11-14)"),
         ] {
             assert_eq!(doc.sections[idx].level, 2);
             assert_eq!(doc.sections[idx].title, expected_title);
@@ -1372,9 +1600,31 @@ mod tests {
             );
         }
 
-        assert_eq!(doc.sections[6].level, 2);
-        assert_eq!(doc.sections[6].title, "Specs");
-        match &doc.sections[6].body {
+        // `## Agents` before `### Model reference` is now a clean flat Dash List.
+        assert_eq!(doc.sections[2].level, 2);
+        assert_eq!(doc.sections[2].title, "Agents");
+        match &doc.sections[2].body {
+            SectionBody::List { style, items } => {
+                assert_eq!(*style, ListStyle::Dash);
+                assert_eq!(items.len(), 7);
+            }
+            other => panic!("expected Dash List for Agents, got {other:?}"),
+        }
+
+        // `### Model reference (user, 2026-11-16)` is level 3 Description (table -> kept_verbatim).
+        assert_eq!(doc.sections[3].level, 3);
+        assert_eq!(doc.sections[3].title, "Model reference (user, 2026-11-16)");
+        assert!(matches!(
+            &doc.sections[3].body,
+            SectionBody::Description {
+                kept_verbatim: true,
+                ..
+            }
+        ));
+
+        assert_eq!(doc.sections[7].level, 2);
+        assert_eq!(doc.sections[7].title, "Specs");
+        match &doc.sections[7].body {
             SectionBody::List { style, items } => {
                 assert_eq!(*style, ListStyle::Dash);
                 assert_eq!(items.len(), 7);
@@ -1435,11 +1685,11 @@ mod tests {
         // Rename section 0 only (title_dirty = true, dirty = false)
         doc.sections[0].title = "Renamed workspace".into();
         doc.sections[0].title_dirty = true;
-        // Edit section 6 list
-        if let SectionBody::List { items, .. } = &mut doc.sections[6].body {
+        // Edit section 7 list
+        if let SectionBody::List { items, .. } = &mut doc.sections[7].body {
             items.push("New spec".into());
         }
-        doc.sections[6].dirty = true;
+        doc.sections[7].dirty = true;
 
         let out = render(&doc);
         assert!(
@@ -1623,5 +1873,194 @@ mod tests {
         assert_eq!(state_of(&r3, "antigravity"), ReachState::NotRead);
         assert_eq!(state_of(&r3, "opencode"), ReachState::Reads);
         assert!(is_half_covered(&facts_claude_only, &r3));
+
+        // Case 4: Full-file replication (claude_matches_agents + gemini_matches_agents)
+        let facts_replicated = ScanFacts {
+            saved_config_md: Some(".agentmonitor/savedconfig.md".into()),
+            agents_md: Some("AGENTS.md".into()),
+            claude_md: Some("CLAUDE.md".into()),
+            gemini_md: Some("GEMINI.md".into()),
+            claude_matches_agents: true,
+            gemini_matches_agents: true,
+            ..Default::default()
+        };
+        let r4 = compute_reach(
+            &["claude".into(), "agy".into(), "gemini".into()],
+            &facts_replicated,
+            false,
+        );
+        assert_eq!(state_of(&r4, "claude"), ReachState::Reads);
+        assert_eq!(
+            r4.iter().find(|x| x.provider == "claude").unwrap().detail,
+            "reads CLAUDE.md"
+        );
+        assert_eq!(state_of(&r4, "antigravity"), ReachState::Reads);
+        assert_eq!(state_of(&r4, "gemini"), ReachState::Reads);
+        assert_eq!(
+            r4.iter().find(|x| x.provider == "gemini").unwrap().detail,
+            "reads GEMINI.md"
+        );
+        assert!(!is_half_covered(&facts_replicated, &r4));
+
+        // Case 5: Diverged CLAUDE.md (differs from AGENTS.md and no @AGENTS.md import) -> NotRead
+        let facts_diverged = ScanFacts {
+            agents_md: Some("AGENTS.md".into()),
+            claude_md: Some("CLAUDE.md".into()),
+            ..Default::default()
+        };
+        let r5 = compute_reach(&["claude".into(), "agy".into()], &facts_diverged, false);
+        assert_eq!(state_of(&r5, "claude"), ReachState::NotRead);
+        assert_eq!(
+            r5.iter().find(|x| x.provider == "claude").unwrap().detail,
+            "CLAUDE.md differs from AGENTS.md; sync or replicate"
+        );
+        assert!(is_half_covered(&facts_diverged, &r5));
+    }
+
+    #[test]
+    fn level3_subsections_always_parse_as_description_and_roundtrip_byte_exact() {
+        let src = "# Project\n\n## Agents\n\n- A\n- B\n\n### Sub bullets\n\n- item 1\n- item 2\n\n#### Level 4 stays inside\n\nBody\n\n```md\n### Fenced heading\n```\n";
+        let doc = parse(src);
+        assert_eq!(render(&doc).as_bytes(), src.as_bytes());
+        assert_eq!(doc.sections.len(), 3);
+        assert_eq!(doc.sections[1].level, 2);
+        assert!(matches!(
+            doc.sections[1].body,
+            SectionBody::List {
+                style: ListStyle::Dash,
+                ..
+            }
+        ));
+        assert_eq!(doc.sections[2].level, 3);
+        assert_eq!(doc.sections[2].title, "Sub bullets");
+        match &doc.sections[2].body {
+            SectionBody::Description {
+                text,
+                kept_verbatim,
+            } => {
+                assert!(*kept_verbatim);
+                assert!(text.contains("- item 1"));
+                assert!(text.contains("#### Level 4 stays inside"));
+                assert!(text.contains("### Fenced heading"));
+            }
+            other => panic!("level 3 must always be Description, got {other:?}"),
+        }
+
+        // Level 3 with only flat bullets is still Description (not List) with kept_verbatim = false.
+        let flat_sub = "## Parent\n\n### Flat sub\n\n- one\n- two\n";
+        let doc2 = parse(flat_sub);
+        assert_eq!(doc2.sections.len(), 2);
+        assert!(matches!(
+            doc2.sections[1].body,
+            SectionBody::Description {
+                kept_verbatim: false,
+                ..
+            }
+        ));
+        assert_eq!(render(&doc2).as_bytes(), flat_sub.as_bytes());
+    }
+
+    #[test]
+    fn subtree_helpers_move_add_and_remove_cleanly() {
+        let mut doc =
+            parse("# Title\n\n## First\n\n### Sub A\n\nA\n\n### Sub B\n\nB\n\n## Second\n\n### Sub C\n\nC\n");
+        let s = &mut doc.sections;
+        assert_eq!(section_subtree_range(s, 0), 0..6);
+        assert_eq!(section_subtree_range(s, 1), 1..4);
+        assert_eq!(section_subtree_range(s, 2), 2..3);
+        assert_eq!(section_subtree_range(s, 4), 4..6);
+        assert_eq!(parent_section_index(s, 0), None);
+        assert_eq!(parent_section_index(s, 1), None);
+        assert_eq!(parent_section_index(s, 2), Some(1));
+        assert_eq!(parent_section_index(s, 3), Some(1));
+        assert_eq!(parent_section_index(s, 5), Some(4));
+
+        // Sub-section cannot move outside its ## parent.
+        assert_eq!(move_section_up(s, 2, 1), None);
+        assert_eq!(move_section_down(s, 3, 1), None);
+        assert_eq!(move_section_up(s, 3, 1), Some(2));
+        assert_eq!(s[2].title, "Sub B");
+        assert_eq!(s[3].title, "Sub A");
+        assert_eq!(move_section_down(s, 2, 1), Some(3));
+        assert_eq!(s[2].title, "Sub A");
+
+        // Parent ## moves as a whole subtree.
+        assert_eq!(move_section_down(s, 1, 1), Some(3));
+        let titles: Vec<_> = s.iter().map(|sec| sec.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            vec!["Title", "Second", "Sub C", "First", "Sub A", "Sub B"]
+        );
+        assert_eq!(move_section_up(s, 3, 1), Some(1));
+
+        // add_subsection from parent ## inserts at end of parent subtree; from ### inserts right after.
+        let ins1 = add_subsection(s, 1, "sub-new-1".into());
+        assert_eq!(ins1, 4);
+        assert_eq!(s[4].level, 3);
+        assert!(matches!(s[4].body, SectionBody::Description { .. }));
+
+        let ins2 = add_subsection(s, 2, "sub-new-2".into());
+        assert_eq!(ins2, 3);
+        assert_eq!(s[3].id, "sub-new-2");
+
+        // remove_section_subtree removes parent and all its ### children, but respects min_idx.
+        assert!(!remove_section_subtree(s, 0, 1));
+        assert!(remove_section_subtree(s, 1, 1));
+        let remaining: Vec<_> = s.iter().map(|sec| sec.title.as_str()).collect();
+        assert_eq!(remaining, vec!["Title", "Second", "Sub C"]);
+    }
+
+    #[test]
+    fn replica_target_selection_and_planning_rules_hold() {
+        assert_eq!(
+            needed_replica_targets(&[], false),
+            Vec::<WorkflowTarget>::new()
+        );
+        assert_eq!(
+            needed_replica_targets(&[], true),
+            vec![WorkflowTarget::AgentsMd, WorkflowTarget::ClaudeMd]
+        );
+        assert_eq!(
+            needed_replica_targets(
+                &[
+                    "gemini".into(),
+                    "claude-code".into(),
+                    "agy".into(),
+                    "codex".into(),
+                    "opencode".into(),
+                    "opencode-go".into(),
+                    "cursor".into(),
+                    "custom".into(),
+                ],
+                false
+            ),
+            vec![
+                WorkflowTarget::AgentsMd,
+                WorkflowTarget::ClaudeMd,
+                WorkflowTarget::GeminiMd,
+            ]
+        );
+        // Gemini never added unless a gemini agent is present.
+        assert_eq!(
+            needed_replica_targets(&["agy".into()], false),
+            vec![WorkflowTarget::AgentsMd]
+        );
+
+        assert_eq!(
+            plan_replica(WorkflowTarget::AgentsMd, "AGENTS.md", false, false, false).action,
+            ReplicaAction::Create
+        );
+        assert_eq!(
+            plan_replica(WorkflowTarget::AgentsMd, "AGENTS.md", true, true, false).action,
+            ReplicaAction::UpToDate
+        );
+        assert_eq!(
+            plan_replica(WorkflowTarget::AgentsMd, "AGENTS.md", true, false, true).action,
+            ReplicaAction::Update
+        );
+        assert_eq!(
+            plan_replica(WorkflowTarget::AgentsMd, "AGENTS.md", true, false, false).action,
+            ReplicaAction::SkipDiverged
+        );
     }
 }

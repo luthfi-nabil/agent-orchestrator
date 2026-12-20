@@ -3,8 +3,9 @@
 //! Keeps `am_engine` types isolated to `engine_backend.rs` and `workflow_map.rs`.
 
 use crate::workflow::{
-    BridgeAction, BridgePlan, ProviderReach, WorkflowConflict, WorkflowDoc, WorkflowFileEntry,
-    WorkflowNote, WorkflowStatus, WorkflowSummary, WorkflowTarget,
+    BridgeAction, BridgePlan, ProviderReach, ReplicaAction, ReplicaPlan, ReplicatedFile,
+    WorkflowConflict, WorkflowDoc, WorkflowFileEntry, WorkflowNote, WorkflowStatus,
+    WorkflowSummary, WorkflowTarget,
 };
 
 pub fn summary(s: &am_engine::WorkflowSummary) -> WorkflowSummary {
@@ -49,6 +50,7 @@ pub fn event(ev: am_engine::WorkflowEvent) -> WorkflowNote {
                 raw_text: loaded.raw_text,
                 doc: WorkflowDoc::from_core(&loaded.doc),
                 running_agents: loaded.running_agents,
+                replicas: loaded.replicas.iter().map(ReplicaPlan::from_core).collect(),
                 claude_bridge: loaded.claude_bridge.as_ref().map(BridgePlan::from_core),
                 gemini_bridge: loaded.gemini_bridge.as_ref().map(BridgePlan::from_core),
                 status: status(&loaded.status),
@@ -57,6 +59,7 @@ pub fn event(ev: am_engine::WorkflowEvent) -> WorkflowNote {
                 target,
                 path,
                 running_agents,
+                replicas,
                 claude_bridge,
                 gemini_bridge,
                 status: st,
@@ -64,6 +67,7 @@ pub fn event(ev: am_engine::WorkflowEvent) -> WorkflowNote {
                 target: WorkflowTarget::from_core(target),
                 path,
                 running_agents,
+                replicas: replicas.iter().map(ReplicaPlan::from_core).collect(),
                 claude_bridge: claude_bridge.as_ref().map(BridgePlan::from_core),
                 gemini_bridge: gemini_bridge.as_ref().map(BridgePlan::from_core),
                 status: status(&st),
@@ -82,6 +86,16 @@ pub fn event(ev: am_engine::WorkflowEvent) -> WorkflowNote {
             target: WorkflowTarget::from_core(s.target),
             path: s.path,
             hash: s.hash,
+            replicated: s
+                .replicated
+                .into_iter()
+                .map(|r| ReplicatedFile {
+                    target: WorkflowTarget::from_core(r.target),
+                    path: r.path,
+                    action: ReplicaAction::from_core(r.action),
+                })
+                .collect(),
+            replicate_warning: s.replicate_warning,
             claude_bridge: s.claude_bridge.as_ref().map(BridgeAction::from_core),
             gemini_bridge: s.gemini_bridge.as_ref().map(BridgeAction::from_core),
             bridge_warning: s.bridge_warning,

@@ -181,7 +181,6 @@ pub trait Backend {
     /// Bring a floor's tab to the front: a floor opened in the background starts its sessions now.
     fn activate_floor(&mut self, floor: FloorId);
     /// Start a background-restored floor's sessions now without changing the saved front tab (M24b).
-    #[allow(dead_code)] // Called by M24b Step 2 (m24b-fe2) when moving an unstarted background tab.
     fn start_floor(&mut self, _floor: FloorId) {}
     /// Drag a tab: the tab at index `from` moves to index `to` (the engine saves the order).
     fn move_floor(&mut self, from: usize, to: usize);

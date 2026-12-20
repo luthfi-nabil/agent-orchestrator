@@ -12,6 +12,7 @@ pub mod eventlog;
 pub mod faults;
 pub mod fleet;
 pub mod floor;
+pub mod floor_win;
 pub mod form;
 pub mod guard_m5;
 pub mod guardrails;

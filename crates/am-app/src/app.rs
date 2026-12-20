@@ -12,6 +12,8 @@ mod edit_confirm_tests;
 #[cfg(test)]
 mod m24b_step1_tests;
 #[cfg(test)]
+mod moved_win_tests;
+#[cfg(test)]
 mod panel_tests;
 #[cfg(test)]
 mod popout_tests;
@@ -137,6 +139,8 @@ impl App {
             composer_drag: None,
             restart_pending: Default::default(),
             main_win: None,
+            moved_windows: HashMap::new(),
+            rejoin_highlight: None,
             focused_win: None,
             #[cfg(test)]
             last_copied_path: None,
@@ -253,6 +257,13 @@ impl App {
                 .map_or(p.agent.as_str(), |a| &a.name);
             return format!("{name} — terminal · Agent Monitor");
         }
+        if let Some(mw) = self.moved_windows.get(&win) {
+            let name = self
+                .tab_index(mw.tab_key)
+                .map(|i| self.tabs[i].name.as_str())
+                .unwrap_or("Folder");
+            return format!("{name} — Agent Monitor");
+        }
         match self.tabs.get(self.active) {
             Some(t) => format!(
                 "Agent Monitor {} — {}",
@@ -293,8 +304,23 @@ impl App {
         self.terms.get(&(floor, agent.to_owned()))
     }
 
+    pub fn is_tab_moved(&self, key: TabKey) -> bool {
+        self.moved_windows.values().any(|mw| mw.tab_key == key)
+    }
+
+    pub(crate) fn moved_win_of_tab(&self, key: TabKey) -> Option<&crate::moved_win::MovedFloorWin> {
+        self.moved_windows.values().find(|mw| mw.tab_key == key)
+    }
+
+    pub fn is_rejoin_highlighted(&self, key: TabKey) -> bool {
+        self.rejoin_highlight
+            .as_ref()
+            .is_some_and(|(k, until)| *k == key && std::time::Instant::now() < *until)
+    }
+
     pub fn is_floor_visible_without_popout(&self, floor: FloorId) -> bool {
         Some(floor) == self.active_floor_id()
+            || self.moved_windows.values().any(|mw| mw.floor == floor)
     }
 
     pub fn is_floor_visible(&self, floor: FloorId) -> bool {
@@ -306,6 +332,7 @@ impl App {
         if self.usage_win == Some(win)
             || self.overlay.win == Some(win)
             || self.popout.as_ref().is_some_and(|p| p.win == win)
+            || self.moved_windows.contains_key(&win)
         {
             return false;
         }
@@ -314,7 +341,10 @@ impl App {
 
     /// Number of tabs currently visible in the main window's tab bar (M24b).
     pub fn main_visible_tab_count(&self) -> usize {
-        self.tabs.len()
+        self.tabs
+            .iter()
+            .filter(|t| !self.is_tab_moved(t.key))
+            .count()
     }
 
     pub(crate) fn tab_key_of_floor(&self, floor: FloorId) -> Option<TabKey> {
@@ -356,6 +386,30 @@ impl App {
         if let Some(id) = self.active_floor_id() {
             self.backend.send(id, cmd);
         }
+    }
+
+    pub(crate) fn restart_agent_in(&mut self, floor: FloorId, id: String) {
+        self.restart_pending.remove(&(floor, id.clone()));
+        self.backend.send(floor, EngineCommand::RestartAgent(id));
+    }
+
+    pub(crate) fn start_fresh_in(&mut self, floor: FloorId, id: String) {
+        self.restart_pending.remove(&(floor, id.clone()));
+        self.backend.send(floor, EngineCommand::StartFreshAgent(id));
+    }
+
+    pub(crate) fn toggle_queue_pause_in(&mut self, floor: FloorId, agent: String) {
+        let paused = self
+            .agent_in_floor(floor, &agent)
+            .is_some_and(|a| a.queue.pause.is_paused());
+        self.backend.send(
+            floor,
+            if paused {
+                EngineCommand::QueueResume(agent)
+            } else {
+                EngineCommand::QueuePause(agent)
+            },
+        );
     }
 
     fn term_input(&mut self, agent: String, bytes: Vec<u8>) {
@@ -433,23 +487,48 @@ impl App {
         self.tabs.iter().position(|t| t.key == key)
     }
 
-    fn remove_tab_silently(&mut self, key: TabKey) {
-        if let Some(i) = self.tab_index(key) {
-            let was_active = i == self.active;
-            self.tabs.remove(i);
-            if self.tabs.is_empty() {
-                self.floor = None;
-                self.active = 0;
-                self.reset_view();
-            } else if was_active {
-                self.active = i.min(self.tabs.len() - 1);
-                self.floor = self.tabs[self.active].snap.take();
-                self.restore_view(self.active);
-            } else if i < self.active {
-                self.active -= 1;
+    fn remove_tab_silently(&mut self, key: TabKey) -> Task<Message> {
+        let Some(i) = self.tab_index(key) else {
+            return Task::none();
+        };
+        let was_active = i == self.active;
+        self.tabs.remove(i);
+        let mut task = Task::none();
+        if self.tabs.is_empty() {
+            self.floor = None;
+            self.active = 0;
+            self.reset_view();
+        } else if was_active {
+            let next = (i..self.tabs.len())
+                .find(|&idx| !self.is_tab_moved(self.tabs[idx].key))
+                .or_else(|| {
+                    (0..i)
+                        .rev()
+                        .find(|&idx| !self.is_tab_moved(self.tabs[idx].key))
+                });
+            if let Some(next_i) = next {
+                self.active = next_i;
+                self.floor = self.tabs[next_i].snap.take();
+                self.restore_view(next_i);
+                if let Some(fid) = self.tabs[next_i].id {
+                    self.backend.activate_floor(fid);
+                }
+            } else {
+                let rejoin_key = (i..self.tabs.len())
+                    .chain((0..i).rev())
+                    .map(|idx| self.tabs[idx].key)
+                    .find(|&tk| self.is_tab_moved(tk));
+                if let Some(win) =
+                    rejoin_key.and_then(|tk| self.moved_win_of_tab(tk).map(|mw| mw.win))
+                {
+                    task = self.rejoin_moved_after_active_closed(win);
+                }
             }
-            self.refresh_closed();
+        } else if i < self.active {
+            self.active -= 1;
         }
+        self.refresh_closed();
+        task
     }
 
     fn reset_view(&mut self) {
@@ -479,9 +558,11 @@ impl App {
         self.selected = t.selected.clone();
         // Ask the floor for its terminal again.
         if let (Some(id), Some(agent)) = (t.id, self.selected.clone()) {
-            let (cols, rows) = self.term_grid;
             self.backend.watch_terminal(id, Some(agent.clone()));
-            self.backend.term_resize(id, &agent, cols, rows);
+            if !crate::screens::popout::is_popped(self, id, &agent) {
+                let (cols, rows) = self.term_grid;
+                self.backend.term_resize(id, &agent, cols, rows);
+            }
             self.ensure_prompt_history(&agent);
         }
     }
@@ -500,12 +581,29 @@ impl App {
         }
     }
 
+    /// Open `path` as a tab, or bring the tab (or moved window) that already shows it to the front.
+    pub(crate) fn open_path_task(&mut self, path: PathBuf) -> Task<Message> {
+        let canon = |p: &PathBuf| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+        let want = canon(&path);
+        if let Some(i) = self.tabs.iter().position(|t| canon(&t.path) == want) {
+            if let Some(win) = self.moved_win_of_tab(self.tabs[i].key).map(|mw| mw.win) {
+                return iced::window::gain_focus(win);
+            }
+            self.activate(i);
+            return Task::none();
+        }
+        self.open_path(path);
+        Task::none()
+    }
+
     /// Open `path` as a tab, or bring the tab that already shows it to the front.
     fn open_path(&mut self, path: PathBuf) {
         let canon = |p: &PathBuf| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
         let want = canon(&path);
         if let Some(i) = self.tabs.iter().position(|t| canon(&t.path) == want) {
-            self.activate(i);
+            if !self.is_tab_moved(self.tabs[i].key) {
+                self.activate(i);
+            }
             return;
         }
         if !path.is_dir() {
@@ -550,38 +648,50 @@ impl App {
         })
     }
 
-    fn request_close(&mut self, key: TabKey) {
-        let Some(i) = self.tab_index(key) else { return };
+    fn request_close(&mut self, key: TabKey) -> Task<Message> {
+        let Some(i) = self.tab_index(key) else {
+            return Task::none();
+        };
         if self.records_in(i) {
             self.modal = Some(Modal::CloseRecording(key));
+            Task::none()
         } else if self.running_in(i) > 0 {
             self.modal = Some(Modal::CloseTab(key));
+            Task::none()
         } else {
-            self.close_tab(key);
+            self.close_tab(key)
         }
     }
 
-    fn close_tab(&mut self, key: TabKey) {
-        let Some(i) = self.tab_index(key) else { return };
+    pub(crate) fn close_tab(&mut self, key: TabKey) -> Task<Message> {
+        if let Some(win) = self.moved_win_of_tab(key).map(|mw| mw.win) {
+            return self.close_moved_tab(win);
+        }
+        let Some(i) = self.tab_index(key) else {
+            return Task::none();
+        };
         if let Some(id) = self.tabs[i].id {
             self.backend.close_floor(id);
             self.terms.retain(|(f, _), _| *f != id);
+            self.restart_pending.retain(|(f, _)| *f != id);
         }
         let path = self.tabs[i].path.clone();
         self.closed.retain(|c| *c != path);
         self.closed.insert(0, path);
         self.closed.truncate(10);
-        if i != self.active {
+        let task = if i != self.active {
             // The front tab stays in front; only drop the other one.
             self.tabs.remove(i);
             if i < self.active {
                 self.active -= 1;
             }
             self.refresh_closed();
+            Task::none()
         } else {
-            self.remove_tab_silently(key);
-        }
+            self.remove_tab_silently(key)
+        };
         self.recent = self.backend.recent_folders();
+        task
     }
 
     pub(crate) fn apply_floor(&mut self, fid: FloorId, snap: FloorSnapshot) {
@@ -595,7 +705,39 @@ impl App {
             std::time::Instant::now(),
         );
         if i != self.active {
+            let mut watch_moved: Option<(String, (u16, u16))> = None;
+            let moved_win_key = self.tabs[i].key;
+            if let Some(mw) = self
+                .moved_windows
+                .values_mut()
+                .find(|mw| mw.tab_key == moved_win_key)
+            {
+                let keep = mw
+                    .selected
+                    .as_ref()
+                    .is_some_and(|s| snap.agents.iter().any(|a| &a.id == s));
+                if !keep {
+                    let first = snap
+                        .agents
+                        .iter()
+                        .find(|a| a.kind == AgentKind::Lead)
+                        .or_else(|| snap.agents.first())
+                        .map(|a| a.id.clone());
+                    mw.selected = first.clone();
+                    if let Some(id) = first {
+                        watch_moved = Some((id, mw.term_grid));
+                    }
+                }
+            }
             self.tabs[i].snap = Some(snap);
+            if let Some((id, (cols, rows))) = watch_moved {
+                let is_pop = crate::screens::popout::is_popped(self, fid, &id);
+                self.backend.watch_terminal(fid, Some(id.clone()));
+                if !is_pop {
+                    self.backend.term_resize(fid, &id, cols, rows);
+                }
+                self.ensure_prompt_history_for(fid, &id);
+            }
             return;
         }
         let keep = self
@@ -715,7 +857,13 @@ impl App {
             | Message::MoveTabToWindow(..)
             | Message::TabCopyPath(..)
             | Message::TabShowInExplorer(..)
+            | Message::FocusMovedTab(..)
+            | Message::QuitConfirmed
             | Message::WindowResized(..) => self.update_nav(message),
+            Message::FloorWin(win, m) => self.update_moved_win(win, m),
+            Message::MovedOpened(win) => {
+                self.app_handle_task(crate::appcapture::AppWin::Moved(win))
+            }
             Message::SelectAgent(..)
             | Message::OpenDetail(..)
             | Message::OpenQueue(..)
@@ -765,16 +913,29 @@ impl App {
                 if self.is_main_win(win) {
                     return self.update_shortcut(Message::Shortcut(s));
                 }
+                if self.moved_windows.contains_key(&win) {
+                    return self.moved_win_shortcut(win, s);
+                }
                 Task::none()
             }
             Message::WindowEscape(win) => {
                 if self.is_main_win(win) {
                     return self.update_nav(Message::Escape);
                 }
-                if self.popout.as_ref().is_some_and(|p| p.win == win)
-                    && self.voice.stage.matches_win(Some(win), self.main_win)
+                if self.moved_windows.contains_key(&win) {
+                    return self.moved_win_escape(win);
+                }
+                if let Some(floor) = self
+                    .popout
+                    .as_ref()
+                    .filter(|p| p.win == win)
+                    .map(|p| p.floor)
                 {
-                    self.voice_cancel();
+                    if self.voice.stage.matches_win(Some(win), self.main_win) {
+                        self.voice_cancel();
+                    } else if let Some(pop_tab_key) = self.tab_key_of_floor(floor) {
+                        self.composer.close_history_popovers(pop_tab_key);
+                    }
                 }
                 Task::none()
             }
@@ -800,15 +961,29 @@ impl App {
                 if self.is_main_win(win) {
                     return self.update_nav(Message::CloseActiveTab);
                 }
+                if self.moved_windows.contains_key(&win) {
+                    return self.request_close_moved(win);
+                }
                 Task::none()
             }
             Message::WindowDragEnd(win) => {
                 if self.is_main_win(win) {
                     return self.update_nav(Message::DragEnd);
                 }
+                if self.moved_windows.contains_key(&win) {
+                    self.moved_win_drag_end(win);
+                    return Task::none();
+                }
+                if self.popout.as_ref().is_some_and(|p| p.win == win) {
+                    self.composer_drag_end();
+                }
                 Task::none()
             }
             Message::WindowMovedIn(win, p) => {
+                if self.moved_windows.contains_key(&win) {
+                    self.moved_win_move(win, p);
+                    return Task::none();
+                }
                 self.update_overlay(crate::overlay::OverlayMsg::Moved(win, p))
             }
             Message::WindowFileDragOver(win, on) => {
@@ -816,8 +991,9 @@ impl App {
                     return Task::none();
                 }
                 let is_pop = self.popout.as_ref().is_some_and(|p| p.win == win);
+                let is_moved = self.moved_windows.contains_key(&win);
                 let is_main = self.is_main_win(win);
-                if is_pop || is_main {
+                if is_pop || is_moved || is_main {
                     if on {
                         self.composer.drag_win = Some(win);
                         if self.main_win.is_none() && is_main {
@@ -843,6 +1019,21 @@ impl App {
                 }
                 if self.usage_win == Some(win) || self.overlay.win == Some(win) {
                     return Task::none();
+                }
+                if let Some(mw) = self.moved_windows.get(&win) {
+                    let (tab_key, floor, selected) = (mw.tab_key, mw.floor, mw.selected.clone());
+                    let Some(agent) = selected else {
+                        return Task::none();
+                    };
+                    return self.update_composer_in(
+                        crate::composer::ComposerOrigin::Moved {
+                            win,
+                            tab_key,
+                            floor,
+                        },
+                        agent,
+                        crate::composer::ComposerMsg::Dropped(p),
+                    );
                 }
                 if let Some(pop) = self.popout.as_ref().filter(|pop| pop.win == win) {
                     let (floor, agent) = (pop.floor, pop.agent.clone());
@@ -893,7 +1084,11 @@ impl App {
             | Message::PopFocus(..)
             | Message::PopResized { .. }
             | Message::PopPaste
-            | Message::PopPasteText(..) => self.update_popout(message),
+            | Message::PopPasteText(..)
+            | Message::PopRestore(..)
+            | Message::PopRestart(..)
+            | Message::PopStartFresh(..)
+            | Message::PopQueuePauseToggle(..) => self.update_popout(message),
             Message::WindowFocus(on) => {
                 self.chat_ui.focused = on;
                 if !on {
@@ -1036,10 +1231,12 @@ impl App {
                     let id = c.spec.id.clone();
                     self.send(crate::cmd::update_agent(&c.spec));
                     if matches!(m, FormMsg::ConfirmRestart) {
-                        self.restart_pending.remove(&id);
+                        if let Some(fid) = self.active_floor_id() {
+                            self.restart_pending.remove(&(fid, id.clone()));
+                        }
                         self.send(EngineCommand::RestartAgent(id));
-                    } else {
-                        self.restart_pending.insert(id);
+                    } else if let Some(fid) = self.active_floor_id() {
+                        self.restart_pending.insert((fid, id));
                     }
                 }
                 return Task::none();

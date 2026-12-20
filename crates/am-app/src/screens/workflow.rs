@@ -14,11 +14,11 @@ use crate::screens::md;
 use crate::theme::*;
 use crate::ui::*;
 use crate::workflow::{
-    can_convert_to_list, compute_post_save_reach, count_doc_placeholders,
-    count_section_placeholders, doc_diff_hunks, doc_has_placeholder, doc_render, format_clock,
-    has_placeholder, short_hash, BridgeAction, ContentKind, DiffHunk, DiffKind, EditorMode,
-    ListStyle, ProviderReach, ReachState, SectionBody, WorkflowMsg, WorkflowStage, WorkflowTarget,
-    WorkflowUi,
+    can_convert_to_list, can_move_section_down, can_move_section_up, compute_post_save_reach,
+    count_doc_placeholders, count_section_placeholders, doc_diff_hunks, doc_has_placeholder,
+    doc_render, format_clock, has_placeholder, parent_section_index, short_hash, ContentKind,
+    DiffHunk, DiffKind, EditorMode, ListStyle, ProviderReach, ReachState, ReplicaAction,
+    SectionBody, WorkflowMsg, WorkflowStage, WorkflowTarget, WorkflowUi,
 };
 
 const KEPT_TOOLTIP: &str = "This section has content the editor does not model (table, code, sub-headings, nested lists). It is saved exactly as you leave it.";
@@ -72,9 +72,10 @@ fn tick_row<'a>(
     checked: bool,
     title: impl Into<String>,
     sub: impl Into<String>,
-    on_toggle: impl Fn(bool) -> Message + 'a,
+    on_press: Option<Message>,
 ) -> Element<'a, Message> {
     let t = *t;
+    let enabled = on_press.is_some();
     let box_el =
         container(label(if checked { "✓" } else { "" }, 11.0, t.text_on_accent).font(UI_BOLD))
             .width(Length::Fixed(18.0))
@@ -83,13 +84,33 @@ fn tick_row<'a>(
             .center_y(Length::Fixed(18.0))
             .style(move |_| {
                 boxed(
-                    if checked { t.accent } else { t.bg_raised },
-                    if checked { t.accent } else { t.border_strong },
+                    if checked {
+                        if enabled {
+                            t.accent
+                        } else {
+                            t.text_faint
+                        }
+                    } else {
+                        t.bg_raised
+                    },
+                    if checked {
+                        if enabled {
+                            t.accent
+                        } else {
+                            t.text_faint
+                        }
+                    } else {
+                        t.border_strong
+                    },
                     R_SM,
                 )
             });
     let body = column![
-        bold(title.into(), TS_SM, t.text),
+        bold(
+            title.into(),
+            TS_SM,
+            if enabled { t.text } else { t.text_muted }
+        ),
         label(sub.into(), TS_XS, t.text_muted),
     ]
     .spacing(2);
@@ -101,7 +122,7 @@ fn tick_row<'a>(
             st.border.width = 0.0;
             st
         })
-        .on_press(on_toggle(!checked))
+        .on_press_maybe(on_press)
         .into()
 }
 
@@ -168,7 +189,11 @@ fn top_bar<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
     let mut left = row![].spacing(SP_2).align_y(Alignment::Center);
 
     if ui.is_new {
-        left = left.push(meta_chip(&t, "AGENTS.md", Some(t.accent)));
+        let chip_name = ui
+            .target
+            .map(WorkflowTarget::default_name)
+            .unwrap_or(".agentmonitor/savedconfig.md");
+        left = left.push(meta_chip(&t, chip_name, Some(t.accent)));
         if let Some(path) = &ui.path {
             left = left.push(mono(
                 ellipsize(&path.display().to_string(), 46),
@@ -193,14 +218,14 @@ fn top_bar<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
             .status
             .files
             .iter()
-            .any(|f| f.target == WorkflowTarget::AgentsMd)
+            .any(|f| f.target == WorkflowTarget::SavedConfigMd)
         {
             left = left.push(btn_sm(
                 &t,
-                "+ AGENTS.md",
+                "+ savedconfig.md",
                 Btn::Ghost,
                 Some(Message::Workflow(WorkflowMsg::OpenTarget(
-                    WorkflowTarget::AgentsMd,
+                    WorkflowTarget::SavedConfigMd,
                 ))),
             ));
         }
@@ -209,7 +234,7 @@ fn top_bar<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
             .target
             .map(WorkflowTarget::default_name)
             .or(ui.status.summary.primary_name.as_deref())
-            .unwrap_or("AGENTS.md");
+            .unwrap_or(".agentmonitor/savedconfig.md");
         left = left.push(meta_chip(&t, pill_name, Some(t.accent)));
         if let Some(path) = &ui.path {
             left = left.push(mono(
@@ -427,14 +452,26 @@ fn footer_bar<'a>(t: &Tokens, ui: &'a WorkflowUi) -> Element<'a, Message> {
 
 fn file_picker<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
     let t = app.t;
+    let has_saved = ui
+        .status
+        .files
+        .iter()
+        .any(|f| f.target == WorkflowTarget::SavedConfigMd);
     let mut list = column![].spacing(SP_2).max_width(680.0);
     for f in &ui.status.files {
+        let is_saved = f.target == WorkflowTarget::SavedConfigMd;
         let is_agents = f.target == WorkflowTarget::AgentsMd;
+        let is_primary = is_saved || (!has_saved && is_agents);
         let mut head = row![mono(f.name.clone(), TS_MD, t.text).font(MONO_BOLD)]
             .spacing(SP_2)
             .align_y(Alignment::Center);
-        if is_agents {
-            head = head.push(tag("Shared across agents", t.accent));
+        if is_saved {
+            head = head.push(tag("Master config", t.accent));
+        } else if is_agents {
+            head = head.push(tag(
+                "Shared across agents",
+                if is_primary { t.accent } else { t.text_muted },
+            ));
         }
         list = list.push(
             container(
@@ -448,7 +485,7 @@ fn file_picker<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
                     btn_sm(
                         &t,
                         "Edit",
-                        if is_agents {
+                        if is_primary {
                             Btn::Primary
                         } else {
                             Btn::Default
@@ -464,25 +501,24 @@ fn file_picker<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
             .style(move |_| {
                 boxed(
                     t.bg_surface,
-                    if is_agents { t.accent } else { t.border_strong },
+                    if is_primary {
+                        t.accent
+                    } else {
+                        t.border_strong
+                    },
                     R_MD,
                 )
             }),
         );
     }
-    if !ui
-        .status
-        .files
-        .iter()
-        .any(|f| f.target == WorkflowTarget::AgentsMd)
-    {
+    if !has_saved {
         list = list.push(
             container(
                 row![
                     column![
-                        bold("Create AGENTS.md", TS_MD, t.text),
+                        bold("Create .agentmonitor/savedconfig.md", TS_MD, t.text),
                         label(
-                            "Recommended shared workflow file read by all providers (with local CLAUDE.md bridge).",
+                            "Master workflow config; replicates to needed provider files (AGENTS.md, CLAUDE.md, plus GEMINI.md if needed).",
                             TS_XS,
                             t.text_muted
                         ),
@@ -494,7 +530,7 @@ fn file_picker<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
                         "Create",
                         Btn::Primary,
                         Some(Message::Workflow(WorkflowMsg::OpenTarget(
-                            WorkflowTarget::AgentsMd
+                            WorkflowTarget::SavedConfigMd
                         ))),
                     ),
                 ]
@@ -510,7 +546,7 @@ fn file_picker<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
     let content = column![
         bold("Choose workflow file", TS_XL, t.text),
         label(
-            "Only root AGENTS.md, CLAUDE.md, and .claude\\CLAUDE.md are listed.",
+            "Lists .agentmonitor/savedconfig.md (master config) and root AGENTS.md, CLAUDE.md, and .claude\\CLAUDE.md.",
             TS_SM,
             t.text_muted
         ),
@@ -563,20 +599,24 @@ fn create_choice<'a>(
         .into()
     };
 
+    let subtitle = if target == WorkflowTarget::SavedConfigMd {
+        format!(
+            "Saves master config in {} and replicates to needed provider files (AGENTS.md, CLAUDE.md, plus GEMINI.md if needed).",
+            path.display()
+        )
+    } else {
+        format!(
+            "Creates {} at the project root so every agent on this floor shares the same rules.",
+            path.display()
+        )
+    };
     let col = column![
         bold(
             format!("Create {}", target.default_name()),
             TS_XL,
             t.text
         ),
-        label(
-            format!(
-                "Creates {} at the project root so every agent on this floor shares the same rules.",
-                path.display()
-            ),
-            TS_SM,
-            t.text_muted
-        ),
+        label(subtitle, TS_SM, t.text_muted),
         vgap(SP_4),
         row![
             card(
@@ -702,6 +742,7 @@ fn section_nav<'a>(
     for (idx, sec) in doc.sections.iter().enumerate() {
         let selected = ui.selected_sec.as_deref() == Some(sec.id.as_str());
         let is_intro = sec.level == 0 || (idx == 0 && sec.level == 1);
+        let is_sub = sec.level == 3;
         let display_name = if sec.level == 0 {
             "Intro".to_owned()
         } else if sec.level == 1 {
@@ -709,6 +750,15 @@ fn section_nav<'a>(
                 "# {}",
                 if sec.title.is_empty() {
                     "Intro"
+                } else {
+                    &sec.title
+                }
+            )
+        } else if is_sub {
+            format!(
+                "↳ {}",
+                if sec.title.is_empty() {
+                    "Untitled"
                 } else {
                     &sec.title
                 }
@@ -721,6 +771,8 @@ fn section_nav<'a>(
 
         let kind_tag: Element<'a, Message> = if is_intro {
             tag("Intro", t.text_faint)
+        } else if is_sub {
+            tag("### Desc", t.text_faint)
         } else {
             match &sec.body {
                 SectionBody::List { style, .. } => tag(
@@ -745,7 +797,7 @@ fn section_nav<'a>(
         }
         row_content = row_content.push(
             label(
-                ellipsize(&display_name, 18),
+                ellipsize(&display_name, if is_sub { 15 } else { 18 }),
                 TS_SM,
                 if selected { t.text } else { t.text_muted },
             )
@@ -758,7 +810,7 @@ fn section_nav<'a>(
         }
         row_content = row_content.push(kind_tag);
 
-        let mut item_row = row![button(row_content)
+        let nav_btn = button(row_content)
             .padding(Padding::from([6.0, SP_2]))
             .width(Length::Fill)
             .style(move |_, s| {
@@ -771,10 +823,18 @@ fn section_nav<'a>(
                 st
             })
             .on_press(Message::Workflow(WorkflowMsg::SelectSection(
-                sec.id.clone()
-            ))),]
-        .spacing(2)
-        .align_y(Alignment::Center);
+                sec.id.clone(),
+            )));
+        let nav_cell = container(nav_btn)
+            .padding(Padding {
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: if is_sub { 14.0 } else { 0.0 },
+            })
+            .width(Length::Fill);
+
+        let mut item_row = row![nav_cell].spacing(2).align_y(Alignment::Center);
 
         if idx >= min_movable {
             item_row = item_row
@@ -782,14 +842,14 @@ fn section_nav<'a>(
                     &t,
                     "↑",
                     Btn::Ghost,
-                    (idx > min_movable)
+                    can_move_section_up(&doc.sections, idx, min_movable)
                         .then_some(Message::Workflow(WorkflowMsg::MoveSectionUp(idx))),
                 ))
                 .push(btn_sm(
                     &t,
                     "↓",
                     Btn::Ghost,
-                    (idx + 1 < doc.sections.len())
+                    can_move_section_down(&doc.sections, idx, min_movable)
                         .then_some(Message::Workflow(WorkflowMsg::MoveSectionDown(idx))),
                 ))
                 .push(btn_sm(
@@ -802,6 +862,9 @@ fn section_nav<'a>(
         list = list.push(item_row);
     }
 
+    let can_add_sub = ui
+        .selected_section()
+        .is_some_and(|s| s.level == 2 || s.level == 3);
     let head = container(
         row![
             bold(
@@ -812,11 +875,18 @@ fn section_nav<'a>(
             grow(),
             btn_sm(
                 &t,
+                "+ Sub",
+                Btn::Default,
+                can_add_sub.then_some(Message::Workflow(WorkflowMsg::AddSubSection)),
+            ),
+            btn_sm(
+                &t,
                 "+ Section",
                 Btn::Default,
                 Some(Message::Workflow(WorkflowMsg::AddSection)),
             ),
         ]
+        .spacing(SP_1)
         .align_y(Alignment::Center),
     )
     .padding(Padding::from([SP_2, SP_3]))
@@ -874,6 +944,32 @@ fn section_editor<'a>(
                 meta_chip(&t, "Level 0 · no heading", None),
             ]
             .align_y(Alignment::Center),
+        );
+    } else if sec.level == 3 {
+        let sec_idx = doc.sections.iter().position(|s| s.id == sec.id);
+        let parent_title = sec_idx
+            .and_then(|i| parent_section_index(&doc.sections, i))
+            .map(|pi| {
+                let pt = &doc.sections[pi].title;
+                format!("Under ## {}", if pt.is_empty() { "Untitled" } else { pt })
+            });
+        let mut title_col = column![].spacing(4).width(Length::Fill);
+        if let Some(bc) = parent_title {
+            title_col = title_col.push(label(bc, TS_XS, t.accent).font(UI_BOLD));
+        }
+        title_col = title_col
+            .push(label("Sub-section title (### ...)", TS_XS, t.text_muted))
+            .push(
+                text_input("e.g. Model reference", &sec.title)
+                    .on_input(|s| Message::Workflow(WorkflowMsg::SectionTitle(s)))
+                    .size(TS_MD)
+                    .padding(Padding::from([6.0, SP_3]))
+                    .style(move |_, s| input_style(&t, s, false)),
+            );
+        body = body.push(
+            row![title_col, meta_chip(&t, "### Description", None)]
+                .spacing(SP_3)
+                .align_y(Alignment::End),
         );
     } else {
         let cur_kind = match &sec.body {
@@ -1385,41 +1481,37 @@ pub fn save_review_modal(app: &App) -> Element<'_, Message> {
         ));
     }
 
-    // Claude bridge tick box (D4)
-    if target == WorkflowTarget::AgentsMd {
-        if let Some(cb) = &ui.claude_bridge {
-            if cb.action != BridgeAction::AlreadyPresent {
-                let caption = match cb.action {
-                    BridgeAction::Create => {
-                        "creates CLAUDE.md · never touches any parent folder's file"
-                    }
-                    BridgeAction::Prepend => {
-                        "adds 1 line at the top of CLAUDE.md · never touches any parent folder's file"
-                    }
-                    BridgeAction::AlreadyPresent => "",
-                };
-                body = body.push(tick_row(
-                    &t,
-                    sr.write_claude_bridge,
-                    "Add @AGENTS.md to CLAUDE.md so Claude agents read it",
-                    caption,
-                    |v| Message::Workflow(WorkflowMsg::ToggleClaudeBridge(v)),
+    // Replicate to provider files checklist
+    if !sr.replicas.is_empty() {
+        let mut rep_col = column![
+            container(bold("REPLICATE TO PROVIDER FILES", TS_XS, t.text_faint))
+                .padding(Padding::from([SP_2, SP_3])),
+            hline(&t),
+        ];
+        for choice in &sr.replicas {
+            let status_txt = match choice.plan.action {
+                ReplicaAction::Create => "Will create",
+                ReplicaAction::Update => "Will update",
+                ReplicaAction::UpToDate => "Already identical",
+                ReplicaAction::SkipDiverged => "Differs on disk — check to overwrite",
+            };
+            let on_press =
+                (choice.plan.action != ReplicaAction::UpToDate).then_some(Message::Workflow(
+                    WorkflowMsg::ToggleReplica(choice.plan.target, !choice.checked),
                 ));
-            }
+            rep_col = rep_col.push(tick_row(
+                &t,
+                choice.checked,
+                choice.plan.file_name.clone(),
+                status_txt,
+                on_press,
+            ));
         }
-        if ui.status.has_gemini_agent && ui.status.gemini_import_verified {
-            if let Some(gb) = &ui.gemini_bridge {
-                if gb.action != BridgeAction::AlreadyPresent {
-                    body = body.push(tick_row(
-                        &t,
-                        sr.write_gemini_bridge,
-                        "Add @AGENTS.md to GEMINI.md",
-                        "creates or updates local GEMINI.md for Gemini agents on this floor",
-                        |v| Message::Workflow(WorkflowMsg::ToggleGeminiBridge(v)),
-                    ));
-                }
-            }
-        }
+        body = body.push(
+            container(rep_col)
+                .width(Length::Fill)
+                .style(move |_| boxed(t.bg_app, t.border, R_MD)),
+        );
     }
 
     // Running agents tick box (D5, S01a)
@@ -1433,20 +1525,14 @@ pub fn save_review_modal(app: &App) -> Element<'_, Message> {
                 if n == 1 { "" } else { "s" }
             ),
             "Queued note when idle; no restart. Claude also re-reads on --resume and /clear.",
-            |v| Message::Workflow(WorkflowMsg::ToggleNotifyRunning(v)),
+            Some(Message::Workflow(WorkflowMsg::ToggleNotifyRunning(
+                !sr.notify_running,
+            ))),
         ));
     }
 
     // Dynamic "Read by:" reach table (D7)
-    let post_reach = compute_post_save_reach(
-        target,
-        doc,
-        &ui.status,
-        ui.claude_bridge.as_ref(),
-        ui.gemini_bridge.as_ref(),
-        sr.write_claude_bridge,
-        sr.write_gemini_bridge,
-    );
+    let post_reach = compute_post_save_reach(target, doc, &ui.status, &sr.replicas);
     let mut reach_rows = column![
         container(
             row![bold("READ BY (AFTER SAVE)", TS_XS, t.text_faint), grow(),]
@@ -1505,7 +1591,11 @@ pub fn save_review_modal(app: &App) -> Element<'_, Message> {
     let foot = row![
         label(
             if ui.is_new {
-                "Atomic write · start brief names AGENTS.md for every provider"
+                if target == WorkflowTarget::SavedConfigMd {
+                    "Atomic write · saves master config and replicates to selected provider files"
+                } else {
+                    "Atomic write · replicates to selected provider files"
+                }
             } else {
                 "Atomic write · refuses if file changed on disk"
             },

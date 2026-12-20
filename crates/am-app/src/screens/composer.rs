@@ -748,14 +748,24 @@ fn handle_with<'a>(t: Tokens, on: bool) -> Element<'a, Message> {
 
 /// While the grip is held: a transparent layer over the whole window that follows the pointer,
 /// so the drag continues outside the grip.
-pub fn drag_overlay<'a>(app: &App) -> Option<Element<'a, Message>> {
-    app.composer_drag?;
+pub fn drag_overlay_for<'a>(
+    active: bool,
+    on_move: impl Fn(f32) -> Message + 'a,
+) -> Option<Element<'a, Message>> {
+    if !active {
+        return None;
+    }
     Some(
         iced::widget::mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
-            .on_move(|p| Message::ComposerResizeMove(p.y))
+            .on_move(move |p| on_move(p.y))
             .interaction(iced::mouse::Interaction::ResizingVertically)
             .into(),
     )
+}
+
+/// Main/popout composer drag overlay.
+pub fn drag_overlay<'a>(app: &App) -> Option<Element<'a, Message>> {
+    drag_overlay_for(app.composer_drag.is_some(), Message::ComposerResizeMove)
 }
 
 /// Why a Steer is refused up front (plan 3.10 "Steer against the other rules").

@@ -174,6 +174,7 @@ fn real_agy_cancel_suite() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     wait_until(
         &mut rig,
@@ -228,6 +229,7 @@ fn real_agy_cancel_suite() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     wait_until(
         &mut rig,
@@ -373,6 +375,7 @@ fn real_agy_cancel_suite() {
         attachments: vec![],
         delivery: Delivery::Now,
         top: false,
+        prd_id: None,
     });
     wait_until(
         &mut rig,
@@ -450,6 +453,7 @@ fn real_agy_permission_refusal() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     wait_until_agent(
         &mut rig,
@@ -523,6 +527,7 @@ fn real_claude_cancel_suite() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     wait_until(
         &mut rig,
@@ -569,6 +574,7 @@ fn real_claude_cancel_suite() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     wait_until(
         &mut rig,
@@ -629,6 +635,7 @@ fn real_claude_cancel_suite() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     wait_until(
         &mut rig,
@@ -698,6 +705,7 @@ fn real_claude_permission_refusal() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     wait_until_agent(
         &mut rig,

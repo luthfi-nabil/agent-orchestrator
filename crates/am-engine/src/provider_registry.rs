@@ -176,6 +176,10 @@ pub struct ProviderInfo {
     /// True when Cancel is enabled for this provider (verified built-in or user-set key).
     #[serde(default)]
     pub cancel_enabled: bool,
+    /// True when the provider supports explicit resume by per-agent session/conversation ID
+    /// (verified in `docs/spike-resume.md`, M23b-S01 / M23b-B03).
+    #[serde(default)]
+    pub resume_by_id: bool,
 }
 
 /// Static facts of a built-in provider.
@@ -698,6 +702,16 @@ impl Provider for AdapterProvider {
         self.spec.clear_input_verified
     }
 
+    /// Explicit per-agent session-ID resume status (M23b-S01 / M23b-B03):
+    /// `antigravity` (`--conversation <uuid>`) and `opencode`/`opencode-go` (`-s <ses_id>`)
+    /// currently still launch with `-c` in `SPECS`; they stay `false` here until explicit ID
+    /// capture and launch are wired in M23c or a follow-up. `codex` has no safe interactive
+    /// session-ID capture in shared folders, `gemini` is login-blocked, and `cursor` is not
+    /// installed, so all adapter providers return `false` for now.
+    fn supports_session_resume(&self) -> bool {
+        false
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             brief_at_launch: self.spec.brief,
@@ -705,6 +719,7 @@ impl Provider for AdapterProvider {
             hooks: false,
             tokens: self.spec.tokens,
             resume: !self.spec.resume.is_empty(),
+            resume_by_id: self.supports_session_resume(),
             login_check: !matches!(self.spec.login, LoginSpec::None),
             screen_detection: true,
             verified: self.spec.verified,
@@ -871,6 +886,7 @@ impl ProviderRegistry {
                         || (!is_disabled_key_spec(&st.cancel_key)
                             && parse_key_spec(&st.cancel_key) == builtin_cancel));
                 let cancel_enabled = prov.cancel_supported();
+                let resume_by_id = prov.supports_session_resume();
                 ProviderInfo {
                     name: n,
                     command: effective_cmd.to_owned(),
@@ -895,6 +911,7 @@ impl ProviderRegistry {
                     cancel_key,
                     cancel_verified,
                     cancel_enabled,
+                    resume_by_id,
                 }
             })
             .collect()
@@ -930,6 +947,7 @@ mod tests {
             skip_permissions: None,
             duty: String::new(),
             created_at: String::new(),
+            ..Default::default()
         }
     }
 
@@ -1983,5 +2001,40 @@ mod tests {
         assert_eq!(opencode.cancel_key, "esc+esc");
         assert!(opencode.cancel_verified);
         assert!(opencode.cancel_enabled);
+    }
+
+    #[test]
+    fn supports_session_resume_is_true_only_for_claude_per_spike_m23b_s01() {
+        let reg = ProviderRegistry::default();
+        assert!(reg.get("claude").supports_session_resume());
+        assert!(reg.get("claude").capabilities().resume_by_id);
+
+        for name in [
+            "antigravity",
+            "gemini",
+            "opencode",
+            "opencode-go",
+            "codex",
+            "cursor",
+            "custom",
+        ] {
+            let p = reg.get(name);
+            assert!(
+                !p.supports_session_resume(),
+                "{name} must stay false until explicit ID capture/launch is wired"
+            );
+            assert!(!p.capabilities().resume_by_id, "{name}");
+        }
+
+        let infos = reg.infos();
+        for info in &infos {
+            assert_eq!(
+                info.resume_by_id,
+                info.name == "claude",
+                "ProviderInfo.resume_by_id mismatch for {}",
+                info.name
+            );
+            assert_eq!(info.capabilities.resume_by_id, info.resume_by_id);
+        }
     }
 }

@@ -4,8 +4,8 @@
 //! [`crate::EngineEvent`], and [`crate::FloorView`].
 
 pub use am_core::workflow::{
-    BridgeAction, BridgePlan, LineEnding, ListStyle, ProviderReach, ReachState, ReplicaAction,
-    ReplicaPlan, Section, SectionBody, WorkflowDoc, WorkflowTarget,
+    BridgeAction, BridgePlan, DiffHunk, LineEnding, ListStyle, ProviderReach, ReachState,
+    ReplicaAction, ReplicaPlan, Section, SectionBody, WorkflowDoc, WorkflowTarget,
 };
 use std::path::PathBuf;
 
@@ -21,6 +21,8 @@ pub struct WorkflowSummary {
     pub parent_file: Option<PathBuf>,
     pub half_covered: bool,
     pub reach: Vec<ProviderReach>,
+    #[serde(default)]
+    pub drift_count: usize,
 }
 
 /// One existing root/dot-claude workflow file found on disk.
@@ -40,6 +42,15 @@ pub struct WorkflowStatus {
     pub files: Vec<WorkflowFileEntry>,
     pub has_gemini_agent: bool,
     pub gemini_import_verified: bool,
+    #[serde(default)]
+    pub drift: Vec<WorkflowDrift>,
+    /// Safe local revisions, including confirmed missing files. Unsafe or unreadable targets are omitted.
+    #[serde(default)]
+    pub revisions: Vec<WorkflowRevision>,
+    #[serde(default)]
+    pub master_revision: Option<WorkflowRevision>,
+    #[serde(default)]
+    pub master_changed: bool,
 }
 
 /// One file replicated alongside a workflow save.
@@ -159,6 +170,9 @@ pub struct WorkflowConflict {
 #[allow(clippy::large_enum_variant)]
 pub enum WorkflowEvent {
     Status(WorkflowStatus),
+    DriftPreview(Result<WorkflowDriftPreview, String>),
+    Resolved(WorkflowResolved),
+    Review(WorkflowReviewEvent),
     Opened(WorkflowOpenResult),
     Saved(WorkflowSaveResult),
     SaveConflict(WorkflowConflict),
@@ -166,4 +180,100 @@ pub enum WorkflowEvent {
         target: WorkflowTarget,
         reason: String,
     },
+}
+
+/// Exact file revision; missing files have neither hash nor modification time.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WorkflowRevision {
+    pub target: WorkflowTarget,
+    pub hash: Option<String>,
+    pub modified: Option<std::time::SystemTime>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WorkflowDrift {
+    pub target: WorkflowTarget,
+    pub name: String,
+    pub master: WorkflowRevision,
+    pub root: WorkflowRevision,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WorkflowDriftPreview {
+    pub drift: WorkflowDrift,
+    pub master_text: String,
+    pub root_text: String,
+    pub hunks: Vec<DiffHunk>,
+    pub expected: Vec<WorkflowRevision>,
+    pub running_agents: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum WorkflowResolveAction {
+    UseNew,
+    Resync,
+    Dismiss,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WorkflowResolveRequest {
+    pub action: WorkflowResolveAction,
+    pub source: WorkflowTarget,
+    pub destinations: Vec<WorkflowTarget>,
+    pub expected: Vec<WorkflowRevision>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WorkflowResolutionOutcome {
+    pub target: WorkflowTarget,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WorkflowResolved {
+    pub outcomes: Vec<WorkflowResolutionOutcome>,
+    pub remaining: Vec<WorkflowDrift>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum WorkflowReviewTarget {
+    File(WorkflowTarget),
+    Draft,
+    Drift(WorkflowTarget),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WorkflowReviewDraft {
+    pub base: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WorkflowReviewReport {
+    pub target: WorkflowReviewTarget,
+    pub expected_hashes: Vec<WorkflowRevision>,
+    pub draft_hash: Option<String>,
+    pub provider: String,
+    pub model: String,
+    pub time: String,
+    pub markdown: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum WorkflowReviewPhase {
+    Preparing,
+    Running,
+    Completed,
+    Cancelled,
+    Unavailable,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WorkflowReviewEvent {
+    pub run_id: String,
+    pub phase: WorkflowReviewPhase,
+    pub reason: Option<String>,
+    pub report: Option<WorkflowReviewReport>,
 }

@@ -19,6 +19,10 @@ fn default_max_tabs() -> usize {
     DEFAULT_MAX_TABS
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppState {
     /// Folders of the open tabs, left to right.
@@ -58,6 +62,9 @@ pub struct AppState {
     /// M24b: remembered moved-window size & position per project folder.
     #[serde(default, rename = "movedWindows")]
     pub moved_windows: std::collections::BTreeMap<String, MovedWinPlace>,
+    /// M23c (Decision 4): keep background tabs asleep (no spawned CLI processes) at app start.
+    #[serde(default = "default_true", rename = "sleepBackgroundTabsOnStart")]
+    pub sleep_background_tabs_on_start: bool,
     /// Keys owned by other parts of the app; kept as they are.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -108,6 +115,7 @@ impl Default for AppState {
             queue_continue_on_failure: false,
             workflow_flag_dismissed: vec![],
             moved_windows: Default::default(),
+            sleep_background_tabs_on_start: true,
             extra: Map::new(),
         }
     }
@@ -643,5 +651,18 @@ mod tests {
         removed.remove_moved_window("D:/Proj/One");
         assert!(removed.moved_windows.is_empty());
         assert_eq!(removed.moved_window_for(r"D:\Proj\One"), None);
+    }
+
+    #[test]
+    fn sleep_background_tabs_on_start_defaults_true_and_roundtrips() {
+        let old: AppState = serde_json::from_str(r#"{"tabs":["D:\\a"]}"#).unwrap();
+        assert!(old.sleep_background_tabs_on_start);
+
+        let mut s = old;
+        s.sleep_background_tabs_on_start = false;
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["sleepBackgroundTabsOnStart"], false);
+        let back: AppState = serde_json::from_value(json).unwrap();
+        assert!(!back.sleep_background_tabs_on_start);
     }
 }

@@ -7,9 +7,10 @@ use crate::provider_screen::canonical;
 use am_core::eventlog::EventKind;
 use am_core::layout::LEAD_ID;
 use am_core::limits::{
-    agy_group_for_model, parse_agy_usage_json, parse_claude_usage_json,
-    parse_opencode_go_usage_json, supports_usage_limits, LimitStatus, LimitWindowRecord,
-    LimitsFile, OpenCodeLimitsResult, ParsedUsage, STALE_SECS,
+    agy_group_for_model, codex_home, parse_agy_usage_json, parse_claude_usage_json,
+    parse_codex_rate_limits_json, parse_opencode_go_usage_json, read_codex_session_limits,
+    supports_usage_limits, LimitStatus, LimitWindowRecord, LimitsFile, OpenCodeLimitsResult,
+    ParsedUsage, STALE_SECS,
 };
 use am_core::queue::PauseKind;
 use am_core::registry::AgentState;
@@ -26,7 +27,12 @@ const AGY_ACTIVE_POLL_EVERY: Duration = Duration::from_secs(5 * 60);
 const AGY_TURN_END_COOLDOWN: Duration = Duration::from_secs(60);
 
 pub(crate) enum PollOutcome {
-    Ok { parsed: ParsedUsage, source: String },
+    Ok {
+        parsed: ParsedUsage,
+        source: String,
+        /// When the reading was taken, if not now (a session-log reading); ISO 8601.
+        checked_at: Option<String>,
+    },
     Status(LimitStatus, Option<String>),
     Error(String),
 }
@@ -214,6 +220,21 @@ impl Floor {
         }
     }
 
+    /// Called when a Codex agent finishes a turn: read the rate limits at most once a minute.
+    pub(crate) fn on_codex_turn_end(&mut self) {
+        if !self.cfg.poll_limits {
+            return;
+        }
+        let due = self
+            .limits
+            .last_poll_at
+            .get("codex")
+            .is_none_or(|t| t.elapsed() >= AGY_TURN_END_COOLDOWN);
+        if due {
+            self.refresh_limits("codex");
+        }
+    }
+
     /// Called when an OpenCode Go agent finishes a turn: poll `experimental.usage.limits` at
     /// most once a minute.
     pub(crate) fn on_opencode_go_turn_end(&mut self) {
@@ -282,13 +303,13 @@ impl Floor {
         if self.cfg.poll_limits {
             if !self.limits.startup_polled {
                 self.limits.startup_polled = true;
-                for p in ["claude", "antigravity", "opencode-go"] {
+                for p in ["claude", "antigravity", "codex", "opencode-go"] {
                     if self.has_non_archived_provider(p) {
                         self.refresh_limits(p);
                     }
                 }
             }
-            for p in ["antigravity", "opencode-go"] {
+            for p in ["antigravity", "codex", "opencode-go"] {
                 if self.has_active_provider(p) {
                     let due = self
                         .limits
@@ -300,7 +321,7 @@ impl Floor {
                     }
                 }
             }
-            for p in ["claude", "antigravity", "opencode-go"] {
+            for p in ["claude", "antigravity", "codex", "opencode-go"] {
                 if self.has_active_provider(p) {
                     let stale = self
                         .limits
@@ -338,7 +359,20 @@ impl Floor {
                 self.limits.refused.remove(&id);
                 continue;
             }
-            let rec = self.registry.get(&id).filter(|r| !r.archived).cloned();
+            if self.stops.is_stopping(&id) {
+                continue;
+            }
+            let rec = self
+                .registry
+                .get(&id)
+                .filter(|r| {
+                    let has_breaker_stop = self
+                        .rts
+                        .get(&id)
+                        .is_some_and(|rt| rt.queue.has_pause(PauseKind::BreakerStop));
+                    am_core::lifecycle::should_auto_start(r, has_breaker_stop)
+                })
+                .cloned();
             let alive = self.rts.get(&id).is_some_and(|r| r.alive());
             let Some(rec) = rec.filter(|_| !alive) else {
                 self.limits.refused.remove(&id);
@@ -483,11 +517,13 @@ impl Floor {
     /// Every 5 minutes wake the lead to check the agents' limits, but only while an agent is held
     /// by a usage limit. One message for all agents (not one per event).
     pub(crate) fn limit_check_tick(&mut self, at: Instant) {
-        // A lead that is held by a limit itself would only pile the checks up in its paused queue.
+        // A lead that is held by a limit itself would only pile the checks up in its paused queue,
+        // and a sleeping lead must not be woken by periodic limit-check notes (M23c).
         if self
             .rts
             .get(LEAD_ID)
             .is_some_and(|rt| rt.queue.has_pause(PauseKind::Limit))
+            || self.is_agent_sleeping(LEAD_ID)
         {
             return;
         }
@@ -624,13 +660,17 @@ impl Floor {
         let now = now_iso();
         let rec = self.limits.file.get_or_default(provider);
         match outcome {
-            PollOutcome::Ok { parsed, source } => {
+            PollOutcome::Ok {
+                parsed,
+                source,
+                checked_at,
+            } => {
                 rec.status = LimitStatus::Ok;
                 if parsed.plan.is_some() {
                     rec.plan = parsed.plan;
                 }
                 rec.windows = parsed.windows;
-                rec.checked_at = Some(now);
+                rec.checked_at = Some(checked_at.unwrap_or(now));
                 rec.source = Some(source.clone());
                 rec.error = None;
                 self.save_limits();
@@ -643,6 +683,13 @@ impl Floor {
             PollOutcome::Status(status, detail) => {
                 rec.status = status;
                 rec.checked_at = Some(now);
+                let detail = detail.map(|e| {
+                    if status == LimitStatus::NotApplicable {
+                        "no applicable usage allowance".into()
+                    } else {
+                        am_core::limits::sanitize_diag(&e)
+                    }
+                });
                 rec.error = detail.clone();
                 self.save_limits();
                 self.log(
@@ -656,6 +703,7 @@ impl Floor {
                 if rec.windows.is_empty() {
                     rec.status = LimitStatus::Error;
                 }
+                let err = am_core::limits::sanitize_diag(&err);
                 rec.error = Some(err.clone());
                 self.save_limits();
                 self.log(
@@ -922,6 +970,16 @@ fn run_usage_command(provider: &str, command: &str) -> PollOutcome {
         Ok(p) => p,
         Err(_) => return PollOutcome::Status(LimitStatus::NotInstalled, None),
     };
+    if provider == "codex" {
+        let home = codex_home();
+        return match codex_probe_args(&parts) {
+            Some(probe) => {
+                args.extend(probe);
+                run_codex_usage(&program, &args, POLL_TIMEOUT, home.as_deref())
+            }
+            None => codex_fallback(home.as_deref(), am_core::limits::DIAG_UNSUPPORTED),
+        };
+    }
     args.extend(parts);
     if provider == "opencode-go" {
         return run_opencode_go_usage(&program, &args);
@@ -946,7 +1004,7 @@ fn run_usage_command(provider: &str, command: &str) -> PollOutcome {
             return PollOutcome::Error("/usage poll timed out after 20s".into());
         }
         Ok(o) => o,
-        Err(e) => return PollOutcome::Error(format!("cannot spawn {program}: {e}")),
+        Err(e) => return PollOutcome::Error(am_core::limits::sanitize_diag(&e)),
     };
     let stdout = out.stdout.trim().to_owned();
     let stderr = out.stderr.trim().to_owned();
@@ -961,17 +1019,180 @@ fn run_usage_command(provider: &str, command: &str) -> PollOutcome {
         Ok(p) => PollOutcome::Ok {
             parsed: p,
             source: "/usage".into(),
+            checked_at: None,
         },
         Err(err) => {
             if combined_lower.contains("not logged in")
                 || combined_lower.contains("please sign in")
                 || combined_lower.contains("login required")
             {
-                PollOutcome::Status(LimitStatus::NotLoggedIn, Some(err))
+                PollOutcome::Status(
+                    LimitStatus::NotLoggedIn,
+                    Some(am_core::limits::sanitize_diag(&err)),
+                )
             } else {
-                PollOutcome::Error(err)
+                PollOutcome::Error(am_core::limits::sanitize_diag(&err))
             }
         }
+    }
+}
+
+/// The only requests the Codex poll ever sends. `account/rateLimits/read` is a read; no other
+/// method is sent, and a rate-limit reset credit is never used (only the user may do that).
+pub(crate) const CODEX_REQUESTS: [&str; 3] = [
+    r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"agent-monitor","title":"Agent Monitor","version":"0"}}}"#,
+    r#"{"jsonrpc":"2.0","method":"initialized"}"#,
+    r#"{"jsonrpc":"2.0","id":2,"method":"account/rateLimits/read"}"#,
+];
+
+#[derive(Debug)]
+pub(crate) enum CodexReadError {
+    NotLoggedIn(String),
+    Failed(String),
+}
+
+/// Accept only global options that do not select another subcommand.
+fn codex_probe_args(parts: &[String]) -> Option<Vec<String>> {
+    let mut iter = parts.iter();
+    let mut args = Vec::new();
+    while let Some(arg) = iter.next() {
+        let (flag, inline) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), false), |(k, _)| (k, true));
+        match flag {
+            "-c" | "--config" | "--profile" | "-p" | "--enable" | "--disable" => {
+                args.push(arg.clone());
+                if !inline {
+                    args.push(iter.next()?.clone());
+                }
+            }
+            _ => return None,
+        }
+    }
+    args.push("app-server".into());
+    Some(args)
+}
+
+/// Spawn `<program> <args>` (the Codex `app-server`), send `initialize`, `initialized` and
+/// `account/rateLimits/read`, read until the `id: 2` reply and return its JSON. The child (and
+/// its tree) is always killed. Hidden console, API-key env removed, `timeout` for the whole read.
+pub(crate) fn codex_app_server_read(
+    program: &str,
+    args: &[String],
+    timeout: Duration,
+) -> Result<serde_json::Value, CodexReadError> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    let fail = |s: String| CodexReadError::Failed(s);
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    crate::hide_console(&mut cmd);
+    for k in env_to_remove(false) {
+        cmd.env_remove(k);
+    }
+    let am_term::job::Gated { mut child, job } = am_term::job::spawn_gated(&mut cmd)
+        .map_err(|_| fail(am_core::limits::DIAG_START.into()))?;
+    let mut stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    let (tx, rx) = channel::<String>();
+    if let Some(out) = stdout {
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let result = (|| {
+        let w = stdin
+            .as_mut()
+            .ok_or_else(|| fail("no stdin on app-server".into()))?;
+        for line in CODEX_REQUESTS {
+            writeln!(w, "{line}").map_err(|e| fail(format!("write to app-server: {e}")))?;
+        }
+        w.flush()
+            .map_err(|e| fail(format!("write to app-server: {e}")))?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(fail(format!(
+                    "codex app-server poll timed out after {}s",
+                    timeout.as_secs().max(1)
+                )));
+            }
+            let line = rx.recv_timeout(left).map_err(|e| match e {
+                std::sync::mpsc::RecvTimeoutError::Timeout => fail(format!(
+                    "codex app-server poll timed out after {}s",
+                    timeout.as_secs().max(1)
+                )),
+                std::sync::mpsc::RecvTimeoutError::Disconnected => {
+                    fail("codex app-server closed before replying".into())
+                }
+            })?;
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+                continue;
+            };
+            if v.get("id").and_then(serde_json::Value::as_i64) != Some(2) {
+                continue;
+            }
+            if let Some(err) = v.get("error") {
+                let msg = err
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("error reply")
+                    .to_owned();
+                return Err(if am_core::limits::looks_signed_out(&msg) {
+                    CodexReadError::NotLoggedIn(am_core::limits::DIAG_NOT_SIGNED_IN.into())
+                } else {
+                    fail(am_core::limits::sanitize_diag(&msg))
+                });
+            }
+            return Ok(v);
+        }
+    })();
+    drop(stdin);
+    job.terminate();
+    let _ = child.wait(); // reaps the child; the exit status is not needed
+    drop(job);
+    result
+}
+
+/// Poll Codex's rate limits: live from `app-server`, else the newest session-log reading.
+pub(crate) fn run_codex_usage(
+    program: &str,
+    args: &[String],
+    timeout: Duration,
+    codex_home: Option<&std::path::Path>,
+) -> PollOutcome {
+    let live = codex_app_server_read(program, args, timeout)
+        .and_then(|v| parse_codex_rate_limits_json(&v).map_err(CodexReadError::Failed));
+    match live {
+        Ok(parsed) => PollOutcome::Ok {
+            parsed,
+            source: "app-server".into(),
+            checked_at: None,
+        },
+        Err(CodexReadError::NotLoggedIn(msg)) => {
+            PollOutcome::Status(LimitStatus::NotLoggedIn, Some(msg))
+        }
+        Err(CodexReadError::Failed(err)) => codex_fallback(codex_home, &err),
+    }
+}
+
+fn codex_fallback(home: Option<&std::path::Path>, err: &str) -> PollOutcome {
+    match home.and_then(read_codex_session_limits) {
+        Some((parsed, at)) => PollOutcome::Ok {
+            parsed,
+            source: "session-log".into(),
+            checked_at: Some(at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+        },
+        None => PollOutcome::Error(am_core::limits::sanitize_diag(err)),
     }
 }
 
@@ -1011,7 +1232,7 @@ fn run_opencode_go_usage(program: &str, base_args: &[String]) -> PollOutcome {
             PollOutcome::Error("experimental.usage.limits poll timed out after 20s".into())
         }
         Ok(o) => eval_opencode_go_output(&o.stdout, &o.stderr),
-        Err(e) => PollOutcome::Error(format!("cannot spawn {program}: {e}")),
+        Err(e) => PollOutcome::Error(am_core::limits::sanitize_diag(&e)),
     }
 }
 
@@ -1023,6 +1244,7 @@ pub(crate) fn eval_opencode_go_output(stdout: &str, stderr: &str) -> PollOutcome
         Ok(OpenCodeLimitsResult::Ok(parsed)) => PollOutcome::Ok {
             parsed,
             source: "/api/experimental/usage/limits".into(),
+            checked_at: None,
         },
         Ok(OpenCodeLimitsResult::NotLoggedIn) => PollOutcome::Status(
             LimitStatus::NotLoggedIn,
@@ -1038,9 +1260,12 @@ pub(crate) fn eval_opencode_go_output(stdout: &str, stderr: &str) -> PollOutcome
                 || combined_lower.contains("please sign in")
                 || combined_lower.contains("login required")
             {
-                PollOutcome::Status(LimitStatus::NotLoggedIn, Some(err))
+                PollOutcome::Status(
+                    LimitStatus::NotLoggedIn,
+                    Some(am_core::limits::sanitize_diag(&err)),
+                )
             } else {
-                PollOutcome::Error(err)
+                PollOutcome::Error(am_core::limits::sanitize_diag(&err))
             }
         }
     }
@@ -1076,7 +1301,7 @@ mod shared_state_tests {
     fn opencode_go_eval_maps_ok_not_logged_in_and_no_go_plan() {
         let sample = r#"{"location":{"directory":"C:\\Users\\Luthfi"},"data":{"workspace":{"id":"org_1","name":"Personal","usageURL":"https://opencode.ai/console/org_1/activity/overview"},"go":{"rolling":{"percent":13,"limited":false,"resetsAt":1795159327000},"weekly":{"percent":6,"limited":false,"resetsAt":1795392000000},"monthly":{"percent":3,"limited":false,"resetsAt":1797699337000}},"budgets":[]}}"#;
         match eval_opencode_go_output(sample, "") {
-            PollOutcome::Ok { parsed, source } => {
+            PollOutcome::Ok { parsed, source, .. } => {
                 assert_eq!(source, "/api/experimental/usage/limits");
                 assert_eq!(parsed.plan.as_deref(), Some("OpenCode Go (Personal)"));
                 assert_eq!(parsed.windows.len(), 3);
@@ -1097,5 +1322,217 @@ mod shared_state_tests {
             eval_opencode_go_output("", "ECONNREFUSED"),
             PollOutcome::Error(_)
         ));
+    }
+}
+
+#[cfg(all(test, windows))]
+mod codex_poll_tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("am-hfu-{name}-{}", std::process::id()));
+        // harmless: cleanup of a folder of ours
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn ps_args(script: &std::path::Path) -> (String, Vec<String>) {
+        (
+            "powershell".into(),
+            vec![
+                "-NoProfile".into(),
+                "-ExecutionPolicy".into(),
+                "Bypass".into(),
+                "-File".into(),
+                script.to_string_lossy().into_owned(),
+                "app-server".into(),
+            ],
+        )
+    }
+
+    const OK_SCRIPT: &str = r#"
+$log = Join-Path $PSScriptRoot 'requests.log'
+Set-Content -Path (Join-Path $PSScriptRoot 'pid.txt') -Value $PID
+while ($true) {
+  $l = [Console]::In.ReadLine()
+  if ($null -eq $l) { break }
+  Add-Content -Path $log -Value $l
+  if ($l -like '*"id":1,*') { [Console]::Out.WriteLine('{"id":1,"result":{"userAgent":"fake"}}'); [Console]::Out.Flush() }
+  if ($l -like '*account/rateLimits/read*') {
+    [Console]::Out.WriteLine('{"id":2,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":91,"windowDurationMins":300,"resetsAt":1797897831},"secondary":{"usedPercent":31,"windowDurationMins":10080,"resetsAt":1798464951},"planType":"plus"},"rateLimitResetCredits":[{"id":"c"}]}}')
+    [Console]::Out.Flush()
+    Start-Sleep -Seconds 60
+  }
+}
+"#;
+
+    fn pid_gone(pid: &str) -> bool {
+        for _ in 0..40 {
+            let out = Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+                .output()
+                .unwrap();
+            if !String::from_utf8_lossy(&out.stdout).contains(pid) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        false
+    }
+
+    #[test]
+    fn hfu3_fake_app_server_ok_sends_only_the_three_requests_and_leaves_no_process() {
+        let d = scratch("ok");
+        let script = d.join("fake.ps1");
+        std::fs::write(&script, OK_SCRIPT).unwrap();
+        let (prog, args) = ps_args(&script);
+        let out = run_codex_usage(&prog, &args, Duration::from_secs(20), None);
+        match out {
+            PollOutcome::Ok {
+                parsed,
+                source,
+                checked_at,
+            } => {
+                assert_eq!(source, "app-server");
+                assert!(checked_at.is_none());
+                assert_eq!(parsed.windows.len(), 2);
+                assert_eq!(parsed.windows[0].window, "5h");
+                assert_eq!(parsed.windows[0].used_pct, 91);
+                assert_eq!(parsed.windows[1].window, "weekly");
+            }
+            _ => panic!("expected Ok"),
+        }
+        // HFU-6: only initialize, initialized and account/rateLimits/read, nothing else.
+        let log = std::fs::read_to_string(d.join("requests.log")).unwrap();
+        let methods: Vec<String> = log
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter_map(|v| v.get("method").and_then(|m| m.as_str()).map(str::to_owned))
+            .collect();
+        assert_eq!(
+            methods,
+            vec!["initialize", "initialized", "account/rateLimits/read"]
+        );
+        assert!(!log.to_ascii_lowercase().contains("credit"));
+        let pid = std::fs::read_to_string(d.join("pid.txt")).unwrap();
+        assert!(pid_gone(pid.trim()), "fake app-server still running");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn hfu3_hung_app_server_times_out_then_falls_back_to_the_session_log() {
+        let d = scratch("hung");
+        let script = d.join("hung.ps1");
+        std::fs::write(
+            &script,
+            "Set-Content -Path (Join-Path $PSScriptRoot 'pid.txt') -Value $PID\nStart-Sleep -Seconds 120\n",
+        )
+        .unwrap();
+        let (prog, args) = ps_args(&script);
+        // no session logs: the timeout is the error
+        let home = d.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let t0 = Instant::now();
+        match run_codex_usage(&prog, &args, Duration::from_secs(3), Some(&home)) {
+            PollOutcome::Error(e) => assert!(e.contains("timed out"), "{e}"),
+            _ => panic!("expected a timeout error"),
+        }
+        assert!(t0.elapsed() < Duration::from_secs(15));
+        let pid = std::fs::read_to_string(d.join("pid.txt")).unwrap();
+        assert!(pid_gone(pid.trim()), "hung fake still running");
+        // with a session log: the fallback answers, with the line time
+        let day = home.join("sessions").join("2026").join("12").join("21");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(
+            day.join("rollout-x.jsonl"),
+            r#"{"timestamp":"2026-12-21T19:59:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":100,"window_minutes":300,"resets_at":1797897831},"secondary":{"used_percent":31,"window_minutes":10080,"resets_at":1798464951}}}}"#,
+        )
+        .unwrap();
+        match run_codex_usage(&prog, &args, Duration::from_secs(3), Some(&home)) {
+            PollOutcome::Ok {
+                parsed,
+                source,
+                checked_at,
+            } => {
+                assert_eq!(source, "session-log");
+                assert_eq!(checked_at.as_deref(), Some("2026-12-21T19:59:00Z"));
+                assert_eq!(parsed.windows[0].used_pct, 100);
+            }
+            _ => panic!("expected the session-log fallback"),
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn codex_wrapper_receives_only_the_probe_subcommand() {
+        let d = scratch("wrapper");
+        let script = d.join("probe.ps1");
+        std::fs::write(&script, OK_SCRIPT).unwrap();
+        let wrapper = d.join("codex-wrapper.cmd");
+        std::fs::write(
+            &wrapper,
+            r#"@echo off
+if not "%1"=="app-server" exit /b 1
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0probe.ps1" %*
+"#,
+        )
+        .unwrap();
+        let (program, mut args) = resolve_program(wrapper.to_str().unwrap()).unwrap();
+        args.extend(codex_probe_args(&[]).unwrap());
+        assert!(
+            matches!(run_codex_usage(&program, &args, Duration::from_secs(20), None),
+            PollOutcome::Ok { source, .. } if source == "app-server")
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn incompatible_codex_commands_cannot_start_a_turn() {
+        assert_eq!(
+            codex_probe_args(&["--profile".into(), "work".into()]).unwrap(),
+            ["--profile", "work", "app-server"]
+        );
+        assert!(codex_probe_args(&["exec".into(), "prompt".into()]).is_none());
+        assert!(codex_probe_args(&["--profile".into()]).is_none());
+    }
+
+    #[test]
+    fn rpc_diagnostic_does_not_leak_and_unrelated_login_words_allow_fallback() {
+        let d = scratch("rpc-diagnostic");
+        let script = d.join("error.ps1");
+        std::fs::write(&script, r#"while ($true) { $l = [Console]::In.ReadLine(); if ($null -eq $l) { break }
+if ($l -like '*account/rateLimits/read*') { [Console]::Out.WriteLine('{"id":2,"error":{"code":-32600,"message":"sentinel-credential-123 could not write log in directory"}}'); [Console]::Out.Flush() } }"#).unwrap();
+        let (prog, args) = ps_args(&script);
+        assert!(
+            matches!(run_codex_usage(&prog, &args, Duration::from_secs(20), None),
+            PollOutcome::Error(e) if e == am_core::limits::DIAG_FAILED)
+        );
+        let day = d.join("sessions").join("2026").join("12").join("21");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(day.join("rollout-x.jsonl"), r#"{"timestamp":"2026-12-21T19:59:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":100,"window_minutes":300,"resets_at":1797897831}}}}"#).unwrap();
+        assert!(
+            matches!(run_codex_usage(&prog, &args, Duration::from_secs(20), Some(&d)),
+            PollOutcome::Ok { source, .. } if source == "session-log")
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn hfu3_not_logged_in_reply_maps_to_not_logged_in() {
+        let d = scratch("auth");
+        let script = d.join("auth.ps1");
+        std::fs::write(
+            &script,
+            r#"while ($true) { $l = [Console]::In.ReadLine(); if ($null -eq $l) { break }
+if ($l -like '*account/rateLimits/read*') { [Console]::Out.WriteLine('{"id":2,"error":{"code":-32600,"message":"codex account authentication required to read rate limits"}}'); [Console]::Out.Flush(); Start-Sleep -Seconds 30 } }"#,
+        )
+        .unwrap();
+        let (prog, args) = ps_args(&script);
+        assert!(matches!(
+            run_codex_usage(&prog, &args, Duration::from_secs(20), None),
+            PollOutcome::Status(LimitStatus::NotLoggedIn, _)
+        ));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

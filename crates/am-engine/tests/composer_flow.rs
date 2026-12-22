@@ -24,6 +24,7 @@ fn send(r: &Rig, agent: &str, text: &str, atts: Vec<AttachmentRef>, delivery: De
         text: text.into(),
         attachments: atts,
         delivery,
+        prd_id: None,
     });
 }
 

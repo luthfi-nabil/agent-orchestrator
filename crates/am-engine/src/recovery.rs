@@ -86,6 +86,7 @@ impl RecoveryReport {
         add(n(4), "attachment copy removed", "attachment copies removed");
         add(n(5), "leftover file removed", "leftover files removed");
         add(n(2), "queued item recovered", "queued items recovered");
+        add(n(11), "handoff recovered", "handoffs recovered");
         if parts.is_empty() {
             return String::new();
         }
@@ -125,6 +126,7 @@ pub fn quarantine_corrupt(layout: &FloorLayout) -> RecoveryReport {
         (layout.registry(), None),
         (layout.usage(), None),
         (layout.chat_prompt_history(), None),
+        (layout.handoff_journal(), None),
     ];
     if let Ok(rd) = fs::read_dir(layout.agents()) {
         for e in rd.flatten() {
@@ -428,6 +430,65 @@ pub fn count_interrupted(layout: &FloorLayout, registry: &Registry) -> RecoveryR
                 Some(&p),
                 Some(&rec.id),
             );
+        }
+    }
+    r
+}
+
+/// Step 11 (M23d): finish or roll back an interrupted worker/temp handoff journal after
+/// `Registry::load` and before `sweep_orphan_copies` and `start_all`.
+pub fn recover_handoff(layout: &FloorLayout, registry: &mut Registry) -> RecoveryReport {
+    use am_core::handoff::{HandoffJournal, JournalStage};
+    let mut r = RecoveryReport::default();
+    let jp = layout.handoff_journal();
+    let mut journal = match HandoffJournal::load(layout) {
+        Ok(Some(j)) => j,
+        Ok(None) => return r,
+        Err(e) => {
+            tracing::warn!(code = "recovery.step", "cannot read handoff journal: {e}");
+            return r;
+        }
+    };
+    match journal.stage {
+        JournalStage::Stopping => {
+            if let Err(e) = HandoffJournal::remove(layout) {
+                tracing::warn!(
+                    code = "recovery.step",
+                    "cannot remove unstarted handoff journal: {e}"
+                );
+            } else {
+                r.push(
+                    11,
+                    format!(
+                        "discarded unstarted handoff journal from {} to {}",
+                        journal.source, journal.target
+                    ),
+                    Some(&jp),
+                    Some(&journal.source),
+                );
+            }
+        }
+        JournalStage::MovingFiles
+        | JournalStage::ReassigningBoard
+        | JournalStage::StartingTarget => {
+            if let Err(e) = crate::handoff::recover_worker_journal(layout, registry, &mut journal) {
+                tracing::warn!(
+                    code = "recovery.step",
+                    "cannot recover handoff journal from {} to {}: {e}",
+                    journal.source,
+                    journal.target
+                );
+            } else {
+                r.push(
+                    11,
+                    format!(
+                        "completed interrupted handoff from {} to {}",
+                        journal.source, journal.target
+                    ),
+                    Some(&jp),
+                    Some(&journal.target),
+                );
+            }
         }
     }
     r

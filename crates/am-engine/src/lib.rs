@@ -34,6 +34,7 @@ mod cancel;
 pub mod chat;
 mod chat_asks;
 mod clear;
+pub mod codex_models;
 pub mod composer;
 pub mod connections;
 pub mod engine;
@@ -43,6 +44,8 @@ mod fleet;
 pub mod floor;
 pub mod git;
 mod guard;
+mod handoff;
+mod handoff_brief;
 pub mod helper;
 pub mod hook;
 pub mod index;
@@ -62,6 +65,7 @@ mod meeting_files;
 mod meeting_notes;
 #[cfg(feature = "media")]
 mod meeting_pass;
+pub mod model_refresh;
 #[cfg(not(feature = "media"))]
 pub mod media {
     //! Built without the `media` feature: the handle is a unit and every meeting command is refused.
@@ -74,6 +78,9 @@ mod lead_model_tests;
 mod limits_tests;
 pub mod model_detect;
 pub mod opencode_models;
+mod prd;
+mod prd_asset;
+mod prd_template;
 mod prompt_history;
 pub mod protocol;
 pub mod provider;
@@ -93,7 +100,9 @@ mod secrets_file;
 mod session;
 pub mod single_instance;
 pub mod skip;
+mod sleep;
 mod spawner;
+mod stop;
 mod submit_proof;
 mod teardown;
 pub mod trust;
@@ -101,6 +110,7 @@ pub mod version;
 pub mod webhook_server;
 pub mod webhooks;
 mod workflow;
+mod workflow_review;
 
 pub use api::*;
 pub use engine::{Engine, EngineHandle, RestoredTab, TabInfo};

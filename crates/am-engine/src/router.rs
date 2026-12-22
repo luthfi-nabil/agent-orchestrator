@@ -331,6 +331,9 @@ impl Floor {
             draft.in_reply_to.as_deref(),
         );
         if is_temp_done {
+            for rcpt in &recipients {
+                self.reconcile_inbox(rcpt);
+            }
             self.teardown_delivery_finished(sender);
         }
     }

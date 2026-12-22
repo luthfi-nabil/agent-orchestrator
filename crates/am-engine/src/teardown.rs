@@ -654,6 +654,7 @@ mod tests {
             assignee: Some("lead".into()),
             priority: Some(1),
             deps: vec![],
+            prd: None,
         });
         assert_eq!(Board::load(&f.layout).unwrap().cards.len(), 1);
 
@@ -757,6 +758,7 @@ mod tests {
             assignee: Some("lead".into()),
             priority: Some(1),
             deps: vec![],
+            prd: None,
         });
         assert_eq!(Board::load(&f.layout).unwrap().cards.len(), 1);
         assert!(

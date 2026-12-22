@@ -134,8 +134,69 @@ pub fn view(app: &App) -> Element<'_, Message> {
             .into();
     };
 
-    let mut page = column![top_bar(app, ui), hline(&t)].height(Length::Fill);
+    let top = if ui.review_open
+        || ui.drift_preview.is_some()
+        || ui.drift_pending.is_some()
+        || ui.drift_resolving
+    {
+        container(bold("Workflow", TS_MD, t.text))
+            .padding(SP_3)
+            .into()
+    } else {
+        top_bar(app, ui)
+    };
+    let mut page = column![top, hline(&t)].height(Length::Fill);
 
+    page = page.push(
+        row![
+            btn_sm(
+                &t,
+                "Review with AI",
+                Btn::Default,
+                Some(Message::Workflow(WorkflowMsg::OpenReview))
+            ),
+            label(
+                if ui.is_dirty() && ui.target == Some(WorkflowTarget::SavedConfigMd) {
+                    "Unsaved master changes are ready for review"
+                } else if ui.status.master_changed {
+                    "Saved master changed - review recommended"
+                } else {
+                    "Review workflow rules"
+                },
+                TS_XS,
+                t.text_muted
+            ),
+        ]
+        .spacing(SP_2)
+        .padding(SP_2),
+    );
+    if ui.review_open {
+        return container(page.push(review_panel(app, ui)))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
+    }
+    if ui.drift_preview.is_some() || ui.drift_pending.is_some() || ui.drift_resolving {
+        return container(page.push(scrollable(drift_panel(&t, ui)).height(Length::Fill)))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
+    }
+    if !ui.status.drift.is_empty()
+        || ui.drift_preview.is_some()
+        || ui.drift_result.is_some()
+        || ui.drift_error.is_some()
+    {
+        page = page.push(drift_panel(&t, ui));
+    }
+    if ui.can_undo_rewrite() {
+        page = page.push(btn_sm(
+            &t,
+            "Undo suggested rewrite",
+            Btn::Default,
+            Some(Message::Workflow(WorkflowMsg::UndoRewrite)),
+        ));
+    }
     if let Some(conflict) = &ui.conflict {
         page = page.push(conflict_banner(&t, conflict));
     }
@@ -1653,4 +1714,606 @@ pub fn save_review_modal(app: &App) -> Element<'_, Message> {
     .height(Length::Fixed(h))
     .style(move |_| boxed(t.bg_surface, t.border_strong, R_LG))
     .into()
+}
+
+fn drift_panel<'a>(t: &Tokens, ui: &'a WorkflowUi) -> Element<'a, Message> {
+    use crate::workflow::WorkflowResolveAction as Action;
+    let mut panel = column![bold("Newer workflow files", TS_MD, t.warn)].spacing(SP_2);
+    for drift in &ui.status.drift {
+        panel = panel.push(btn_sm(
+            t,
+            format!(
+                "Compare {} ? {}",
+                drift.name,
+                drift
+                    .root
+                    .modified
+                    .map(|v| chrono::DateTime::<chrono::Local>::from(v)
+                        .format("%Y-%m-%d %H:%M:%S")
+                        .to_string())
+                    .unwrap_or_default()
+            ),
+            Btn::Default,
+            Some(Message::Workflow(WorkflowMsg::PreviewDrift(drift.clone()))),
+        ));
+    }
+    if let Some(p) = &ui.drift_preview {
+        panel = panel.push(label(
+            format!(
+                "savedconfig.md vs {} ? {} running agents",
+                p.drift.name, p.running_agents
+            ),
+            TS_SM,
+            t.text,
+        ));
+        panel = panel.push(label(
+            format!(
+                "Master EOL: {} ? Root EOL: {}",
+                if p.master_text.contains("\r\n") {
+                    "CRLF"
+                } else {
+                    "LF"
+                },
+                if p.root_text.contains("\r\n") {
+                    "CRLF"
+                } else {
+                    "LF"
+                }
+            ),
+            TS_XS,
+            t.text_muted,
+        ));
+        panel = panel.push(side_by_side(
+            t,
+            &crate::workflow::diff_from_core(p.hunks.clone()),
+        ));
+        for (action, title) in [
+            (Action::UseNew, "Use new file"),
+            (Action::Resync, "Keep old & re-sync selected file"),
+            (Action::Dismiss, "Keep old, leave selected file untouched"),
+        ] {
+            panel = panel.push(btn_sm(
+                t,
+                title,
+                if ui.drift_action == Some(action) {
+                    Btn::Selected
+                } else {
+                    Btn::Default
+                },
+                Some(Message::Workflow(WorkflowMsg::ChooseDriftAction(action))),
+            ));
+        }
+        if let Some(action) = ui.drift_action {
+            for revision in &p.expected {
+                let target = WorkflowTarget::from_core(revision.target);
+                if target == WorkflowTarget::SavedConfigMd
+                    || revision.target == p.drift.target
+                    || revision.hash.is_none()
+                    || (action != Action::UseNew
+                        && !ui.status.drift.iter().any(|d| d.root == *revision))
+                {
+                    continue;
+                }
+                if let Some(sibling) = ui.drift_siblings.iter().find(|s| s.drift.root == *revision)
+                {
+                    let selected = ui.drift_selected.contains(&revision.target);
+                    panel = panel.push(btn_sm(
+                        t,
+                        format!(
+                            "{} {}",
+                            if selected { "[x]" } else { "[ ]" },
+                            target.default_name()
+                        ),
+                        if selected {
+                            Btn::Selected
+                        } else {
+                            Btn::Default
+                        },
+                        Some(Message::Workflow(WorkflowMsg::ToggleDriftSibling(
+                            revision.target,
+                        ))),
+                    ));
+                    let new_text = if action == Action::UseNew {
+                        &p.root_text
+                    } else {
+                        &p.master_text
+                    };
+                    panel = panel.push(side_by_side(
+                        t,
+                        &doc_diff_hunks(&sibling.root_text, new_text, 3),
+                    ));
+                } else {
+                    panel = panel.push(btn_sm(
+                        t,
+                        format!("Preview sibling {}", target.default_name()),
+                        Btn::Default,
+                        ui.drift_pending.is_none().then(|| {
+                            Message::Workflow(WorkflowMsg::PreviewSibling(revision.clone()))
+                        }),
+                    ));
+                }
+            }
+            panel = panel.push(label(
+                format!("Confirm {:?} for {}", action, p.drift.name),
+                TS_SM,
+                t.warn,
+            ));
+            if ui.is_dirty() && action != Action::Dismiss {
+                panel = panel.push(label(
+                    "Unsaved edits must be saved or discarded before applying a resolution.",
+                    TS_SM,
+                    t.warn,
+                ));
+                panel = panel.push(
+                    row![
+                        btn_sm(
+                            t,
+                            "Save draft & refresh comparison",
+                            Btn::Default,
+                            ui.can_save()
+                                .then_some(Message::Workflow(WorkflowMsg::SaveDraftForDrift))
+                        ),
+                        btn_sm(
+                            t,
+                            "Discard draft & refresh files",
+                            Btn::Danger,
+                            Some(Message::Workflow(WorkflowMsg::DiscardDraftForDrift))
+                        )
+                    ]
+                    .spacing(SP_2),
+                );
+            }
+            panel = panel.push(btn_sm(
+                t,
+                "Confirm",
+                Btn::Primary,
+                (!ui.is_dirty() || action == Action::Dismiss)
+                    .then_some(())
+                    .filter(|_| ui.drift_pending.is_none())
+                    .map(|_| Message::Workflow(WorkflowMsg::ConfirmDrift)),
+            ));
+        }
+    }
+    if let Some(result) = &ui.drift_result {
+        if let Some(error) = &result.error {
+            panel = panel.push(label(error.clone(), TS_SM, t.warn));
+        }
+        for outcome in &result.outcomes {
+            panel = panel.push(label(
+                format!(
+                    "{:?}: {}",
+                    outcome.target,
+                    outcome.error.as_deref().unwrap_or("Done")
+                ),
+                TS_SM,
+                t.text,
+            ));
+        }
+        for drift in &result.remaining {
+            panel = panel.push(btn_sm(
+                t,
+                format!("Retry {}", drift.name),
+                Btn::Default,
+                Some(Message::Workflow(WorkflowMsg::PreviewDrift(drift.clone()))),
+            ));
+        }
+    }
+    if let Some(error) = &ui.drift_error {
+        panel = panel.push(label(error.clone(), TS_SM, t.warn));
+    }
+    if ui.drift_pending.is_some() || ui.drift_resolving {
+        panel = panel.push(label("Waiting for workflow result...", TS_SM, t.text_muted));
+    }
+    panel
+        .push(btn_sm(
+            t,
+            "Close comparison",
+            Btn::Ghost,
+            Some(Message::Workflow(WorkflowMsg::CloseDrift)),
+        ))
+        .into()
+}
+
+fn side_by_side<'a>(t: &Tokens, hunks: &[DiffHunk]) -> Element<'a, Message> {
+    let mut rows = column![].spacing(1);
+    for hunk in hunks {
+        rows = rows.push(mono(hunk.header.clone(), TS_XS, t.accent));
+        for line in &hunk.lines {
+            let left = line
+                .old_line
+                .map(|n| format!("{n:4} {}", line.text))
+                .unwrap_or_default();
+            let right = line
+                .new_line
+                .map(|n| format!("{n:4} {}", line.text))
+                .unwrap_or_default();
+            rows = rows.push(
+                row![
+                    container(mono(
+                        left,
+                        TS_XS,
+                        if line.kind == DiffKind::Removed {
+                            t.danger
+                        } else {
+                            t.text_muted
+                        }
+                    ))
+                    .width(Length::FillPortion(1)),
+                    container(mono(
+                        right,
+                        TS_XS,
+                        if line.kind == DiffKind::Added {
+                            t.ok
+                        } else {
+                            t.text_muted
+                        }
+                    ))
+                    .width(Length::FillPortion(1))
+                ]
+                .spacing(SP_2),
+            );
+        }
+    }
+    rows.into()
+}
+
+/// Review output is untrusted. Reuse Markdown parsing while drawing only inert text.
+fn inert_review_report<'a>(t: &Tokens, markdown: &str) -> Element<'a, Message> {
+    use crate::screens::md::Block;
+    let plain = |runs: Vec<crate::screens::md::Inline>| -> String {
+        runs.into_iter().map(|run| run.text).collect()
+    };
+    let mut content = column![].spacing(SP_2);
+    for block in crate::screens::md::parse(markdown) {
+        let element: Element<'a, Message> = match block {
+            Block::Heading(_, text) => bold(text, TS_MD, t.text).into(),
+            Block::Para(runs) | Block::Quote(runs) => label(plain(runs), TS_SM, t.text).into(),
+            Block::Bullet(runs) => label(format!("• {}", plain(runs)), TS_SM, t.text).into(),
+            Block::Numbered(number, runs) => {
+                label(format!("{number} {}", plain(runs)), TS_SM, t.text).into()
+            }
+            Block::Code(text) => mono(text, TS_SM, t.text).into(),
+        };
+        content = content.push(element);
+    }
+    content.into()
+}
+fn review_panel<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
+    let t = app.t;
+    use crate::workflow::WorkflowReviewTarget as Target;
+    let available = app.backend.workflow_review_available();
+    let mut panel = column![bold("Review with AI", TS_MD, t.text),
+        label("Selected workflow text may be sent through the selected subscription CLI. Isolation must be verified before launch.", TS_SM, t.text_muted),
+        label(ui.target.map(WorkflowTarget::default_name).unwrap_or("Open a workflow file first"), TS_SM, t.text),
+    ].spacing(SP_2).padding(SP_3);
+    if !available {
+        panel = panel.push(bold("Review unavailable: no provider has verified deny-by-default subscription isolation on this host.", TS_SM, t.warn));
+    }
+    let mut targets = row![].spacing(SP_2);
+    for file in &ui.status.files {
+        if file.target == WorkflowTarget::GeminiMd {
+            continue;
+        }
+        let target = Target::File(file.target.to_core());
+        targets = targets.push(btn_sm(
+            &t,
+            file.name.clone(),
+            if ui.review_target == Some(target) {
+                Btn::Selected
+            } else {
+                Btn::Default
+            },
+            ui.review_file_pending
+                .is_none()
+                .then_some(Message::Workflow(WorkflowMsg::SelectReviewFile(
+                    file.target,
+                ))),
+        ));
+    }
+    if ui.is_dirty() && ui.target == Some(WorkflowTarget::SavedConfigMd) {
+        targets = targets.push(btn_sm(
+            &t,
+            "Unsaved master diff",
+            if ui.review_target == Some(Target::Draft) {
+                Btn::Selected
+            } else {
+                Btn::Default
+            },
+            Some(Message::Workflow(WorkflowMsg::SelectReviewTarget(
+                Target::Draft,
+            ))),
+        ));
+    }
+    if let Some(preview) = &ui.drift_preview {
+        let target = Target::Drift(preview.drift.target);
+        targets = targets.push(btn_sm(
+            &t,
+            "Current drift diff",
+            if ui.review_target == Some(target) {
+                Btn::Selected
+            } else {
+                Btn::Default
+            },
+            Some(Message::Workflow(WorkflowMsg::SelectReviewTarget(target))),
+        ));
+    }
+    panel = panel.push(targets.wrap());
+    panel = panel.push(label("Local input preview", TS_SM, t.text_muted));
+    if ui.review_target == Some(Target::File(WorkflowTarget::SavedConfigMd.to_core())) {
+        if let (Some(base), Some(file)) = (&ui.previous_master_text, &ui.review_file) {
+            panel = panel.push(label(
+                "Previous master comparison (full file selected for review)",
+                TS_XS,
+                t.text_muted,
+            ));
+            panel = panel.push(side_by_side(&t, &doc_diff_hunks(base, &file.text, 3)));
+        } else {
+            panel = panel.push(label(
+                "Full-file review; no previous master baseline available",
+                TS_XS,
+                t.text_muted,
+            ));
+        }
+    }
+    match ui.review_target {
+        Some(Target::Draft) => {
+            panel = panel.push(side_by_side(
+                &t,
+                &doc_diff_hunks(
+                    &ui.raw_text,
+                    &ui.doc.as_ref().map(doc_render).unwrap_or_default(),
+                    3,
+                ),
+            ))
+        }
+        Some(Target::Drift(_)) => {
+            if let Some(p) = &ui.drift_preview {
+                panel = panel.push(side_by_side(
+                    &t,
+                    &doc_diff_hunks(&p.master_text, &p.root_text, 3),
+                ));
+            }
+        }
+        _ => {
+            panel = panel.push(
+                scrollable(mono(
+                    ui.review_file
+                        .as_ref()
+                        .map(|f| f.text.clone())
+                        .unwrap_or_default(),
+                    TS_SM,
+                    t.text,
+                ))
+                .height(150),
+            )
+        }
+    }
+    if let Some(text) = ui.review_outbound_text() {
+        panel = panel.push(label("Exact outbound input", TS_SM, t.text_muted));
+        panel = panel.push(scrollable(mono(text, TS_SM, t.text)).height(150));
+    } else if ui.review_input().is_some() {
+        panel = panel.push(label("Review input exceeds the size limit", TS_SM, t.warn));
+    }
+    if ui.review_target.is_some() && ui.review_file_pending.is_none() && ui.review_input().is_none()
+    {
+        panel = panel.push(label("Selected source changed or its current revision is unavailable. Select it again after refreshing the workflow.", TS_SM, t.warn));
+    }
+    if let Some(error) = &ui.review_input_error {
+        panel = panel.push(label(error.clone(), TS_SM, t.warn));
+    }
+    if ui.review_file_pending.is_some() {
+        panel = panel.push(label(
+            "Loading selected workflow file...",
+            TS_SM,
+            t.text_muted,
+        ));
+    }
+    panel = panel.push(reach_strip(&t, &ui.status.summary.reach));
+    for p in &app.providers {
+        let provider = p.cfg.provider;
+        panel = panel.push(label(
+            format!("{} ? {}", provider.id(), p.login.label()),
+            TS_SM,
+            t.text,
+        ));
+        if let Some(limit) = app
+            .floor
+            .as_ref()
+            .and_then(|f| f.guard.limits.iter().find(|l| l.provider == provider))
+        {
+            if limit.stale() {
+                panel = panel.push(label("Usage reading is stale", TS_XS, t.warn));
+            }
+            if limit.windows.is_empty() {
+                panel = panel.push(label("Usage unknown", TS_XS, t.text_muted));
+            }
+            for window in &limit.windows {
+                panel = panel.push(label(
+                    format!(
+                        "{} {}% used{}",
+                        window.short_name(),
+                        window.used_pct,
+                        if window.used_pct >= 90 {
+                            " ? quota warning"
+                        } else {
+                            ""
+                        }
+                    ),
+                    TS_XS,
+                    if window.used_pct >= 90 {
+                        t.warn
+                    } else {
+                        t.text_muted
+                    },
+                ));
+            }
+        } else {
+            panel = panel.push(label("Usage unknown", TS_XS, t.text_muted));
+        }
+        let default_model = crate::handoff::default_model_for(provider, &app.providers);
+        let mut choices = row![].spacing(SP_1);
+        for model in &crate::handoff::models_for_provider(provider, &app.providers) {
+            let selected = ui
+                .review_choice
+                .as_ref()
+                .is_some_and(|(pr, m)| *pr == provider && m == model);
+            choices = choices.push(btn_sm(
+                &t,
+                if model == &default_model {
+                    format!("{model} (default)")
+                } else {
+                    model.clone()
+                },
+                if selected {
+                    Btn::Selected
+                } else {
+                    Btn::Default
+                },
+                crate::workflow::reviewer_valid(provider, model, &app.providers).then(|| {
+                    Message::Workflow(WorkflowMsg::SelectReviewer(provider, model.clone()))
+                }),
+            ));
+        }
+        panel = panel.push(choices.wrap());
+    }
+    if let Some(event) = &ui.review_event {
+        panel = panel.push(label(format!("{:?}", event.phase), TS_SM, t.text));
+        if let Some(reason) = &event.reason {
+            panel = panel.push(label(reason.clone(), TS_SM, t.warn));
+        }
+
+        if matches!(
+            event.phase,
+            crate::workflow::WorkflowReviewPhase::Preparing
+                | crate::workflow::WorkflowReviewPhase::Running
+        ) {
+            panel = panel.push(btn_sm(
+                &t,
+                "Cancel review",
+                Btn::Default,
+                Some(Message::Workflow(WorkflowMsg::CancelReview)),
+            ));
+        }
+    }
+    if let Some(report) = &ui.review_report {
+        panel = panel.push(bold(
+            format!(
+                "Last successful review ? {} ? {} ? {}",
+                report.provider, report.model, report.time
+            ),
+            TS_SM,
+            t.text,
+        ));
+        panel = panel.push(label(
+            "Reports can quote private workflow text.",
+            TS_XS,
+            t.text_muted,
+        ));
+        panel = panel.push(inert_review_report(&t, &report.markdown));
+        if let Target::Drift(root) = report.target {
+            panel = panel.push(label(
+                "Select rewrite destination opened in the editor",
+                TS_SM,
+                t.text,
+            ));
+            for target in [
+                WorkflowTarget::SavedConfigMd,
+                WorkflowTarget::from_core(root),
+            ] {
+                panel = panel.push(btn_sm(
+                    &t,
+                    target.default_name(),
+                    if ui.review_rewrite_destination == Some(target) {
+                        Btn::Selected
+                    } else {
+                        Btn::Default
+                    },
+                    (ui.target == Some(target)).then_some(Message::Workflow(
+                        WorkflowMsg::SelectRewriteDestination(target),
+                    )),
+                ));
+            }
+        }
+        if !ui.review_matches_editor(report) {
+            panel = panel.push(label(
+                "Result is stale or targets a different editor file.",
+                TS_SM,
+                t.warn,
+            ));
+        }
+        if crate::workflow::extract_rewrite(&report.markdown).is_none() {
+            panel = panel.push(label(
+                "No single valid workflow rewrite was returned.",
+                TS_SM,
+                t.text_muted,
+            ));
+        }
+        if let Some(rewrite) = ui.suggested_rewrite() {
+            panel = panel.push(btn_sm(
+                &t,
+                "Apply suggested rewrite to draft",
+                Btn::Default,
+                Some(Message::Workflow(WorkflowMsg::PreviewRewrite)),
+            ));
+            if ui.review_rewrite_open {
+                panel = panel.push(label("Confirm replacing the current editor draft. Changes are saved only via Review and save.", TS_SM, t.warn));
+                panel = panel.push(side_by_side(
+                    &t,
+                    &doc_diff_hunks(
+                        &ui.doc.as_ref().map(doc_render).unwrap_or_default(),
+                        &rewrite,
+                        3,
+                    ),
+                ));
+                panel = panel.push(btn_sm(
+                    &t,
+                    "Confirm rewrite",
+                    Btn::Primary,
+                    ui.review_rewrite_pending
+                        .is_none()
+                        .then_some(Message::Workflow(WorkflowMsg::ConfirmRewrite)),
+                ));
+            }
+        }
+    } else {
+        panel = panel.push(label("No saved review report", TS_SM, t.text_muted));
+    }
+    let valid_choice = ui.review_choice.as_ref().is_some_and(|(provider, model)| {
+        crate::workflow::reviewer_valid(*provider, model, &app.providers)
+    });
+    if let Some((provider, model)) = &ui.review_choice {
+        if !valid_choice {
+            panel = panel.push(label(
+                format!(
+                    "Selected model {} / {} is unavailable; choose a current logged-in model.",
+                    provider.id(),
+                    model
+                ),
+                TS_SM,
+                t.warn,
+            ));
+        }
+    }
+    panel = panel.push(
+        row![
+            btn_sm(
+                &t,
+                "Send for review",
+                Btn::Primary,
+                (available
+                    && valid_choice
+                    && ui.review_outbound_text().is_some()
+                    && ui.review_run.is_none())
+                .then_some(Message::Workflow(WorkflowMsg::StartReview))
+            ),
+            btn_sm(
+                &t,
+                "Close",
+                Btn::Ghost,
+                Some(Message::Workflow(WorkflowMsg::CloseReview))
+            )
+        ]
+        .spacing(SP_2),
+    );
+    scrollable(panel).height(Length::Fill).into()
 }

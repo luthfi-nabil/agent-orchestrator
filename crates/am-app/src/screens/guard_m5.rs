@@ -29,6 +29,9 @@ pub enum GuardField {
 #[derive(Debug, Default)]
 pub struct GuardUi {
     pub drafts: HashMap<GuardField, String>,
+    /// M23c: custom auto-sleep minutes input active & current draft.
+    pub sleep_custom: bool,
+    pub sleep_custom_draft: String,
 }
 
 /// "2 000 000", "400k", "2.5M", "80_000" → tokens. `None` when it is not a positive number.
@@ -399,18 +402,37 @@ pub fn banner<'a>(app: &'a App) -> Option<Element<'a, Message>> {
         Some(Message::Nav(Screen::Ask)),
     ));
 
+    let mut text_col = column![
+        row![bold(head, TS_SM, t.text), label(sub, TS_XS, t.text_muted)]
+            .spacing(SP_2)
+            .align_y(Alignment::Center)
+    ]
+    .spacing(SP_1)
+    .width(Length::Fill);
+
+    if is_limit && g.lead_limit_fallback == LeadLimitFallback::Automatic {
+        if let Some(status) = &g.lead_fallback_status {
+            text_col = text_col.push(
+                row![
+                    label(format!("⚠ {status}"), TS_XS, t.warn),
+                    btn_sm(
+                        &t,
+                        "Edit workflow file →",
+                        Btn::Ghost,
+                        Some(Message::Nav(Screen::Workflow)),
+                    ),
+                ]
+                .spacing(SP_2)
+                .align_y(Alignment::Center),
+            );
+        }
+    }
+
     Some(
         container(
-            row![
-                label(icon, TS_MD, border),
-                row![bold(head, TS_SM, t.text), label(sub, TS_XS, t.text_muted)]
-                    .spacing(SP_2)
-                    .align_y(Alignment::Center)
-                    .width(Length::Fill),
-                opts,
-            ]
-            .spacing(SP_3)
-            .align_y(Alignment::Center),
+            row![label(icon, TS_MD, border), text_col, opts]
+                .spacing(SP_3)
+                .align_y(Alignment::Center),
         )
         .padding(Padding::from([SP_2, SP_4]))
         .width(Length::Fill)

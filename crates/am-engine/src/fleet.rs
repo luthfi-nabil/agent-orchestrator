@@ -4,6 +4,7 @@
 use crate::floor::{now_iso, Floor};
 use am_core::budget::reports_counted_tokens;
 use am_core::fleet::{FleetAgent, FleetAgentLimit, FleetBudget, FleetLimitEntry, FleetSnapshot};
+use am_core::lifecycle::{derive_stop_reason, StopReason};
 use am_core::limits::{agy_group_for_model, LimitStatus};
 use am_core::queue::PauseKind;
 use am_core::registry::AgentState;
@@ -63,9 +64,30 @@ impl Floor {
                             .collect()
                     })
                     .unwrap_or_default();
+                let has_breaker_stop =
+                    rt.is_some_and(|r| r.queue.has_pause(PauseKind::BreakerStop));
+                let limit_refused = self.limits.refused.contains_key(&rec.id);
+                let not_logged_in = rt.is_some_and(|r| r.not_logged_in.is_some());
+                let has_start_error = rt.is_some_and(|r| r.start_error.is_some());
+                let stop_reason = derive_stop_reason(
+                    rec,
+                    running,
+                    self.sessions_booted || self.sleep.deferred_awake.contains(&rec.id),
+                    has_breaker_stop,
+                    limit_refused,
+                    not_logged_in,
+                    has_start_error,
+                );
                 let state = if rec.archived {
                     "archived"
-                } else if rt.is_some_and(|r| r.queue.has_pause(PauseKind::BreakerStop)) {
+                } else if matches!(stop_reason, Some(StopReason::HandedOff)) {
+                    "handed-off"
+                } else if matches!(
+                    stop_reason,
+                    Some(StopReason::Sleeping | StopReason::BackgroundDeferred)
+                ) {
+                    "sleeping"
+                } else if has_breaker_stop {
                     "stopped"
                 } else if rt.is_some_and(|r| r.queue.is_paused()) {
                     "paused"
@@ -123,6 +145,9 @@ impl Floor {
                     model_source: model_source.name().to_owned(),
                     is_temp: rec.is_temp,
                     state,
+                    stop_reason,
+                    sleep_at: rec.sleep_at.clone(),
+                    handed_off_to: rec.handed_off_to.clone(),
                     pause_reasons,
                     breaker_level: self.breaker.level(&rec.id),
                     context_pct: rt

@@ -34,6 +34,39 @@ impl App {
             }
             Message::BoardFilter(s) => self.board_ui.text = s,
             Message::BoardShowDone => self.board_ui.show_all_done = !self.board_ui.show_all_done,
+            Message::BoardPrdFilter(f) => {
+                self.board_ui.prd_filter = f;
+            }
+            Message::BoardViewMode(m) => {
+                self.board_ui.view_mode = m;
+            }
+            Message::BoardToggleStrip => {
+                self.board_ui.strip_open = !self.board_ui.strip_open;
+            }
+            Message::BoardToggleArchivedPrds => {
+                self.board_ui.show_archived_prds = !self.board_ui.show_archived_prds;
+            }
+            Message::BoardTogglePrdGroup(key) => {
+                if !self.board_ui.collapsed_prd_groups.remove(&key) {
+                    self.board_ui.collapsed_prd_groups.insert(key);
+                }
+            }
+            Message::BoardPrd { card, prd } => {
+                self.send(crate::cmd::board_edit_with_prd(
+                    card,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(prd),
+                ));
+            }
+            Message::NewCardOpenForPrd(prd) => {
+                let mut state = NewCardState::new();
+                state.prd = prd;
+                self.modal = Some(Modal::NewCard(Box::new(state)));
+                self.term_focused = false;
+            }
             Message::BoardAssignee { card, who } => {
                 let assignee = (who != screens::board::UNASSIGNED).then_some(who);
                 self.send(crate::cmd::board_edit(
@@ -71,7 +104,14 @@ impl App {
                 }
             }
             Message::NewCardOpen => {
-                self.modal = Some(Modal::NewCard(Box::new(NewCardState::new())));
+                let mut state = NewCardState::new();
+                if let Some(floor) = self.floor.as_ref() {
+                    let f = screens::board::effective_prd_filter(&self.board_ui, &floor.prds.items);
+                    if !f.is_empty() && f != screens::board::UNLINKED_PRD {
+                        state.prd = Some(f.to_owned());
+                    }
+                }
+                self.modal = Some(Modal::NewCard(Box::new(state)));
                 self.term_focused = false;
             }
             Message::NewCard(m) => self.update_new_card(m),
@@ -99,6 +139,9 @@ impl App {
                 }
             }
             Message::PlanSource(b) => self.plan_ui.source = b,
+            Message::PlanDevelopWithLead(id) => {
+                return self.update_prd(crate::prd::PrdMsg::DevelopWithLead(id));
+            }
             Message::AskOpen { card, index } => {
                 self.ask_ui.selected = Some((card, index));
                 self.screen = Screen::Ask;

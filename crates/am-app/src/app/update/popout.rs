@@ -146,6 +146,67 @@ impl App {
                     self.toggle_queue_pause_in(floor, agent);
                 }
             }
+            Message::PopWakeAgent(id) => {
+                if let Some(floor) = self.popout.as_ref().map(|p| p.floor) {
+                    self.wake_agent_in(floor, id);
+                }
+            }
+            Message::PopSleepAgent(id) => {
+                if let Some(floor) = self.popout.as_ref().map(|p| p.floor) {
+                    self.sleep_agent_in(floor, id, false);
+                }
+            }
+            Message::PopOpenHandoffLead => {
+                if let Some(floor) = self.popout.as_ref().map(|p| p.floor) {
+                    self.open_handoff_lead_in(floor);
+                }
+            }
+            Message::PopOpenHandoffWorker(id) => {
+                if let Some(floor) = self.popout.as_ref().map(|p| p.floor) {
+                    self.open_handoff_worker_in(floor, id);
+                }
+            }
+            Message::PopStartHandedOffAsk(id) => {
+                if let Some(floor) = self.popout.as_ref().map(|p| p.floor) {
+                    self.open_start_handed_off_in(floor, id);
+                }
+            }
+            Message::PopOpenDetail(id) => {
+                if let Some(floor) = self.popout.as_ref().map(|p| p.floor) {
+                    if let Some(win) = self
+                        .moved_windows
+                        .iter()
+                        .find(|(_, mw)| mw.floor == floor)
+                        .map(|(&w, _)| w)
+                    {
+                        let task = self
+                            .update_moved_win(win, crate::moved_win::FloorWinMsg::SelectAgent(id));
+                        return Task::batch([task, iced::window::gain_focus(win)]);
+                    }
+                    if self.active_floor_id() != Some(floor) {
+                        if let Some(idx) = self.tabs.iter().position(|t| t.id == Some(floor)) {
+                            self.activate(idx);
+                        }
+                    }
+                    self.select(Some(id.clone()));
+                    self.detail_tab = DetailTab::Terminal;
+                    self.screen = Screen::Detail(id);
+                    self.term_focused = false;
+                    if let Some(main) = self.main_win {
+                        return iced::window::gain_focus(main);
+                    }
+                }
+            }
+            Message::PopOpenProviders => {
+                if self.screen != Screen::Providers {
+                    self.prov_ui.skip_note = false;
+                }
+                self.screen = Screen::Providers;
+                self.term_focused = false;
+                if let Some(main) = self.main_win {
+                    return iced::window::gain_focus(main);
+                }
+            }
             _ => {}
         }
         Task::none()

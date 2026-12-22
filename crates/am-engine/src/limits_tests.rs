@@ -996,3 +996,184 @@ fn done_temp_suppresses_new_limit_pause_and_resume_unannounced_notes() {
     r.f.enforce_limits_at(t0(), r.at(3700));
     assert_eq!(r.count("paused by usage limit"), 1);
 }
+
+#[test]
+fn limit_check_tick_skips_while_lead_is_sleeping_until_lead_wakes() {
+    let mut r = rig();
+    r.reading(100, Some(iso(t0() + CDuration::hours(5))));
+    r.f.enforce_limits_at(t0(), r.at(1));
+    assert!(r.paused());
+
+    // Mark lead asleep: 5-minute limit check must NOT wake lead or queue a note while asleep.
+    r.f.registry
+        .get_mut(am_core::layout::LEAD_ID)
+        .unwrap()
+        .sleeping = true;
+    r.f.limit_check_tick(r.at(300));
+    r.f.limit_check_tick(r.at(600));
+    assert_eq!(r.count("Limit check"), 0);
+
+    // Once lead wakes, subsequent 5-minute checks resume sending to lead.
+    r.f.registry
+        .get_mut(am_core::layout::LEAD_ID)
+        .unwrap()
+        .sleeping = false;
+    r.f.limit_check_tick(r.at(900));
+    assert_eq!(r.count("Limit check"), 1);
+}
+
+// ---- HFU-5 (HF-Codex-Usage): a Codex agent is held by the same limit enforcement ----
+
+fn codex_agent(r: &mut Rig) -> String {
+    let cwd = r.f.registry.get(&r.ann).unwrap().cwd.clone();
+    let layout = FloorLayout::new(&cwd);
+    r.f.registry
+        .add(
+            &layout,
+            NewAgent {
+                name: "Cody".into(),
+                cwd,
+                provider: "codex".into(),
+                model: "gpt-x".into(),
+                role: "worker".into(),
+                goal: "work".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+}
+
+fn codex_reading(r: &mut Rig, five_h: u8, weekly: u8, resets: Option<String>) {
+    let rec = r.f.limits.file.get_or_default("codex");
+    rec.status = LimitStatus::Ok;
+    rec.windows = vec![
+        LimitWindowRecord {
+            group: None,
+            window: "5h".into(),
+            used_pct: five_h,
+            resets_at: resets.clone(),
+        },
+        LimitWindowRecord {
+            group: None,
+            window: "weekly".into(),
+            used_pct: weekly,
+            resets_at: resets,
+        },
+    ];
+}
+
+fn paused_id(r: &Rig, id: &str) -> bool {
+    r.f.rts
+        .get(id)
+        .is_some_and(|rt| rt.queue.has_pause(PauseKind::Limit))
+}
+
+#[test]
+fn hfu5_codex_agent_at_or_over_90_pct_is_paused_and_start_refused_below_is_not() {
+    let mut r = rig();
+    let cody = codex_agent(&mut r);
+    // 89% 5h: nothing held
+    codex_reading(&mut r, 89, 31, Some(iso(t0() + CDuration::hours(2))));
+    r.f.enforce_limits_at(t0(), r.at(0));
+    assert!(!paused_id(&r, &cody));
+    let rec = r.f.registry.get(&cody).unwrap().clone();
+    assert!(r.f.start_blocked_by_limit(&rec, t0()).is_none());
+    // 90% 5h: the codex agent is paused, the claude agent (no claude reading) is not
+    codex_reading(&mut r, 90, 31, Some(iso(t0() + CDuration::hours(2))));
+    r.f.enforce_limits_at(t0(), r.at(1));
+    assert!(paused_id(&r, &cody), "codex agent must be paused at 90%");
+    assert!(!r.paused(), "claude agent must not follow codex");
+    let why =
+        r.f.start_blocked_by_limit(&rec, t0())
+            .expect("start refused");
+    assert!(why.starts_with("limit reached (codex)"), "{why}");
+    // weekly window alone at 95% also holds it
+    codex_reading(&mut r, 10, 95, Some(iso(t0() + CDuration::hours(2))));
+    r.f.enforce_limits_at(t0(), r.at(2));
+    assert!(paused_id(&r, &cody));
+    assert!(r.f.start_blocked_by_limit(&rec, t0()).is_some());
+    // a reading dropping below 90% releases it
+    codex_reading(&mut r, 20, 30, Some(iso(t0() + CDuration::hours(2))));
+    r.f.enforce_limits_at(t0(), r.at(3));
+    assert!(!paused_id(&r, &cody));
+    assert!(r.f.start_blocked_by_limit(&rec, t0()).is_none());
+}
+
+#[test]
+fn hfu5_codex_window_past_its_reset_counts_as_reset() {
+    let mut r = rig();
+    let cody = codex_agent(&mut r);
+    codex_reading(&mut r, 100, 31, Some(iso(t0() - CDuration::minutes(1))));
+    r.f.enforce_limits_at(t0(), r.at(0));
+    assert!(
+        !paused_id(&r, &cody),
+        "an expired window is stale and never pauses"
+    );
+    let rec = r.f.registry.get(&cody).unwrap().clone();
+    assert!(r.f.start_blocked_by_limit(&rec, t0()).is_none());
+}
+
+/// HFU-4 live (run by hand: `cargo test -p am-engine --lib hfu4_live -- --ignored --nocapture`).
+/// Uses the real installed codex CLI: only initialize, initialized, account/rateLimits/read.
+#[test]
+#[ignore]
+fn hfu4_live_codex_poll_reaches_fleet_json() {
+    let mut r = rig();
+    let _ = codex_agent(&mut r);
+    r.f.refresh_limits("codex");
+    let t0 = Instant::now();
+    while r
+        .f
+        .limits
+        .file
+        .providers
+        .get("codex")
+        .is_none_or(|p| p.status == LimitStatus::NoReading)
+        && t0.elapsed() < Duration::from_secs(40)
+    {
+        std::thread::sleep(Duration::from_millis(200));
+        r.f.tick_limits_at(Utc::now(), Instant::now());
+    }
+    let snap = r.f.build_fleet_snapshot();
+    let json = serde_json::to_string_pretty(&snap.limits).unwrap();
+    println!("FLEET_LIMITS {json}");
+    let codex: Vec<_> = snap
+        .limits
+        .iter()
+        .filter(|l| l.provider == "codex")
+        .collect();
+    assert!(codex
+        .iter()
+        .any(|l| l.window.as_deref() == Some("5h") && l.resets_at.is_some()));
+    assert!(codex
+        .iter()
+        .any(|l| l.window.as_deref() == Some("weekly") && l.resets_at.is_some()));
+    println!(
+        "SOURCE {:?}",
+        r.f.limits
+            .file
+            .providers
+            .get("codex")
+            .and_then(|p| p.source.clone())
+    );
+    // fleet.json on disk
+    r.f.flush_fleet(true);
+    let fp = r.f.layout.fleet();
+    println!("FLEET_FILE {} exists={}", fp.display(), fp.exists());
+    if let Ok(t) = std::fs::read_to_string(&fp) {
+        let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+        println!(
+            "FLEET_JSON_CODEX {}",
+            serde_json::to_string(
+                &v["limits"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|l| l["provider"] == "codex")
+                    .collect::<Vec<_>>()
+            )
+            .unwrap()
+        );
+    }
+}

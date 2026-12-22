@@ -70,7 +70,13 @@ pub fn view<'a>(app: &'a App, id: &'a str) -> Element<'a, Message> {
             &t,
             "Restart",
             Btn::Default,
-            (!archived).then(|| Message::Restart(a.id.clone())),
+            (!archived).then(|| {
+                if a.is_handed_off() {
+                    Message::StartHandedOffAsk(a.id.clone())
+                } else {
+                    Message::Restart(a.id.clone())
+                }
+            }),
         ))
         .push(btn(
             &t,
@@ -80,8 +86,64 @@ pub fn view<'a>(app: &'a App, id: &'a str) -> Element<'a, Message> {
             } else {
                 Btn::Default
             },
-            (!archived).then(|| Message::StartFresh(a.id.clone())),
+            (!archived).then(|| {
+                if a.is_handed_off() {
+                    Message::StartHandedOffAsk(a.id.clone())
+                } else {
+                    Message::StartFresh(a.id.clone())
+                }
+            }),
         ));
+    if a.is_handed_off() {
+        if let Some(tid) = &a.handed_off_to {
+            actions = actions.push(btn(
+                &t,
+                format!("Open {tid} →"),
+                Btn::Primary,
+                Some(Message::OpenDetail(tid.clone())),
+            ));
+        }
+        actions = actions.push(btn(
+            &t,
+            "▶ Start…",
+            Btn::Default,
+            Some(Message::StartHandedOffAsk(a.id.clone())),
+        ));
+    } else if a.is_sleeping() || a.is_stopped_permanent() {
+        let lbl = if a.wake_failed.is_some() {
+            "▶ Retry start"
+        } else {
+            "▶ Start"
+        };
+        actions = actions.push(btn(
+            &t,
+            lbl,
+            Btn::Primary,
+            Some(Message::WakeAgent(a.id.clone())),
+        ));
+    } else if a.can_sleep_manual() {
+        actions = actions.push(btn(
+            &t,
+            "☽ Sleep",
+            Btn::Default,
+            Some(Message::SleepAgent(a.id.clone())),
+        ));
+    }
+    if a.can_handoff_lead() {
+        actions = actions.push(btn(
+            &t,
+            "↗ Continue on another model",
+            Btn::Default,
+            Some(Message::OpenHandoffLead),
+        ));
+    } else if a.can_handoff_worker() {
+        actions = actions.push(btn(
+            &t,
+            "↗ Hand off job",
+            Btn::Default,
+            Some(Message::OpenHandoffWorker(a.id.clone())),
+        ));
+    }
     match (a.kind, archived) {
         (_, true) => {
             actions = actions.push(btn(
@@ -120,6 +182,26 @@ pub fn view<'a>(app: &'a App, id: &'a str) -> Element<'a, Message> {
     let mut title = row![h1(&t, ellipsize(&a.name, 40)), floor::status_badge(&t, a)]
         .spacing(SP_2)
         .align_y(Alignment::Center);
+    if a.is_handed_off() {
+        if let Some(tid) = &a.handed_off_to {
+            title = title.push(label("to", TS_SM, t.text_muted)).push(
+                button(label(tid.clone(), TS_SM, t.accent).font(MONO_BOLD))
+                    .padding(0)
+                    .style(move |_, _| button::Style {
+                        text_color: t.accent,
+                        ..Default::default()
+                    })
+                    .on_press(Message::OpenDetail(tid.clone())),
+            );
+        }
+    } else if let Some(sub) = a.sleep_sub_label() {
+        if a.is_sleeping() {
+            title = title.push(label(sub, TS_SM, t.text_faint));
+        }
+    }
+    if let Some(from) = &a.handed_off_from {
+        title = title.push(tag(format!("from {from}"), t.state_handoff));
+    }
     if let Some(b) = super::skip::skip_badge(app, a) {
         title = title.push(b);
     }
@@ -347,4 +429,103 @@ fn launch_line(a: &AgentInfo) -> String {
         ),
         p => format!("{} --model {}", p.default_command(), a.model),
     }
+}
+
+/// Confirmation modal before manually sleeping a non-resumable agent (`M23c`).
+pub fn sleep_confirm_dialog<'a>(
+    app: &'a App,
+    floor: FloorId,
+    agent: &str,
+    provider: &str,
+) -> Element<'a, Message> {
+    let name = app
+        .agent_in_floor(floor, agent)
+        .map_or_else(|| agent.to_string(), |a| a.name.clone());
+    let prov_name = Provider::from_id(provider).name().to_string();
+    sleep_confirm_dialog_with(
+        app.t,
+        &name,
+        &prov_name,
+        Message::CloseModal,
+        Message::SleepConfirmGo,
+    )
+}
+
+pub fn sleep_confirm_dialog_with<'a>(
+    t: Tokens,
+    agent_name: &str,
+    provider_name: &str,
+    on_cancel: Message,
+    on_confirm: Message,
+) -> Element<'a, Message> {
+    let lost_box = container(
+        column![
+            bold("LOST ON SLEEP", TS_XS, t.warn),
+            label(
+                "• CLI chat history for the current session",
+                TS_SM,
+                t.text_muted
+            ),
+            label(
+                "• Next wake starts a fresh CLI session",
+                TS_SM,
+                t.text_muted
+            ),
+        ]
+        .spacing(SP_1),
+    )
+    .padding(SP_3)
+    .width(Length::FillPortion(1))
+    .style(move |_| boxed(t.state_paused_weak, t.warn, R_MD));
+
+    let kept_box = container(
+        column![
+            bold("KEPT INTACT", TS_XS, t.ok),
+            label("• memory.md & handoff.md", TS_SM, t.text_muted),
+            label("• queue.json (queued prompts)", TS_SM, t.text_muted),
+            label("• inbox/ messages & attachments", TS_SM, t.text_muted),
+            label("• Assigned tasks.json cards", TS_SM, t.text_muted),
+        ]
+        .spacing(SP_1),
+    )
+    .padding(SP_3)
+    .width(Length::FillPortion(1))
+    .style(move |_| boxed(t.bg_surface, t.state_active, R_MD));
+
+    let body = column![
+        callout(
+            &t,
+            CalloutKind::Warn,
+            "⚠",
+            label(
+                format!(
+                    "{provider_name} does not support resuming a CLI conversation by session ID. Putting {agent_name} to sleep ends its current CLI chat history."
+                ),
+                TS_SM,
+                t.text,
+            ),
+        ),
+        row![lost_box, kept_box].spacing(SP_3),
+    ]
+    .spacing(SP_3);
+
+    let foot = row![
+        label(
+            "Permanent workers wake on Start or any new work.",
+            TS_XS,
+            t.text_faint,
+        ),
+        grow(),
+        btn(&t, "Cancel", Btn::Default, Some(on_cancel)),
+        btn(&t, "☽ Sleep anyway", Btn::Primary, Some(on_confirm)),
+    ]
+    .spacing(SP_2)
+    .align_y(Alignment::Center);
+
+    crate::screens::tabs::dialog_frame(
+        &t,
+        &format!("Put {agent_name} to sleep?"),
+        body.into(),
+        foot.into(),
+    )
 }

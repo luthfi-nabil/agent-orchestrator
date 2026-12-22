@@ -419,6 +419,7 @@ impl Floor {
     pub(crate) fn board_create(&mut self, new: NewCard) {
         let prefix = self.settings.key_prefix.clone();
         let mut next = self.settings.next_ticket;
+        let prd_log = new.prd.as_deref().and_then(am_core::prd::normalize_prd_id);
         let r = with_board(&self.layout, |b| {
             let key = b.create(&prefix, &mut next, new)?;
             Ok((key, true))
@@ -433,7 +434,7 @@ impl Floor {
                 self.log(
                     EventKind::Board,
                     None,
-                    json!({ "created": key, "by": USER_SENDER }),
+                    json!({ "created": key, "by": USER_SENDER, "prd": prd_log }),
                 );
             }
             Err(e) => self.fault(
@@ -463,17 +464,23 @@ impl Floor {
     }
 
     pub(crate) fn board_edit(&mut self, card: &str, patch: CardPatch) {
+        let prd_patched = patch.prd.is_some();
+        let prd_log = patch
+            .prd
+            .as_ref()
+            .map(|p| p.as_deref().and_then(am_core::prd::normalize_prd_id));
         if let Err(e) = with_board(&self.layout, |b| {
             b.edit(card, patch)?;
             Ok(((), true))
         }) {
             self.fault("board.card_edit", None, format!("cannot edit {card}: {e}"));
         } else {
-            self.log(
-                EventKind::Board,
-                None,
-                json!({ "card": card, "edited": true, "by": USER_SENDER }),
-            );
+            let data = if prd_patched {
+                json!({ "card": card, "edited": true, "by": USER_SENDER, "prd": prd_log.flatten() })
+            } else {
+                json!({ "card": card, "edited": true, "by": USER_SENDER })
+            };
+            self.log(EventKind::Board, None, data);
         }
         self.board.last_raw = None;
         self.scan_tasks();
@@ -635,6 +642,8 @@ impl Floor {
                     Some(&to),
                     json!({ "card": card, "index": index, "message": msg.id }),
                 );
+                self.reconcile_inbox(&to);
+                self.try_wake_for_work(&to, "ask-answer", true);
                 sent
             }
             Err(e) => {

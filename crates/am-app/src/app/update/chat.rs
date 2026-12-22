@@ -254,11 +254,43 @@ impl App {
     ) {
         let tk = self.tab_key();
         let Some(fid) = self.chat_fid() else { return };
+        let prd_res: Result<Option<String>, &'static str> = if reply.is_some() {
+            Ok(None)
+        } else {
+            let prds = self.floor_snapshot_by_id(fid).map(|f| &f.prds);
+            let pref = prds.map(|p| p.pref_for("chat")).unwrap_or_default();
+            if pref.mode == crate::prd::PromptInjectMode::PrdDev {
+                match pref
+                    .prd_id
+                    .as_deref()
+                    .and_then(|id| prds.and_then(|p| p.find(id)))
+                {
+                    Some(s) if s.status.is_targetable() && !s.file_missing => {
+                        Ok(Some(s.id.clone()))
+                    }
+                    Some(_) => {
+                        Err("Target PRD is archived/done or missing — switch PRD or use Normal.")
+                    }
+                    None => {
+                        Err("No active or draft PRD selected — create one or switch to Normal.")
+                    }
+                }
+            } else {
+                Ok(None)
+            }
+        };
         let d = self
             .composer
             .drafts
             .entry((tk, key.to_string()))
             .or_default();
+        let prd_id = match prd_res {
+            Ok(p) => p,
+            Err(why) => {
+                d.notice = Some(Notice::new(NoticeKind::Refused, why));
+                return;
+            }
+        };
         let text = d.text_trimmed();
         let atts = d.attachments();
         d.notice = None;
@@ -266,7 +298,9 @@ impl App {
             files: atts.iter().filter(|a| a.kind != AttKind::Folder).count(),
         });
         self.chat_ui.floor(fid).sending = Some(key.to_string());
-        self.chat_cmd(crate::cmd::chat_post(to, text, &atts, reply, chosen));
+        self.chat_cmd(crate::cmd::chat_post_with_prd(
+            to, text, &atts, reply, chosen, prd_id,
+        ));
     }
 
     pub(crate) fn update_chat(&mut self, m: ChatMsg) -> Task<Message> {

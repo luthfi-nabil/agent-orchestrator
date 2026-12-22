@@ -76,9 +76,7 @@ impl Runner for SystemRunner {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
-        for k in crate::provider::inherited_env_to_remove() {
-            cmd.env_remove(k);
-        }
+        crate::provider::strip_provider_env(&mut cmd);
         crate::hide_console(&mut cmd);
         // The login check runs in a Job Object with bounded pipe reads (M9-2, M2-R6): a `.cmd`
         // shim's grandchild that keeps the pipe open cannot hang the check or outlive a kill.
@@ -101,29 +99,12 @@ impl Runner for SystemRunner {
     }
 }
 
-fn looks_signed_out(text: &str) -> bool {
-    let t = text.to_ascii_lowercase();
-    [
-        "not logged in",
-        "not signed in",
-        "please log in",
-        "please sign in",
-        "login required",
-        "unauthenticated",
-        "not authenticated",
-    ]
-    .iter()
-    .any(|m| t.contains(m))
-}
+use am_core::limits::looks_signed_out;
 
+/// What a check that did not succeed shows and saves: a fixed category, never a word of the CLI's
+/// own output, which may carry a credential anywhere in it (review v0.2.1 M4).
 fn first_line(s: &str) -> String {
-    s.lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("")
-        .chars()
-        .take(160)
-        .collect()
+    am_core::limits::sanitize_diag(s)
 }
 
 /// Evaluate a [`LoginSpec`] with the provider's launch `command`.
@@ -270,6 +251,21 @@ mod tests {
     }
 
     #[test]
+    fn probe_failure_never_returns_stderr_credentials() {
+        let (command, args): (&str, &[&str]) = if cfg!(windows) {
+            (
+                "cmd",
+                &["/C", "echo sentinel-secret-abc123 1>&2 & exit /b 1"],
+            )
+        } else {
+            ("sh", &["-c", "echo sentinel-secret-abc123 >&2; exit 1"])
+        };
+        let error =
+            run_stdout_result(command, args, std::time::Duration::from_secs(5)).unwrap_err();
+        assert_eq!(error, am_core::limits::DIAG_FAILED);
+    }
+
+    #[test]
     fn exit_zero() {
         let s = LoginSpec::ExitZero(&["models"]);
         assert_eq!(
@@ -277,7 +273,10 @@ mod tests {
             LoginState::LoggedIn
         );
         let bad = check_spec(s, "agy", &fake(1, "\nError: please sign in\n"));
-        assert_eq!(bad, LoginState::NotLoggedIn("Error: please sign in".into()));
+        assert_eq!(
+            bad,
+            LoginState::NotLoggedIn(am_core::limits::DIAG_NOT_SIGNED_IN.into())
+        );
         assert!(bad.blocks_start());
         // exit 0 but text says signed out
         assert!(check_spec(s, "agy", &fake(0, "You are not logged in")).blocks_start());
@@ -422,9 +421,9 @@ pub(crate) fn run_captured(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     crate::hide_console(&mut c);
-    let mut child = c.spawn().map_err(|e| e.to_string())?;
-    am_term::job::assign_app(child.id());
-    let job = am_term::job::SessionJob::for_pid(child.id());
+    crate::provider::strip_provider_env(&mut c);
+    let am_term::job::Gated { mut child, job } = am_term::job::spawn_gated(&mut c)
+        .map_err(|e| first_line(&format!("could not start: {e}")))?;
     let reader = |pipe: Option<Box<dyn Read + Send>>| {
         let (tx, rx) = channel::<Vec<u8>>();
         std::thread::spawn(move || {
@@ -455,21 +454,19 @@ pub(crate) fn run_captured(
             Ok(Some(s)) => break Some(s),
             Ok(None) if start.elapsed() >= timeout => {
                 timed_out = true;
-                match &job {
-                    Some(j) => {
-                        j.terminate();
-                    }
-                    None => {
-                        let _ = child.kill(); // already gone is fine
-                    }
-                }
+                job.terminate();
                 break child.wait().ok();
             }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
-            Err(e) => return Err(e.to_string()),
+            Err(e) => {
+                job.terminate();
+                let _ = child.wait();
+                return Err(first_line(&e.to_string()));
+            }
         }
     };
     // The tree ends with the job; a pipe held by a stray grandchild is not waited for.
+    job.terminate();
     drop(job);
     let grace = std::time::Duration::from_secs(2);
     let stdout = out_rx.recv_timeout(grace).unwrap_or_default();
@@ -535,19 +532,36 @@ pub(crate) fn run_stdout(
     args: &[&str],
     timeout: std::time::Duration,
 ) -> Option<String> {
+    run_stdout_result(command, args, timeout).ok()
+}
+
+/// Like [`run_stdout`], but returns a bounded diagnostic category for failures (HFM-4, M4).
+pub(crate) fn run_stdout_result(
+    command: &str,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Result<String, String> {
     let mut parts = crate::provider::split_command(command);
     if parts.is_empty() {
-        return None;
+        return Err("the command is empty".into());
     }
-    let (program, mut pre) = resolve_program(&parts.remove(0)).ok()?;
+    let first = parts.remove(0);
+    let (program, mut pre) =
+        resolve_program(&first).map_err(|_| am_core::limits::DIAG_NOT_FOUND.to_owned())?;
     pre.extend(parts);
     let mut c = std::process::Command::new(program);
     c.args(pre).args(args);
     for k in crate::provider::env_to_remove(false) {
         c.env_remove(k);
     }
-    let out = run_captured(c, timeout).ok()?;
-    (out.ok && !out.timed_out).then_some(out.stdout)
+    let out = run_captured(c, timeout)?;
+    if out.timed_out {
+        return Err(format!("timed out after {}s", timeout.as_secs()));
+    }
+    if !out.ok {
+        return Err(first_line(&out.stderr));
+    }
+    Ok(out.stdout)
 }
 
 /// OpenCode `auth list` prints one line per stored credential, e.g. `OpenCode Console  Personal  stored`
@@ -600,13 +614,13 @@ pub fn check_install_login(
     let exe = command.split_whitespace().next().unwrap_or("");
     let Some(found) = find_on_path(exe) else {
         r.state = InstallLogin::NotInstalled;
-        r.detail = format!("{exe} was not found on PATH.");
+        r.detail = am_core::limits::DIAG_NOT_FOUND.to_owned();
         return r;
     };
     r.path = Some(found.display().to_string());
     r.version = run_shell(&format!("{command} --version"))
         .filter(|(ok, _)| *ok)
-        .map(|(_, v)| v);
+        .map(|(_, v)| am_core::limits::redact_display(&v, 160));
     if !with_login {
         r.state = InstallLogin::Unverified;
         return r;
@@ -619,19 +633,19 @@ pub fn check_install_login(
     match run_shell(login_command) {
         Some((true, text)) if output_unrecognised && opencode_has_credential(&text) => {
             r.state = InstallLogin::LoggedIn;
-            r.detail = format!("exit 0 · {text}");
+            r.detail = "login check succeeded".into();
         }
-        Some((true, text)) if output_unrecognised => {
+        Some((true, _)) if output_unrecognised => {
             r.state = InstallLogin::Unverified;
-            r.detail = format!("exit 0 · output not recognised · {text}");
+            r.detail = "login output not recognised".into();
         }
-        Some((true, text)) => {
+        Some((true, _)) => {
             r.state = InstallLogin::LoggedIn;
-            r.detail = format!("exit 0 · {text}");
+            r.detail = "login check succeeded".into();
         }
         Some((false, text)) => {
             r.state = InstallLogin::NotLoggedIn;
-            r.detail = format!("check failed · {text}");
+            r.detail = first_line(&text);
         }
         None => {
             r.state = InstallLogin::Unverified;
@@ -655,7 +669,7 @@ pub fn tool_checks() -> Vec<ToolCheck> {
     let version = |prog: &str| -> Option<String> {
         run_shell(&format!("{prog} --version"))
             .filter(|(ok, _)| *ok)
-            .map(|(_, v)| v)
+            .map(|(_, v)| am_core::limits::redact_display(&v, 160))
     };
     let claude = version("claude");
     let git = version("git");

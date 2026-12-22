@@ -77,6 +77,8 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
         .max()
         .unwrap_or_default();
     let checking = app.providers.iter().any(|p| p.login_running);
+    let refreshing = app.providers.iter().any(|p| p.models_refresh.running);
+    let can_refresh_any = app.providers.iter().any(|p| p.can_refresh_models());
 
     // ---- overview table
     let th = |s: &'static str| label(s, TS_XS, t.text_faint).font(UI_BOLD);
@@ -178,6 +180,17 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
                         },
                         Btn::Default,
                         (!checking).then_some(Message::Prov(ProviderCmd::CheckAll)),
+                    ),
+                    btn_sm(
+                        &t,
+                        if refreshing {
+                            "↻ Refreshing models…"
+                        } else {
+                            "↻ Refresh all models"
+                        },
+                        Btn::Default,
+                        (can_refresh_any && !refreshing)
+                            .then_some(Message::Prov(ProviderCmd::RefreshAllModels)),
                     ),
                 ]
                 .spacing(SP_3)
@@ -304,6 +317,8 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
     )
     .placeholder(if cfg.default_model.is_empty() {
         "Select model".to_string()
+    } else if info.default_not_in_list() {
+        format!("{} (not in latest list)", cfg.default_model)
     } else {
         cfg.default_model.clone()
     })
@@ -312,6 +327,38 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
     .width(Length::Fill)
     .style(move |_, s| pick_style(&t, s))
     .menu_style(move |_| menu_style(&t));
+
+    // HF-Model-Refresh: the button under the model list and the faint result line.
+    let can_refresh = info.can_refresh_models();
+    let refreshing_now = info.models_refresh.running;
+    let refresh_note = if !can_refresh {
+        ModelsRefresh::BUILT_IN_NOTE.to_string()
+    } else if refreshing_now {
+        "Refreshing…".to_string()
+    } else {
+        info.models_refresh.note.clone()
+    };
+    let refresh_note_color = if info.models_refresh.failed {
+        t.danger
+    } else {
+        t.text_faint
+    };
+    let refresh_row = row![
+        btn_sm(
+            &t,
+            if refreshing_now {
+                "↻ Refreshing…"
+            } else {
+                "↻ Refresh models"
+            },
+            Btn::Default,
+            (can_refresh && !refreshing_now)
+                .then_some(Message::Prov(ProviderCmd::RefreshModels(cfg.provider))),
+        ),
+        label(refresh_note, TS_XS, refresh_note_color),
+    ]
+    .spacing(SP_2)
+    .align_y(Alignment::Center);
 
     let mut env = row![].spacing(SP_1);
     for v in STRIPPED_ENV {
@@ -353,7 +400,12 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
                 app.prov_ui.skip_env_err.as_deref(),
             ),
         ),
-        field(&t, "Default model", None, model_pick.into()),
+        field(
+            &t,
+            "Default model",
+            None,
+            column![model_pick, refresh_row].spacing(SP_1).into()
+        ),
         field(&t,
             "Model arguments",
             Some(faint(

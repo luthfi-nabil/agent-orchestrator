@@ -141,6 +141,8 @@ impl Floor {
                 self.on_agy_turn_end();
             } else if pkey == "opencode-go" {
                 self.on_opencode_go_turn_end();
+            } else if pkey == "codex" {
+                self.on_codex_turn_end();
             }
         }
     }
@@ -266,6 +268,9 @@ impl Floor {
             GuardCommand::BannerAnswer(idx) => {
                 self.handle_orch_banner_answer(idx, true);
             }
+            GuardCommand::LeadLimitFallback(mode) => {
+                self.set_lead_limit_fallback(mode);
+            }
         }
         self.sync_orch_banner();
         self.emit_guard(false);
@@ -356,6 +361,7 @@ impl Floor {
                     "Resume until the window clears".into(),
                     "Raise the limit".into(),
                     "Keep paused".into(),
+                    "Continue on another model…".into(),
                 ],
             ),
             PauseKind::Limit => (
@@ -363,6 +369,7 @@ impl Floor {
                 vec![
                     "Resume until the window clears".into(),
                     "Keep paused".into(),
+                    "Continue on another model…".into(),
                 ],
             ),
             PauseKind::Constrain => (
@@ -371,7 +378,11 @@ impl Floor {
             ),
             PauseKind::BreakerStop => (
                 detail.unwrap_or_else(|| "stopped by circuit breaker".into()),
-                vec!["Restart".into(), "Keep stopped".into()],
+                vec![
+                    "Restart".into(),
+                    "Keep stopped".into(),
+                    "Continue on another model…".into(),
+                ],
             ),
             _ => return,
         };
@@ -461,11 +472,25 @@ impl Floor {
         self.scan_board();
     }
 
+    pub(crate) fn is_orch_banner_handoff_option(kind: PauseKind, option_idx: usize) -> bool {
+        matches!(
+            (kind, option_idx),
+            (PauseKind::Limit, 2) | (PauseKind::BreakerStop, 2) | (PauseKind::Budget, 3)
+        )
+    }
+
     /// Execute the user's answer to the orchestrator guardrail banner / Ask card.
     pub(crate) fn handle_orch_banner_answer(&mut self, option_idx: usize, record_on_card: bool) {
         let Some((kind, _)) = self.strongest_lead_guard_pause() else {
             return;
         };
+        if Self::is_orch_banner_handoff_option(kind, option_idx) {
+            // Keep the guardrail pause and Ask card open until a model switch actually succeeds.
+            self.emit(EngineEvent::Handoff(
+                crate::api::HandoffEvent::OpenLeadModal,
+            ));
+            return;
+        }
         let label = self
             .orch_banner
             .as_ref()
@@ -507,7 +532,22 @@ impl Floor {
             (PauseKind::BreakerStop, 0) => {
                 self.pause_remove(LEAD_ID, PauseKind::BreakerStop);
                 self.reset_breaker(LEAD_ID);
-                self.start_session(LEAD_ID, None);
+                if self.stops.is_stopping(LEAD_ID) {
+                    self.stop_session_async(
+                        LEAD_ID,
+                        crate::stop::AfterStop::StartSession {
+                            boot: None,
+                            forget_session: false,
+                            apply_lead_defaults: false,
+                            clear_breaker_and_budget: false,
+                            clear_session_missing: false,
+                            mark_clear_brief_wait: false,
+                            spawn_log_event: None,
+                        },
+                    );
+                } else {
+                    self.start_session(LEAD_ID, None);
+                }
             }
             _ => {
                 // "Keep paused" / "Keep constrained" / "Keep stopped"
@@ -626,10 +666,14 @@ impl Floor {
             rules: self.breaker.rules,
             trips: self.breaker.trips.clone(),
             banner: self.orch_banner.clone(),
+            lead_limit_fallback: self.settings.lead_limit_fallback,
+            lead_backup_models: self.read_lead_backup_models(),
+            lead_fallback_status: self.handoffs.lead_fallback_status.clone(),
         }
     }
 
     pub(crate) fn emit_guard(&mut self, force: bool) {
+        self.refresh_lead_backup_models_cache();
         let v = self.guard_view();
         if force || self.last_guard.as_ref() != Some(&v) {
             self.last_guard = Some(v.clone());

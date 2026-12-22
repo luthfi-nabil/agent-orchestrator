@@ -97,9 +97,46 @@ impl FloorLayout {
     pub fn settings(&self) -> PathBuf {
         self.floor().join("settings.json")
     }
+    /// Crash-safe journal for an in-flight worker/temp handoff (`<project>\.agentmonitor\handoff-journal.json`, M23d).
+    pub fn handoff_journal(&self) -> PathBuf {
+        self.floor().join("handoff-journal.json")
+    }
     /// Master workflow configuration saved by the app (`<project>\.agentmonitor\savedconfig.md`).
     pub fn saved_config_md(&self) -> PathBuf {
         self.floor().join("savedconfig.md")
+    }
+    pub fn workflow_drift(&self) -> PathBuf {
+        self.floor().join("workflow-drift.json")
+    }
+    pub fn workflow_review(&self) -> PathBuf {
+        self.floor().join("workflow-review.json")
+    }
+    /// PRDs directory (`<project>\.agentmonitor\prds`, M25).
+    pub fn prds_dir(&self) -> PathBuf {
+        self.floor().join("prds")
+    }
+    /// PRD index & per-target composer preferences (`<project>\.agentmonitor\prds\index.json`, M25).
+    pub fn prd_index(&self) -> PathBuf {
+        self.prds_dir().join("index.json")
+    }
+    pub fn prd_asset_cleanup_marker(&self) -> PathBuf {
+        self.prds_dir().join("asset-cleanup.json")
+    }
+    pub fn prd_duplicate_marker(&self) -> PathBuf {
+        self.prds_dir().join("duplicate-recovery.json")
+    }
+    pub fn prd_assets_dir(&self) -> PathBuf {
+        self.prds_dir().join("assets")
+    }
+    pub fn prd_asset_dir(&self, id: &str) -> PathBuf {
+        self.prd_assets_dir().join(id)
+    }
+    pub fn prd_asset_manifest(&self, id: &str) -> PathBuf {
+        self.prd_asset_dir(id).join("manifest.json")
+    }
+    /// PRD Markdown file (`<project>\.agentmonitor\prds\{id}.md`, M25).
+    pub fn prd_file(&self, id: &str) -> PathBuf {
+        self.prds_dir().join(format!("{id}.md"))
     }
     pub fn spawn_requests(&self) -> PathBuf {
         self.floor().join("spawn-requests")
@@ -254,6 +291,18 @@ impl AgentLayout {
     /// Long start brief, read by the agent when the launch line cannot carry it.
     pub fn brief(&self) -> PathBuf {
         self.dir.join("brief.md")
+    }
+    /// Continuation brief written during orchestrator handoff (`agents/<id>/handoff-brief.md`, M23d).
+    pub fn handoff_brief(&self) -> PathBuf {
+        self.dir.join("handoff-brief.md")
+    }
+    /// Continuation brief written during worker/temp handoff (`agents/<target>/handoff-from-<source>.md`, M23d).
+    pub fn handoff_from_brief(&self, source: &str) -> PathBuf {
+        self.dir.join(format!("handoff-from-{source}.md"))
+    }
+    /// Temp worktree metadata file (`agents/<id>/worktree.json`).
+    pub fn worktree_json(&self) -> PathBuf {
+        self.dir.join("worktree.json")
     }
     /// Copies of attachments sent to this agent (milestone 6): `attachments\<owner id>\<name>`.
     pub fn attachments(&self) -> PathBuf {

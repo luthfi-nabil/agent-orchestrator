@@ -99,6 +99,7 @@ pub fn update_agent(s: &AgentSpec) -> EngineCommand {
     }
 }
 
+#[cfg(test)]
 pub fn board_create(
     title: String,
     status: CardStatus,
@@ -106,12 +107,24 @@ pub fn board_create(
     priority: Option<u8>,
     deps: Vec<String>,
 ) -> EngineCommand {
+    board_create_with_prd(title, status, assignee, priority, deps, None)
+}
+
+pub fn board_create_with_prd(
+    title: String,
+    status: CardStatus,
+    assignee: Option<String>,
+    priority: Option<u8>,
+    deps: Vec<String>,
+    prd: Option<String>,
+) -> EngineCommand {
     EngineCommand::BoardCreate {
         title,
         status: status_to_core(status),
         assignee,
         priority: priority.map(i64::from),
         deps,
+        prd,
     }
 }
 
@@ -130,6 +143,18 @@ pub fn board_edit(
     priority: Option<Option<u8>>,
     deps: Option<Vec<String>>,
 ) -> EngineCommand {
+    board_edit_with_prd(card, title, assignee, priority, deps, None)
+}
+
+/// `Some(None)` clears the assignee, priority, or PRD link.
+pub fn board_edit_with_prd(
+    card: String,
+    title: Option<String>,
+    assignee: Option<Option<String>>,
+    priority: Option<Option<u8>>,
+    deps: Option<Vec<String>>,
+    prd: Option<Option<String>>,
+) -> EngineCommand {
     EngineCommand::BoardEdit {
         card,
         patch: CardPatch {
@@ -137,6 +162,7 @@ pub fn board_edit(
             assignee,
             priority: priority.map(|p| p.map(i64::from)),
             deps,
+            prd,
         },
     }
 }
@@ -156,11 +182,22 @@ fn refs(attachments: &[AttachDraft]) -> Vec<AttachmentRef> {
 }
 
 /// A queued message ("Send": delivered when the agent is idle); `top` is "Add to top".
+#[cfg(test)]
 pub fn queue_add(
     agent: String,
     text: String,
     top: bool,
     attachments: &[AttachDraft],
+) -> EngineCommand {
+    queue_add_with_prd(agent, text, top, attachments, None)
+}
+
+pub fn queue_add_with_prd(
+    agent: String,
+    text: String,
+    top: bool,
+    attachments: &[AttachDraft],
+    prd_id: Option<String>,
 ) -> EngineCommand {
     EngineCommand::QueueAdd {
         agent,
@@ -168,17 +205,24 @@ pub fn queue_add(
         attachments: refs(attachments),
         delivery: Delivery::Idle,
         top,
+        prd_id,
     }
 }
 
 /// A forced message ("Steer": delivered now, ahead of the queue).
-pub fn queue_steer(agent: String, text: String, attachments: &[AttachDraft]) -> EngineCommand {
+pub fn queue_steer_with_prd(
+    agent: String,
+    text: String,
+    attachments: &[AttachDraft],
+    prd_id: Option<String>,
+) -> EngineCommand {
     EngineCommand::QueueAdd {
         agent,
         text,
         attachments: refs(attachments),
         delivery: Delivery::Now,
         top: false,
+        prd_id,
     }
 }
 
@@ -214,11 +258,23 @@ pub fn chat_post(
     in_reply_to: Option<String>,
     chosen: Vec<usize>,
 ) -> EngineCommand {
+    chat_post_with_prd(to, text, attachments, in_reply_to, chosen, None)
+}
+
+pub fn chat_post_with_prd(
+    to: Vec<String>,
+    text: String,
+    attachments: &[AttachDraft],
+    in_reply_to: Option<String>,
+    chosen: Vec<usize>,
+    prd_id: Option<String>,
+) -> EngineCommand {
     EngineCommand::ChatPost {
         to,
         text,
         attachments: refs(attachments),
         in_reply_to,
         chosen,
+        prd_id,
     }
 }

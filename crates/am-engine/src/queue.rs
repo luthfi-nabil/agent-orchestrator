@@ -63,6 +63,7 @@ impl Runtime {
         self.turn_saw_busy = false;
         self.quiet_turn_open = false;
         self.open_questions.clear();
+        self.bg_work = am_core::sleep::BgWorkState::None;
         self.last_idle_screen.clear();
         self.last_idle_tail.clear();
         self.queue.items.retain(|i| {
@@ -246,12 +247,44 @@ impl Floor {
     }
 
     /// "Deliver now" from the user: the prompt goes ahead of the queue and is typed at once.
+    /// For a sleeping agent, converts to a normal queued wake (`Delivery::Idle`, lifting
+    /// `PauseKind::Cancelled` if present).
     pub(crate) fn queue_steer(&mut self, agent: &str, text: &str) {
         if !self.queue_target(agent) {
             return;
         }
         if text.trim().is_empty() {
             self.fault("queue.empty_prompt", Some(agent), "the prompt is empty");
+            return;
+        }
+        if self.is_agent_sleeping(agent) {
+            if let Some(why) = self.sleeping_steer_pause_refusal(agent) {
+                self.fault("queue.op_failed", Some(agent), why);
+                return;
+            }
+            let item = QueueItem::prompt(QueueSource::User, text);
+            let item_id = item.id.clone();
+            if let Some(rt) = self.rts.get_mut(agent) {
+                if let Err(e) = rt.queue.add(item) {
+                    self.fault("queue.op_failed", Some(agent), e.to_string());
+                    return;
+                }
+                self.qdirty.insert(agent.to_owned());
+                self.log(
+                    EventKind::QueueAdd,
+                    Some(agent),
+                    json!({ "item": item_id, "source": "user", "kind": "prompt", "delivery": "idle", "wokeSleeping": true }),
+                );
+            }
+            self.pause_remove(agent, am_core::queue::PauseKind::Cancelled);
+            self.try_wake_for_work(agent, "user-steer", true);
+            self.emit(EngineEvent::Composer(ComposerEvent::Queued {
+                agent: agent.to_owned(),
+                item: item_id,
+                steer: false,
+                attachments: 0,
+                wake_note: Some("Waking sleeping agent — Steer queued as normal prompt.".into()),
+            }));
             return;
         }
         // The same refusals as a composer Steer: archived, paused, brief unconfirmed (M6-R1).
@@ -267,6 +300,7 @@ impl Floor {
     pub(crate) fn add_forced_item(&mut self, agent: &str, item: QueueItem) {
         self.ensure_runtime(agent);
         let source = source_name(item.source);
+        let prd_log = item.prd_id.clone();
         let Some(rt) = self.rts.get_mut(agent) else {
             return;
         };
@@ -276,7 +310,7 @@ impl Floor {
         self.log(
             EventKind::QueueAdd,
             Some(agent),
-            json!({ "item": id, "source": source, "kind": "prompt", "delivery": "now" }),
+            json!({ "item": id, "source": source, "kind": "prompt", "delivery": "now", "prd": prd_log }),
         );
     }
 
@@ -419,12 +453,14 @@ impl Floor {
         }
     }
 
-    fn reconcile_inbox(&mut self, id: &str) {
+    pub(crate) fn reconcile_inbox(&mut self, id: &str) {
         let recs = self.inbox_records(id);
         if recs.is_empty() {
             return;
         }
+        let is_sleeping = self.is_agent_sleeping(id);
         let note_after = self.cfg.note_wake_after;
+        let has_wake_pending = recs.iter().any(|r| r.status == DeliveryStatus::WakePending);
         let Some(rt) = self.rts.get_mut(id) else {
             return;
         };
@@ -473,35 +509,37 @@ impl Floor {
                 }
             }
         }
-        // Notes older than the timer wake the agent on their own.
-        let old_notes: Vec<String> = recs
-            .iter()
-            .filter(|r| r.status == DeliveryStatus::Batched && !known.contains(&r.message.id))
-            .filter(|r| {
-                chrono::DateTime::parse_from_rfc3339(&r.message.time)
-                    .map(|t| {
-                        (chrono::Utc::now() - t.with_timezone(&chrono::Utc))
-                            .to_std()
-                            .unwrap_or_default()
-                            >= note_after
-                    })
-                    .unwrap_or(false)
-            })
-            .map(|r| r.message.id.clone())
-            .collect();
-        if !old_notes.is_empty() {
-            let any_messages_item = rt
-                .queue
-                .items
+        // Notes older than the timer wake the agent on their own (skipped while sleeping: M23c).
+        if !is_sleeping {
+            let old_notes: Vec<String> = recs
                 .iter()
-                .any(|i| i.kind == QueueKind::Messages && i.state == ItemState::Queued);
-            if !any_messages_item
-                && rt
+                .filter(|r| r.status == DeliveryStatus::Batched && !known.contains(&r.message.id))
+                .filter(|r| {
+                    chrono::DateTime::parse_from_rfc3339(&r.message.time)
+                        .map(|t| {
+                            (chrono::Utc::now() - t.with_timezone(&chrono::Utc))
+                                .to_std()
+                                .unwrap_or_default()
+                                >= note_after
+                        })
+                        .unwrap_or(false)
+                })
+                .map(|r| r.message.id.clone())
+                .collect();
+            if !old_notes.is_empty() {
+                let any_messages_item = rt
                     .queue
-                    .add(QueueItem::messages(QueueSource::Agent, old_notes))
-                    .is_ok()
-            {
-                changed = true;
+                    .items
+                    .iter()
+                    .any(|i| i.kind == QueueKind::Messages && i.state == ItemState::Queued);
+                if !any_messages_item
+                    && rt
+                        .queue
+                        .add(QueueItem::messages(QueueSource::Agent, old_notes))
+                        .is_ok()
+                {
+                    changed = true;
+                }
             }
         }
         if changed {
@@ -509,6 +547,9 @@ impl Floor {
         }
         for m in refused {
             self.refuse_message(id, &m);
+        }
+        if is_sleeping && has_wake_pending {
+            self.try_wake_for_work(id, "message", false);
         }
     }
 
@@ -564,8 +605,8 @@ impl Floor {
     }
 
     /// Conditions of plan 3.6 for typing the next item.
-    fn can_deliver(&self, id: &str) -> bool {
-        if self.cancels.is_pending(id) {
+    pub(crate) fn can_deliver(&self, id: &str) -> bool {
+        if self.cancels.is_pending(id) || self.stops.is_stopping(id) {
             return false;
         }
         let Some(rt) = self.rts.get(id) else {
@@ -630,7 +671,7 @@ impl Floor {
 
     /// Type the next item, if the agent is ready for it.
     pub(crate) fn try_deliver(&mut self, id: &str) {
-        if self.teardowns.is_tearing_down(id) {
+        if self.teardowns.is_tearing_down(id) || self.stops.is_stopping(id) {
             return;
         }
         self.refresh_dirty_input(id);
@@ -658,6 +699,48 @@ impl Floor {
         let (text, printed): (String, Vec<String>) = match item.kind {
             QueueKind::Prompt | QueueKind::Brief | QueueKind::Meeting => {
                 let mut t = item.text.clone().unwrap_or_default();
+                if item.kind == QueueKind::Prompt {
+                    if let Some(prd_id) = &item.prd_id {
+                        let resolved = self
+                            .prds
+                            .index
+                            .find(prd_id)
+                            .map(|meta| (meta, self.layout.prd_file(&meta.id)))
+                            .filter(|(_, p)| p.is_file());
+                        let Some((meta, abs_path)) = resolved else {
+                            let reason = format!("target PRD {prd_id} was deleted");
+                            if let Some(rt) = self.rts.get_mut(id) {
+                                // harmless: the item is already gone or in the state wanted
+                                let _ = rt.queue.mark_failed(&item.id, &reason);
+                                if !self.cfg.queue_continue_on_failure {
+                                    rt.queue.pause(Some(reason.clone()));
+                                }
+                            }
+                            self.qdirty.insert(id.to_owned());
+                            self.log(
+                                EventKind::QueueFail,
+                                Some(id),
+                                json!({
+                                    "item": item.id,
+                                    "delivery": if item.delivery == am_core::queue::Delivery::Now { "now" } else { "idle" },
+                                    "reason": &reason
+                                }),
+                            );
+                            self.fault(
+                                "queue.delivery_failed",
+                                Some(id),
+                                format!("{id}: {reason}"),
+                            );
+                            return;
+                        };
+                        t = am_core::prd::format_prd_prompt_with_assets(
+                            meta,
+                            &abs_path,
+                            &t,
+                            self.prd_prompt_assets(&meta.id).as_deref(),
+                        );
+                    }
+                }
                 let block = am_core::attachment::prompt_block(&item.attachments);
                 if !block.is_empty() {
                     if !t.trim().is_empty() {
@@ -811,6 +894,7 @@ impl Floor {
             }
         }
         self.qdirty.insert(id.to_owned());
+        self.sleep_note_activity(id);
         if item.kind == QueueKind::Messages {
             self.log(EventKind::Wake, Some(id), json!({ "messages": n }));
         }

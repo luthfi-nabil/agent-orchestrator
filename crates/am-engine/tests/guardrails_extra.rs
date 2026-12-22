@@ -526,6 +526,7 @@ fn breaker_all_rules_boundaries_constrain_and_stop() {
         delivery: am_core::queue::Delivery::Idle,
         agent: ann.clone(),
         text: "echo USER_ALLOWED_IN_CONSTRAIN".into(),
+        prd_id: None,
     });
     r.wait("user prompt delivered during Constrain", |r| {
         r.queue(&ann).is_some_and(|q| {
@@ -1060,6 +1061,7 @@ b"
         attachments: vec![],
         in_reply_to: None,
         chosen: vec![],
+        prd_id: None,
     });
     r.wait("masked message logged", |r| {
         std::fs::read_to_string(r.h.layout().log())

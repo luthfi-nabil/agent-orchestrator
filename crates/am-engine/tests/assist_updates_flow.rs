@@ -790,6 +790,7 @@ fn d1_an_ordinary_agents_queue_still_pauses_on_a_failed_delivery() {
         attachments: vec![],
         delivery: am_core::queue::Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     wait_for(&mut w, "the prompt failed and the queue paused", |w| {
         w.r.queue("worker").is_some_and(|q| {

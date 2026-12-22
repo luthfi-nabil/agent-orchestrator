@@ -38,7 +38,9 @@ impl am_engine::Provider for Scripted {
                 session_id: None,
             }),
             "prompt" => Some(Telemetry::Prompt { text: None }),
-            "stop" => Some(Telemetry::Stop),
+            "stop" => Some(Telemetry::Stop {
+                bg_work: am_core::sleep::BgWorkState::None,
+            }),
             _ => None,
         }
     }
@@ -124,6 +126,7 @@ fn busy_agent(r: &mut Rig, provider: &str) {
         delivery: am_core::queue::Delivery::Idle,
         agent: "ann".into(),
         text: "echo BUSY_WORK".into(),
+        prd_id: None,
     });
     r.wait("work typed", |r| {
         item_state(r, "ann", "echo BUSY_WORK") == Some(ItemState::Delivering)

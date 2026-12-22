@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use crate::model::{
     ComposerNote, FleetFile, FloorId, FloorSnapshot, LogFileData, LogRow, MemoryData,
-    ProviderCheck, ProviderCmd, ProviderInfo, RecentFolder, SkillsData,
+    ProviderCheck, ProviderCmd, ProviderInfo, RecentFolder, SkillsData, SleepNote,
 };
 use crate::term::TermSnapshot;
 
@@ -110,6 +110,21 @@ pub enum EngineEvent {
         floor: FloorId,
         note: crate::workflow::WorkflowNote,
     },
+    /// Product Requirements Documents (M25).
+    Prd {
+        floor: FloorId,
+        note: crate::prd::PrdNote,
+    },
+    /// Agent sleep & wake events (M23c).
+    Sleep {
+        floor: FloorId,
+        note: SleepNote,
+    },
+    /// Orchestrator switch & worker/temp job handoff events (M23d).
+    Handoff {
+        floor: FloorId,
+        note: crate::handoff::HandoffNote,
+    },
     /// Recording and speech settings, models, levels and the meetings of a floor (milestone 10).
     Media(crate::media::MediaEvent),
     Error(String),
@@ -194,6 +209,14 @@ pub trait Backend {
     fn recent_folders(&self) -> Vec<RecentFolder>;
     fn forget_folder(&mut self, path: &Path);
     fn provider_checks(&self) -> Vec<ProviderCheck>;
+    /// Verified workflow-review isolation (demo only until a provider boundary is proven).
+    fn workflow_review_available(&self) -> bool {
+        false
+    }
+    fn workflow_review_choice(&self) -> Option<(crate::model::Provider, String)> {
+        None
+    }
+    fn save_workflow_review_choice(&mut self, _provider: crate::model::Provider, _model: &str) {}
     /// F15.6 setting: mark an agent's folder trusted in Claude Code's config before it starts.
     fn trust_folders(&self) -> bool {
         true
@@ -204,6 +227,11 @@ pub trait Backend {
         false
     }
     fn set_queue_continue_on_failure(&mut self, _on: bool) {}
+    /// M23c setting: keep background tabs asleep at app start (`app.json` `sleepBackgroundTabsOnStart`).
+    fn sleep_background_tabs_on_start(&self) -> bool {
+        true
+    }
+    fn set_sleep_background_tabs(&mut self, _on: bool) {}
     /// Skip-permissions values per provider and model (milestone 13; `app.json` `skipPermissions`).
     fn skip_settings(&self) -> crate::model::SkipSettings {
         Default::default()

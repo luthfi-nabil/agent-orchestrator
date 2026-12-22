@@ -251,6 +251,13 @@ mod tests {
             health: Health::Ok,
             session_missing: false,
             cancelling: false,
+            stopping: false,
+            stop_reason: None,
+            sleep_at: None,
+            wake_failed: None,
+            handed_off_to: None,
+            handed_off_at: None,
+            handed_off_from: None,
         }
     }
 

@@ -1,0 +1,731 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Board &amp; Plan PRD Linkage (M25.3) — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m10.css">
+<link rel="stylesheet" href="styles-m23a.css">
+<link rel="stylesheet" href="styles-m24.css">
+<link rel="stylesheet" href="styles-m25.css">
+</head>
+<body>
+<div class="shell">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="folder-chip">auth-platform</span>
+    <span class="muted small">Board &amp; Plan PRD Linkage · M25.3</span>
+    <span class="grow"></span>
+    <span class="tag m25-tag">M25 · Epic Linkage</span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle title="Toggle dark / light theme">◐</button>
+  </header>
+
+  <nav class="sidebar">
+    <div class="nav-label">M25 mockups</div>
+    <a class="nav-item" href="prd-editor-m25.html"><span class="glyph">◫</span><span class="grow">PRD Creator &amp; Editor</span></a>
+    <a class="nav-item" href="composer-prd-mode-m25.html"><span class="glyph">✎</span><span class="grow">Composer PRD Mode</span></a>
+    <a class="nav-item active" href="board-plan-prd-m25.html"><span class="glyph">☰</span><span class="grow">Board &amp; Plan Linkage</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#live"><span class="grow">1 · Interactive Board &amp; Plan</span></a>
+    <a class="nav-item" href="#protocol"><span class="grow">2 · tasks.json &amp; PROTOCOL.md</span></a>
+    <a class="nav-item" href="#rules"><span class="grow">3 · Linkage Rules</span></a>
+    <div class="nav-label">Related mockups</div>
+    <a class="nav-item" href="board.html"><span class="glyph">↗</span><span class="grow">Board baseline (M3)</span></a>
+    <a class="nav-item" href="plan-board.html"><span class="glyph">↗</span><span class="grow">Plan baseline (M3)</span></a>
+    <div class="sidebar-foot">Card AMN-110 · M25-D01.<br>Plan: <code>app/docs/plan-m25.md</code></div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Board &amp; Plan PRD Linkage · M25.3</h1>
+        <span class="muted small">Backward-compatible <code>"prd": "PRD-N"</code> on <code>tasks.json</code> cards turns PRDs into live parent epics on the Task Board (summary strip, PRD filter, <code>Columns | By PRD</code> view, card detail &amp; creation pickers) and surfaces matched <code>board.md</code> milestones in the <code>320 px</code> Plan right rail.</span>
+      </div>
+      <span class="grow"></span>
+      <a class="btn" href="prd-editor-m25.html">PRD Creator &amp; Editor ↗</a>
+    </div>
+
+    <div class="page-body">
+
+      <!-- ============ 1. LIVE INTERACTIVE BOARD & PLAN STAGE ============ -->
+      <section class="col gap-3" id="live">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>1 · State switcher &amp; interactive Board / Plan workspace</h2>
+          <span class="muted small">Click any state below, or interact directly: click a PRD epic card to filter, toggle <b>Columns | By PRD</b>, collapse epic groups, reassign a card's <b>PRD</b> in Card Detail (progress bars update live!), open <b>+ New card</b>, or switch to <b>Plan</b>.</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-body col gap-2">
+            <div class="state-sw" id="bp-switcher"></div>
+            <span class="muted small" id="bp-state-note"></span>
+          </div>
+        </div>
+
+        <div class="m25-app-frame" id="bp-frame" style="min-height:660px"></div>
+      </section>
+
+      <!-- ============ 2. TASKS.JSON & PROTOCOL.MD PREVIEW ============ -->
+      <section class="col gap-3" id="protocol">
+        <h2>2 · Backward-compatible <code>tasks.json</code> &amp; generated <code>PROTOCOL.md</code></h2>
+        <div class="m25-grid-2">
+          <div class="panel">
+            <div class="panel-head"><span class="tag m25-tag">tasks.json</span><h3>Optional <code>"prd"</code> field</h3></div>
+            <div class="panel-body col gap-2">
+              <pre class="wf-raw-pre">{
+  "id": "AUTH-12",
+  "title": "Implement OIDC PKCE loopback callback on 127.0.0.1",
+  "status": "doing",
+  "assignee": "api-dev",
+  "priority": 1,
+  "deps": ["AUTH-10"],
+  "prd": "PRD-1"
+}</pre>
+              <span class="muted small"><code>#[serde(default, skip_serializing_if = "Option::is_none")]</code> — pre-M25 <code>tasks.json</code> loads with <code>prd: None</code> and omits <code>"prd"</code> when unset. Case normalizes <code>"prd-1"</code> → <code>"PRD-1"</code>.</span>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><span class="tag">PROTOCOL.md</span><h3>Auto-generated agent guidance</h3></div>
+            <div class="panel-body col gap-2">
+              <pre class="wf-raw-pre">## PRDs (.agentmonitor/prds/)
+- Metadata index: `.agentmonitor/prds/index.json`
+- Specs: `.agentmonitor/prds/PRD-&lt;N&gt;.md` (read-only for agents; propose changes via Chat or card humanQA)
+- Set `"prd": "PRD-N"` on every card in `tasks.json` belonging to a PRD so Board &amp; Plan track epic progress.
+- Reference `PRD-N` in `board.md` milestone headings (e.g. `## M26 | User Auth (PRD-1)`).</pre>
+              <span class="muted small"><code>find_plan_milestones</code> matches whole-token <code>PRD-N</code> outside fenced code blocks so <code>PRD-1</code> never false-matches <code>PRD-10</code>.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 3. LINKAGE RULES ============ -->
+      <section class="col gap-3" id="rules">
+        <h2>3 · Board &amp; Plan PRD linkage rules (M25.3a–d)</h2>
+        <div class="panel"><table class="table rules"><tbody>
+          <tr><td>Zero-clutter default</td><td>When a folder has 0 PRDs, Board renders the exact existing Kanban layout with only a subtle <code>◫ PRDs</code> header button next to <code>¶ Plan</code>; Plan shows a quiet <code>No PRDs yet · Create PRD</code> hint.</td></tr>
+          <tr><td>Parent epic strip</td><td>When PRDs exist, a collapsible horizontal strip sits above the Board columns: <code>All PRDs</code>, one card per non-archived PRD (<code>PRD-N</code>, status pill, live <code>done/total</code> bar, blocked count, <code>↗</code> Open button), <code>Unlinked (k)</code>, and <code>Show archived (m)</code>.</td></tr>
+          <tr><td>Columns | By PRD</td><td><code>Columns</code> view filters the 4 Kanban columns by the selected PRD/Unlinked and shows <code>PRD-N</code> chips on cards. <code>By PRD</code> view groups cards under collapsible epic headers with progress bars and pre-linked <code>+ Add card</code> buttons.</td></tr>
+          <tr><td>Plan 320 px right rail</td><td>Widened from 280 px to 320 px to host the <b>PRDs</b> panel directly above <b>Refused edits</b>, with live progress breakdown, auto-matched <code>board.md</code> milestone headings, and quick actions: <b>Open / Edit</b>, <b>Cards</b>, and <b>Develop with lead</b>.</td></tr>
+        </tbody></table></div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script src="mock.js"></script>
+<script>
+(function () {
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  var PRDS_DATA = [
+    { id: 'PRD-1', title: 'User Authentication & SSO', status: 'active', owner: 'lead', milestone: 'M26', planMatch: 'M26 | User Auth (PRD-1)' },
+    { id: 'PRD-2', title: 'Webhook Event Replay & DLQ', status: 'draft', owner: 'backend', milestone: 'M27', planMatch: 'M27 | Webhook Replay & DLQ (PRD-2)' },
+    { id: 'PRD-3', title: 'Workspace Export & Audit Bundle', status: 'done', owner: 'lead', milestone: 'M25', planMatch: null },
+    { id: 'PRD-4', title: 'Legacy OAuth1 Migration Notes', status: 'archived', owner: 'platform', milestone: 'M23', planMatch: null }
+  ];
+
+  function makeInitialCards() {
+    return [
+      // PRD-1: 8 cards (3 done, 2 doing, 1 blocked, 2 todo)
+      { id: 'AUTH-10', title: 'OIDC discovery & issuer metadata parser', status: 'done', assignee: 'api-dev', priority: 1, prd: 'PRD-1', deps: [], ask: 0 },
+      { id: 'AUTH-11', title: 'Windows Credential Manager token store', status: 'done', assignee: 'api-dev', priority: 1, prd: 'PRD-1', deps: [], ask: 0 },
+      { id: 'AUTH-12', title: 'PKCE S256 loopback callback on 127.0.0.1', status: 'doing', assignee: 'api-dev', priority: 1, prd: 'PRD-1', deps: ['AUTH-10'], ask: 0 },
+      { id: 'AUTH-13', title: 'Sign-in settings & IdP preset picker UI', status: 'doing', assignee: 'ui-dev', priority: 1, prd: 'PRD-1', deps: ['AUTH-10'], ask: 0 },
+      { id: 'AUTH-14', title: 'Confirm Okta vs Entra default claim mapping', status: 'blocked', assignee: 'lead', priority: 1, prd: 'PRD-1', deps: [], ask: 1 },
+      { id: 'AUTH-15', title: 'Silent refresh token rotation & expiry banner', status: 'todo', assignee: 'ui-dev', priority: 2, prd: 'PRD-1', deps: ['AUTH-12'], ask: 0 },
+      { id: 'AUTH-16', title: 'Logout session revocation & audit log entry', status: 'todo', assignee: 'api-dev', priority: 2, prd: 'PRD-1', deps: ['AUTH-11'], ask: 0 },
+      { id: 'AUTH-17', title: 'Offline local workspace fallback regression test', status: 'done', assignee: 'tester', priority: 1, prd: 'PRD-1', deps: [], ask: 0 },
+
+      // PRD-2: 4 cards (1 done, 1 doing, 2 todo)
+      { id: 'AUTH-18', title: 'Dead-letter table schema & atomic writer', status: 'done', assignee: 'api-dev', priority: 2, prd: 'PRD-2', deps: [], ask: 0 },
+      { id: 'AUTH-19', title: 'Exponential backoff retry worker', status: 'doing', assignee: 'temp-4c', priority: 2, prd: 'PRD-2', deps: ['AUTH-18'], ask: 0 },
+      { id: 'AUTH-20', title: 'Replay selected webhook events UI button', status: 'todo', assignee: 'ui-dev', priority: 2, prd: 'PRD-2', deps: ['AUTH-19'], ask: 0 },
+      { id: 'AUTH-21', title: 'DLQ retention cap & rotation tests', status: 'todo', assignee: 'tester', priority: 3, prd: 'PRD-2', deps: ['AUTH-18'], ask: 0 },
+
+      // Unlinked: 3 cards
+      { id: 'AUTH-22', title: 'Update Rust toolchain check in CI script', status: 'todo', assignee: '', priority: 3, prd: null, deps: [], ask: 0 },
+      { id: 'AUTH-23', title: 'Fix flaky Windows path separator test', status: 'doing', assignee: 'tester', priority: 2, prd: null, deps: [], ask: 0 },
+      { id: 'AUTH-24', title: 'Refresh README architecture diagram', status: 'done', assignee: 'lead', priority: 3, prd: null, deps: [], ask: 0 }
+    ];
+  }
+
+  var BOARD_MD = [
+    '# auth-platform · Plan',
+    '',
+    '**Focus:** Deliver M26 enterprise SSO while keeping offline local workspaces untouched.',
+    '',
+    '## M26 | User Auth (PRD-1)',
+    '- Reference spec: `.agentmonitor/prds/PRD-1.md` (`PRD-1`)',
+    '- [x] AUTH-10 OIDC discovery & issuer metadata parser (`api-dev`)',
+    '- [x] AUTH-11 Windows Credential Manager token store (`api-dev`)',
+    '- [x] AUTH-17 Offline local fallback regression test (`tester`)',
+    '- [ ] AUTH-12 PKCE S256 loopback callback (`api-dev`)',
+    '- [ ] AUTH-13 Sign-in settings & IdP preset picker UI (`ui-dev`)',
+    '- [ ] AUTH-14 Waiting on user: confirm Okta vs Entra default claim mapping (`lead`)',
+    '',
+    '## M27 | Webhook Replay & DLQ (PRD-2)',
+    '- Reference spec: `.agentmonitor/prds/PRD-2.md` (`PRD-2`, currently Draft)',
+    '- [x] AUTH-18 Dead-letter table schema & atomic writer (`api-dev`)',
+    '- [ ] AUTH-19 Exponential backoff retry worker (`temp-4c`, worktree)',
+    '- [ ] AUTH-20 Replay selected webhook events UI (`ui-dev`)',
+    '',
+    '## Floor Rules',
+    '- Set `"prd": "PRD-N"` on every card belonging to a PRD in `tasks.json`.',
+    '- Never edit `.agentmonitor/prds/*.md` directly; propose spec changes in Chat.'
+  ].join('\n');
+
+  var STATES = {
+    noPrds:   { label: '1 · Board — No PRDs', note: 'Folder with 0 PRDs: clean existing Kanban with only a subtle ◫ PRDs button in the header next to ¶ Plan — zero visual clutter.' },
+    columns:  { label: '2 · Board — Columns view with PRDs', note: 'Top PRD parent summary strip (All PRDs, PRD-1 Active 3/8 done, PRD-2 Draft 1/4 done, Unlinked 3), active filter highlight, card PRD-1 badges, and Card Detail with PRD dropdown + Open ↗.' },
+    newCard:  { label: '3 · Board — New Card modal with PRD', note: 'New Card modal includes the optional PRD picker, pre-populated with the currently active Board PRD filter (PRD-1).' },
+    byPrd:    { label: '4 · Board — By PRD view', note: 'Collapsible parent epic groups (PRD-1, PRD-2, Unlinked) with live progress bars, Open PRD, pre-linked + Add card, and status sub-columns.' },
+    planPrds: { label: '5 · Plan (board.md) with PRDs', note: 'Rendered board.md on the left + 320 px right rail showing PRDs panel (progress, matched milestone M26 | User Auth, Open / Edit, Cards, Develop with lead) above Refused edits.' }
+  };
+
+  var st = {
+    preset: 'columns',
+    screen: 'board',       // 'board' | 'plan'
+    hasPrds: true,
+    boardView: 'columns',  // 'columns' | 'by-prd'
+    prdFilter: 'PRD-1',    // '' | 'PRD-1' | 'PRD-2' | 'unlinked'
+    showArchived: false,
+    stripOpen: true,
+    collapsedGroups: {},
+    cards: makeInitialCards(),
+    selectedCard: 'AUTH-12',
+    nextCardNum: 25,
+    newModalOpen: false,
+    newCardPrd: 'PRD-1',
+    planView: 'md',        // 'md' | 'src'
+    planHasPrds: true,
+    toast: null
+  };
+
+  var ORDER = ['todo', 'doing', 'blocked', 'done'];
+  var COL_LABELS = { todo: 'To do', doing: 'Doing', blocked: 'Blocked', done: 'Done' };
+
+  function prdById(id) { return PRDS_DATA.find(function (p) { return p.id === id; }); }
+  function statusLabel(s) { return { draft: 'Draft', active: 'Active', done: 'Done', archived: 'Archived' }[s] || s; }
+
+  function statsForPrd(id) {
+    var list = st.cards.filter(function (c) { return id === 'unlinked' ? !c.prd : c.prd === id; });
+    var done = list.filter(function (c) { return c.status === 'done'; }).length;
+    var doing = list.filter(function (c) { return c.status === 'doing'; }).length;
+    var blocked = list.filter(function (c) { return c.status === 'blocked'; }).length;
+    return { total: list.length, done: done, doing: doing, blocked: blocked };
+  }
+
+  function avatarInitials(name) {
+    if (!name) return '—';
+    return name.slice(0, 2).toUpperCase();
+  }
+
+  function renderCard(c, showPrdBadge) {
+    var p = c.prd ? prdById(c.prd) : null;
+    var idx = ORDER.indexOf(c.status);
+    return '<div class="kcard' + (c.status === 'done' ? ' done' : '') + (c.ask ? ' has-ask' : '') + (c.id === st.selectedCard ? ' selected' : '') + '" data-act="sel-card" data-id="' + c.id + '">' +
+      '<span class="move" data-stop>' +
+        (idx > 0 ? '<button class="btn sm ghost" type="button" data-act="mv-card" data-id="' + c.id + '" data-dir="-1" title="Move left">◀</button>' : '') +
+        (idx < 3 ? '<button class="btn sm ghost" type="button" data-act="mv-card" data-id="' + c.id + '" data-dir="1" title="Move right">▶</button>' : '') +
+      '</span>' +
+      '<div class="row" style="gap:5px;flex-wrap:wrap">' +
+        '<span class="key">' + esc(c.id) + '</span>' +
+        '<span class="prio p' + c.priority + '">P' + c.priority + '</span>' +
+        (showPrdBadge && c.prd ? '<span class="prd-key sm ' + (p ? p.status : 'missing') + '">' + esc(c.prd) + (p ? '' : ' (missing)') + '</span>' : '') +
+      '</div>' +
+      '<div class="title">' + esc(c.title) + '</div>' +
+      '<div class="meta">' +
+        (c.assignee
+          ? '<span class="who"><span class="avatar' + (c.assignee === 'lead' ? ' lead' : (c.assignee.indexOf('temp') === 0 ? ' temp' : '')) + '">' + avatarInitials(c.assignee) + '</span>' + esc(c.assignee) + '</span>'
+          : '<span class="who none">unassigned</span>') +
+        '<span class="grow"></span>' +
+        (c.deps.length ? '<span class="dep">⛓ ' + esc(c.deps.join(', ')) + '</span>' : '') +
+        (c.ask ? '<span class="qflag">? ' + c.ask + '</span>' : '') +
+      '</div>' +
+    '</div>';
+  }
+
+  function renderMiniSidebar() {
+    var prdCount = st.hasPrds ? PRDS_DATA.length : 0;
+    return '<aside class="m25-mini-sidebar">' +
+      '<div class="nav-label">Floor</div>' +
+      '<a class="nav-item" href="composer-prd-mode-m25.html"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">5</span></a>' +
+      '<a class="nav-item' + (st.screen === 'board' ? ' active' : '') + '" href="#live" data-act="go-screen" data-v="board"><span class="glyph">☰</span><span class="grow">Board</span><span class="faint xs">' + st.cards.filter(function (c) { return c.status !== 'done'; }).length + '</span></a>' +
+      '<a class="nav-item' + (st.screen === 'plan' ? ' active' : '') + '" href="#live" data-act="go-screen" data-v="plan"><span class="glyph">¶</span><span class="grow">Plan</span></a>' +
+      '<a class="nav-item" href="prd-editor-m25.html"><span class="glyph">◫</span><span class="grow">PRDs</span>' + (prdCount ? '<span class="nav-badge">' + prdCount + '</span>' : '') + '</a>' +
+      '<a class="nav-item" href="workflow-editor-m24.html"><span class="glyph">✎</span><span class="grow">Workflow</span></a>' +
+      '<a class="nav-item" href="composer-prd-mode-m25.html#chat-queue"><span class="glyph">✉</span><span class="grow">Chat</span></a>' +
+      '<a class="nav-item" href="ask-me.html"><span class="glyph">?</span><span class="grow">Ask me</span><span class="tb ask">? 1</span></a>' +
+      '<div class="sidebar-foot" style="padding:8px">Folder: <code>auth-platform</code><br>Prefix: <code>AUTH</code></div>' +
+    '</aside>';
+  }
+
+  function renderPrdSummaryStrip() {
+    if (!st.hasPrds || !st.stripOpen) return '';
+    var unlinked = statsForPrd('unlinked');
+    var archivedCount = PRDS_DATA.filter(function (p) { return p.status === 'archived'; }).length;
+    var visiblePrds = PRDS_DATA.filter(function (p) { return p.status !== 'done' && (st.showArchived || p.status !== 'archived'); });
+
+    var cardsHtml = '<div class="prd-epic-card pill-card' + (st.prdFilter === '' ? ' on' : '') + '" data-act="set-prd-filter" data-v="">' +
+      '<div class="top"><span class="ttl">All PRDs</span></div>' +
+      '<span class="xs muted">' + st.cards.length + ' total cards</span>' +
+    '</div>';
+
+    visiblePrds.forEach(function (p) {
+      var s = statsForPrd(p.id);
+      var pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
+      var fillCls = pct === 100 ? 'done' : (s.blocked > 0 ? 'warn' : '');
+      cardsHtml += '<div class="prd-epic-card' + (st.prdFilter === p.id ? ' on' : '') + '" data-act="set-prd-filter" data-v="' + p.id + '">' +
+        '<div class="top">' +
+          '<span class="prd-key sm ' + p.status + '">' + esc(p.id) + '</span>' +
+          '<span class="prd-status ' + p.status + '" style="height:17px;font-size:10px;padding:0 5px">' + statusLabel(p.status) + '</span>' +
+          '<a class="open-btn" href="prd-editor-m25.html" data-stop title="Open ' + p.id + ' in PRD Editor">↗</a>' +
+        '</div>' +
+        '<span class="ttl" title="' + esc(p.title) + '">' + esc(p.title) + '</span>' +
+        '<div class="prd-prog block">' +
+          '<span class="track"><span class="fill ' + fillCls + '" style="width:' + pct + '%"></span></span>' +
+          '<span class="txt"><b>' + s.done + '/' + s.total + '</b> done' + (s.blocked ? ' · <span style="color:var(--warn)">' + s.blocked + ' blk</span>' : '') + '</span>' +
+        '</div>' +
+      '</div>';
+    });
+
+    cardsHtml += '<div class="prd-epic-card pill-card' + (st.prdFilter === 'unlinked' ? ' on' : '') + '" data-act="set-prd-filter" data-v="unlinked">' +
+      '<div class="top"><span class="ttl">Unlinked (' + unlinked.total + ')</span></div>' +
+      '<span class="xs muted">' + unlinked.done + '/' + unlinked.total + ' done</span>' +
+    '</div>';
+
+    if (archivedCount > 0) {
+      cardsHtml += '<button class="btn sm ghost" style="align-self:center;flex:none" type="button" data-act="toggle-archived">' +
+        (st.showArchived ? 'Hide archived' : 'Show archived (' + archivedCount + ')') +
+      '</button>';
+    }
+
+    return '<div class="prd-strip">' + cardsHtml + '</div>';
+  }
+
+  function renderCardDetail() {
+    var c = st.cards.find(function (x) { return x.id === st.selectedCard; });
+    if (!c) return '';
+    var p = c.prd ? prdById(c.prd) : null;
+    var badgeCls = { todo: 'state-idle', doing: 'state-active', blocked: 'state-paused', done: 'state-active' }[c.status];
+    var prdRow = st.hasPrds
+      ? '<span class="k">PRD</span>' +
+        '<div class="row" style="gap:4px">' +
+          '<select class="select grow" data-act="detail-prd" data-id="' + c.id + '">' +
+            '<option value=""' + (!c.prd ? ' selected' : '') + '>None (unlinked)</option>' +
+            PRDS_DATA.map(function (pr) {
+              return '<option value="' + pr.id + '"' + (c.prd === pr.id ? ' selected' : '') + '>' + pr.id + ' · ' + esc(pr.title) + ' [' + statusLabel(pr.status) + ']</option>';
+            }).join('') +
+          '</select>' +
+          (p ? '<a class="btn sm ghost" href="prd-editor-m25.html" title="Open ' + p.id + ' in PRD Editor" style="padding:0 6px">↗</a>' : '') +
+        '</div>'
+      : '';
+
+    var jsonObj = { id: c.id, title: c.title, status: c.status, assignee: c.assignee || null, priority: c.priority, deps: c.deps };
+    if (st.hasPrds && c.prd) jsonObj.prd = c.prd;
+
+    return '<aside class="detail" style="flex:0 0 320px">' +
+      '<div class="detail-head">' +
+        '<span class="mono small faint">' + esc(c.id) + '</span>' +
+        '<span class="badge ' + badgeCls + '"><span class="dot"></span>' + esc(c.status) + '</span>' +
+        (st.hasPrds && c.prd ? '<span class="prd-key sm ' + (p ? p.status : '') + '">' + esc(c.prd) + '</span>' : '') +
+        '<span class="grow"></span>' +
+        '<button class="btn sm ghost" type="button" data-act="close-detail" title="Close detail">✕</button>' +
+      '</div>' +
+      '<div class="detail-body">' +
+        '<b style="font-size:var(--ts-md);line-height:1.35">' + esc(c.title) + '</b>' +
+        '<div class="m25-field-grid">' +
+          '<span class="k">Status</span>' +
+          '<select class="select" data-act="detail-status" data-id="' + c.id + '">' +
+            ORDER.map(function (s) { return '<option value="' + s + '"' + (c.status === s ? ' selected' : '') + '>' + COL_LABELS[s] + '</option>'; }).join('') +
+          '</select>' +
+          '<span class="k">Assignee</span>' +
+          '<span class="small">' + (c.assignee ? '<b>' + esc(c.assignee) + '</b>' : '<span class="faint">Unassigned</span>') + '</span>' +
+          '<span class="k">Priority</span><span class="prio p' + c.priority + '" style="justify-self:start">P' + c.priority + '</span>' +
+          prdRow +
+          '<span class="k">Depends on</span><span class="mono xs muted">' + (c.deps.length ? esc(c.deps.join(', ')) : 'none') + '</span>' +
+        '</div>' +
+        '<div class="col gap-1">' +
+          '<span class="section-label">tasks.json entry</span>' +
+          '<pre class="wf-raw-pre" style="max-height:160px">' + esc(JSON.stringify(jsonObj, null, 2)) + '</pre>' +
+        '</div>' +
+      '</div>' +
+    '</aside>';
+  }
+
+  function renderBoardScreen() {
+    var filtered = st.cards.filter(function (c) {
+      if (!st.hasPrds || !st.prdFilter) return true;
+      if (st.prdFilter === 'unlinked') return !c.prd;
+      return c.prd === st.prdFilter;
+    });
+
+    var header = '<div class="prd-list-head" style="padding:8px 16px;min-height:48px">' +
+      '<h2>Board</h2><span class="faint mono xs">tasks.json</span>' +
+      '<span class="grow"></span>' +
+      (st.hasPrds
+        ? '<select class="select" style="width:176px;height:26px;font-size:var(--ts-xs);padding:0 22px 0 8px;background-position:calc(100% - 11px) 11px,calc(100% - 6px) 11px" data-act="filter-prd-select">' +
+            '<option value=""' + (st.prdFilter === '' ? ' selected' : '') + '>All PRDs (' + st.cards.length + ')</option>' +
+            PRDS_DATA.filter(function (p) { return p.status !== 'done' && (st.showArchived || p.status !== 'archived'); }).map(function (p) {
+              return '<option value="' + p.id + '"' + (st.prdFilter === p.id ? ' selected' : '') + '>' + p.id + ' · ' + esc(p.title.slice(0, 18)) + '…</option>';
+            }).join('') +
+            '<option value="unlinked"' + (st.prdFilter === 'unlinked' ? ' selected' : '') + '>Unlinked (' + statsForPrd('unlinked').total + ')</option>' +
+          '</select>' +
+          '<div class="seg sm">' +
+            '<button type="button" class="' + (st.boardView === 'columns' ? 'on' : '') + '" data-act="board-view" data-v="columns">Columns</button>' +
+            '<button type="button" class="' + (st.boardView === 'by-prd' ? 'on' : '') + '" data-act="board-view" data-v="by-prd">By PRD</button>' +
+          '</div>' +
+          '<button class="btn sm ghost" type="button" data-act="toggle-strip" title="Toggle PRD epic strip">' + (st.stripOpen ? '▴ Strip' : '▾ Strip') + '</button>'
+        : '') +
+      '<a class="btn sm" href="prd-editor-m25.html" title="Open PRDs screen">◫ PRDs</a>' +
+      '<button class="btn sm" type="button" data-act="go-screen" data-v="plan">¶ Plan</button>' +
+      '<button class="btn sm primary" type="button" data-act="open-new-card" data-prd="' + (st.hasPrds && st.prdFilter && st.prdFilter !== 'unlinked' ? st.prdFilter : '') + '">+ New card</button>' +
+    '</div>';
+
+    var bodyHtml = '';
+    if (!st.hasPrds || st.boardView === 'columns') {
+      var colsHtml = ORDER.map(function (col) {
+        var list = filtered.filter(function (c) { return c.status === col; });
+        return '<section class="kcol ' + col + '" style="min-width:170px">' +
+          '<div class="kcol-head"><span class="sdot s-' + col + '"></span>' + COL_LABELS[col] +
+            '<span class="faint" style="font-weight:400">' + list.length + '</span></div>' +
+          '<div class="kcol-body">' + (list.length ? list.map(function (c) { return renderCard(c, st.hasPrds); }).join('') : '<span class="faint xs" style="padding:6px">No cards</span>') + '</div>' +
+          (col === 'todo' ? '<div class="kcol-foot"><button class="btn sm ghost" style="width:100%" type="button" data-act="open-new-card" data-prd="' + (st.hasPrds && st.prdFilter && st.prdFilter !== 'unlinked' ? st.prdFilter : '') + '">+ Add card</button></div>' : '') +
+        '</section>';
+      }).join('');
+      bodyHtml = '<div class="with-detail" style="min-height:480px">' +
+        '<div class="main"><div class="kanban" style="padding:12px">' + colsHtml + '</div></div>' +
+        renderCardDetail() +
+      '</div>';
+    } else {
+      // By PRD collapsible epic groups
+      var groups = [
+        { id: 'PRD-1', prd: prdById('PRD-1') },
+        { id: 'PRD-2', prd: prdById('PRD-2') },
+        { id: 'unlinked', prd: null }
+      ].filter(function (g) {
+        return !st.prdFilter || st.prdFilter === g.id;
+      });
+
+      var groupsHtml = groups.map(function (g) {
+        var s = statsForPrd(g.id);
+        var pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
+        var fillCls = pct === 100 ? 'done' : (s.blocked > 0 ? 'warn' : '');
+        var collapsed = !!st.collapsedGroups[g.id];
+        var gCards = st.cards.filter(function (c) { return g.id === 'unlinked' ? !c.prd : c.prd === g.id; });
+        return '<div class="prd-group' + (collapsed ? ' collapsed' : '') + '">' +
+          '<div class="prd-group-head" data-act="toggle-group" data-gid="' + g.id + '">' +
+            '<span class="chev">' + (collapsed ? '▸' : '▾') + '</span>' +
+            (g.prd
+              ? '<span class="prd-key ' + g.prd.status + '">' + esc(g.prd.id) + '</span>' +
+                '<b class="small">' + esc(g.prd.title) + '</b>' +
+                '<span class="prd-status ' + g.prd.status + '">' + statusLabel(g.prd.status) + '</span>'
+              : '<b class="small">Unlinked cards</b><span class="faint xs">(no parent PRD)</span>') +
+            '<div class="prd-prog" style="width:168px">' +
+              '<span class="track"><span class="fill ' + fillCls + '" style="width:' + pct + '%"></span></span>' +
+              '<span class="txt"><b>' + s.done + '/' + s.total + '</b> done</span>' +
+            '</div>' +
+            '<span class="grow"></span>' +
+            '<div class="row gap-1" data-stop>' +
+              (g.prd ? '<a class="btn sm ghost" href="prd-editor-m25.html">Open PRD ↗</a>' : '') +
+              '<button class="btn sm" type="button" data-act="open-new-card" data-prd="' + (g.prd ? g.prd.id : '') + '">+ Add card</button>' +
+            '</div>' +
+          '</div>' +
+          (!collapsed
+            ? '<div class="prd-group-body">' +
+                ORDER.map(function (col) {
+                  var colCards = gCards.filter(function (c) { return c.status === col; });
+                  return '<div class="prd-group-col">' +
+                    '<div class="prd-group-col-hd"><span class="sdot s-' + col + '"></span><span>' + COL_LABELS[col] + '</span><span class="faint">' + colCards.length + '</span></div>' +
+                    (colCards.length ? colCards.map(function (c) { return renderCard(c, false); }).join('') : '<span class="faint xs">—</span>') +
+                  '</div>';
+                }).join('') +
+              '</div>'
+            : '') +
+        '</div>';
+      }).join('');
+
+      bodyHtml = '<div class="with-detail" style="min-height:480px">' +
+        '<div class="main"><div class="prd-groups-wrap">' + groupsHtml + '</div></div>' +
+        renderCardDetail() +
+      '</div>';
+    }
+
+    return header +
+      renderPrdSummaryStrip() +
+      (st.toast ? '<div class="wf-toast"><span class="ok-mk">✓</span><span class="grow">' + st.toast + '</span><button class="btn sm ghost" type="button" data-act="clear-toast">✕</button></div>' : '') +
+      bodyHtml;
+  }
+
+  function renderPlanMarkdown(md) {
+    var lines = md.split('\n'), out = [], inUl = false;
+    function closeUl() { if (inUl) { out.push('</ul>'); inUl = false; } }
+    function inline(s) {
+      return esc(s)
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+        .replace(/\b(PRD-\d+)\b/g, '<span class="prd-key sm">$1</span>');
+    }
+    lines.forEach(function (l) {
+      var m;
+      if (!l.trim()) { closeUl(); return; }
+      if ((m = /^(#{1,3})\s+(.*)$/.exec(l))) { closeUl(); out.push('<h' + m[1].length + '>' + inline(m[2]) + '</h' + m[1].length + '>'); return; }
+      if ((m = /^-\s+\[( |x)\]\s+(.*)$/.exec(l))) {
+        if (!inUl) { out.push('<ul>'); inUl = true; }
+        out.push('<li class="task' + (m[1] === 'x' ? ' on' : '') + '"><span class="box">' + (m[1] === 'x' ? '✓' : '') + '</span>' + inline(m[2]) + '</li>');
+        return;
+      }
+      if ((m = /^-\s+(.*)$/.exec(l))) {
+        if (!inUl) { out.push('<ul>'); inUl = true; }
+        out.push('<li>' + inline(m[1]) + '</li>'); return;
+      }
+      closeUl(); out.push('<p>' + inline(l) + '</p>');
+    });
+    closeUl();
+    return out.join('\n');
+  }
+
+  function renderPlanScreen() {
+    var header = '<div class="prd-list-head" style="padding:8px 16px;min-height:48px">' +
+      '<h2>Plan</h2><span class="faint mono xs">board.md</span>' +
+      '<div class="seg sm">' +
+        '<button type="button" class="' + (st.planView === 'md' ? 'on' : '') + '" data-act="plan-view" data-v="md">Rendered</button>' +
+        '<button type="button" class="' + (st.planView === 'src' ? 'on' : '') + '" data-act="plan-view" data-v="src">Source</button>' +
+      '</div>' +
+      '<span class="grow"></span>' +
+      '<button class="btn sm ghost" type="button" data-act="toggle-plan-prds">' + (st.planHasPrds ? 'Preview: No PRDs' : 'Preview: With PRDs') + '</button>' +
+      '<a class="btn sm" href="prd-editor-m25.html">◫ PRDs</a>' +
+      '<button class="btn sm primary" type="button" data-act="ask-lead-toast">Ask lead to change…</button>' +
+    '</div>' +
+    '<div class="ro-banner">' +
+      '<span class="ro">read only</span>' +
+      '<span class="grow">Only the orchestrator <span class="tag lead">lead</span> writes <code>board.md</code>. Right rail (320 px) links PRDs to matched milestones and Board progress.</span>' +
+      '<span class="faint xs">rev 14 · 6 min ago</span>' +
+    '</div>';
+
+    var docPane = '<div class="panel plan-m25-doc">' +
+      (st.planView === 'md'
+        ? '<div class="md">' + renderPlanMarkdown(BOARD_MD) + '</div>'
+        : '<pre class="wf-raw-pre" style="border:0;max-height:none;padding:16px 20px">' + esc(BOARD_MD) + '</pre>') +
+    '</div>';
+
+    var prdsRailPanel = '';
+    if (!st.planHasPrds) {
+      prdsRailPanel = '<div class="panel">' +
+        '<div class="panel-head"><span class="section-label grow">PRDs</span><a class="btn sm" href="prd-editor-m25.html">+ New PRD</a></div>' +
+        '<div class="panel-body small muted">No PRDs in this folder yet. <a href="prd-editor-m25.html">Create PRD →</a></div>' +
+      '</div>';
+    } else {
+      var railCards = PRDS_DATA.filter(function (p) { return p.status !== 'archived'; }).map(function (p) {
+        var s = p.id === 'PRD-3' ? { total: 5, done: 5, doing: 0, blocked: 0 } : statsForPrd(p.id);
+        var pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
+        var fillCls = pct === 100 ? 'done' : (s.blocked > 0 ? 'warn' : '');
+        return '<div class="plan-prd-card">' +
+          '<div class="hd">' +
+            '<span class="prd-key sm ' + p.status + '">' + esc(p.id) + '</span>' +
+            '<span class="prd-status ' + p.status + '" style="height:18px;font-size:10px">' + statusLabel(p.status) + '</span>' +
+            '<span class="faint xs" style="margin-left:auto">' + esc(p.milestone) + '</span>' +
+          '</div>' +
+          '<span class="ttl">' + esc(p.title) + '</span>' +
+          '<div class="prd-prog block">' +
+            '<span class="track"><span class="fill ' + fillCls + '" style="width:' + pct + '%"></span></span>' +
+            '<span class="txt"><b>' + s.done + '/' + s.total + '</b> done</span>' +
+          '</div>' +
+          '<span class="xs faint">' + s.done + '/' + s.total + ' done' +
+            (s.doing ? ' · ' + s.doing + ' doing' : '') +
+            (s.blocked ? ' · <span style="color:var(--warn)">' + s.blocked + ' blocked</span>' : '') +
+          '</span>' +
+          (p.planMatch
+            ? '<span class="ms-chip" title="Matched via find_plan_milestones"><span>¶</span><span class="ellipsis"><b>' + esc(p.planMatch) + '</b></span></span>'
+            : '<span class="ms-chip none">Not referenced in board.md yet</span>') +
+          '<div class="plan-prd-acts">' +
+            '<a class="btn sm" href="prd-editor-m25.html">Open / Edit</a>' +
+            '<button class="btn sm" type="button" data-act="plan-to-cards" data-id="' + p.id + '">Cards</button>' +
+            (p.status === 'active' || p.status === 'draft'
+              ? '<button class="btn sm primary" type="button" data-act="develop-lead" data-id="' + p.id + '">Develop with lead</button>'
+              : '') +
+          '</div>' +
+        '</div>';
+      }).join('');
+
+      prdsRailPanel = '<div class="panel">' +
+        '<div class="panel-head"><span class="section-label grow">PRDs · 3</span><a class="btn sm" href="prd-editor-m25.html">+ New PRD</a></div>' +
+        '<div>' + railCards + '</div>' +
+      '</div>';
+    }
+
+    var refusedPanel = '<div class="panel">' +
+      '<div class="panel-head"><span class="section-label grow">Refused edits</span><span class="faint xs">1</span></div>' +
+      '<div class="panel-body col gap-1 small">' +
+        '<div class="row"><span class="avatar" style="width:20px;height:20px;font-size:9px">AD</span><b>api-dev</b><span class="faint xs">· today 13:52</span></div>' +
+        '<span class="mono xs faint">+1 line under M26 | User Auth</span>' +
+        '<span class="xs" style="color:var(--danger)">reverted · logged · api-dev notified</span>' +
+      '</div>' +
+    '</div>';
+
+    return header +
+      (st.toast ? '<div class="wf-toast"><span class="ok-mk">✓</span><span class="grow">' + st.toast + '</span><button class="btn sm ghost" type="button" data-act="clear-toast">✕</button></div>' : '') +
+      '<div class="plan-m25-layout">' +
+        docPane +
+        '<aside class="plan-m25-rail">' + prdsRailPanel + refusedPanel + '</aside>' +
+      '</div>';
+  }
+
+  function renderNewCardModal() {
+    if (!st.newModalOpen) return '';
+    return '<div class="wf-scrim" data-scrim>' +
+      '<div class="dialog narrow">' +
+        '<div class="dialog-head"><h2 class="grow">New card</h2><span class="mono xs faint">AUTH-' + st.nextCardNum + ' · auto-assigned</span></div>' +
+        '<div class="dialog-body">' +
+          '<div class="field"><label>Title *</label><input class="input" id="nc-title" value="Verify PKCE code_verifier entropy &amp; replay guard"></div>' +
+          '<div class="grid-2">' +
+            '<div class="field"><label>Assignee</label><select class="select" id="nc-who"><option value="">Unassigned (lead picks)</option><option value="api-dev" selected>api-dev</option><option value="ui-dev">ui-dev</option><option value="tester">tester</option><option value="lead">lead</option></select></div>' +
+            '<div class="field"><label>Priority</label><select class="select" id="nc-prio"><option value="1" selected>P1 · high</option><option value="2">P2 · normal</option><option value="3">P3 · low</option></select></div>' +
+          '</div>' +
+          (st.hasPrds
+            ? '<div class="field"><label>Parent PRD</label>' +
+                '<select class="select" id="nc-prd">' +
+                  '<option value=""' + (!st.newCardPrd ? ' selected' : '') + '>None (unlinked)</option>' +
+                  PRDS_DATA.filter(function (p) { return p.status !== 'archived'; }).map(function (p) {
+                    return '<option value="' + p.id + '"' + (st.newCardPrd === p.id ? ' selected' : '') + '>' + p.id + ' · ' + esc(p.title) + ' [' + statusLabel(p.status) + ']</option>';
+                  }).join('') +
+                '</select>' +
+                '<span class="hint">Defaults to your active Board PRD filter. Saved as <code>"prd": "' + esc(st.newCardPrd || '…') + '"</code> in <code>tasks.json</code>.</span>' +
+              '</div>'
+            : '') +
+        '</div>' +
+        '<div class="dialog-foot"><span class="grow"></span><button class="btn" type="button" data-act="close-modal">Cancel</button><button class="btn primary" type="button" data-act="create-card">Create AUTH-' + st.nextCardNum + '</button></div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function selectPreset(p) {
+    st.preset = p;
+    st.newModalOpen = false;
+    st.toast = null;
+    if (p === 'noPrds') {
+      st.screen = 'board'; st.hasPrds = false; st.boardView = 'columns'; st.prdFilter = ''; st.selectedCard = 'AUTH-12';
+    } else if (p === 'columns') {
+      st.screen = 'board'; st.hasPrds = true; st.boardView = 'columns'; st.prdFilter = 'PRD-1'; st.stripOpen = true; st.selectedCard = 'AUTH-12';
+    } else if (p === 'newCard') {
+      st.screen = 'board'; st.hasPrds = true; st.boardView = 'columns'; st.prdFilter = 'PRD-1'; st.stripOpen = true; st.newCardPrd = 'PRD-1'; st.newModalOpen = true;
+    } else if (p === 'byPrd') {
+      st.screen = 'board'; st.hasPrds = true; st.boardView = 'by-prd'; st.prdFilter = ''; st.stripOpen = true; st.collapsedGroups = {}; st.selectedCard = 'AUTH-12';
+    } else if (p === 'planPrds') {
+      st.screen = 'plan'; st.hasPrds = true; st.planHasPrds = true; st.planView = 'md';
+    }
+    render();
+  }
+
+  function render() {
+    document.getElementById('bp-switcher').innerHTML = Object.keys(STATES).map(function (k) {
+      return '<button type="button" class="btn sm' + (st.preset === k ? ' on' : '') + '" data-preset="' + k + '">' + STATES[k].label + '</button>';
+    }).join('');
+    document.getElementById('bp-state-note').textContent = STATES[st.preset].note;
+
+    var mainHtml = st.screen === 'plan' ? renderPlanScreen() : renderBoardScreen();
+
+    document.getElementById('bp-frame').innerHTML =
+      '<div class="app-mock-title">' +
+        '<span class="brand-mark" style="width:16px;height:16px;font-size:9px">AM</span>' +
+        '<b>Agent Monitor 0.1.0 — auth-platform</b>' +
+        '<span class="faint mono xs">' + (st.screen === 'plan' ? 'Plan (board.md)' : 'Task Board (tasks.json)') + '</span>' +
+        '<span class="win-btns">─ ▢ ✕</span>' +
+      '</div>' +
+      '<div class="m25-app-body">' +
+        renderMiniSidebar() +
+        '<div class="m25-stage-main">' + mainHtml + '</div>' +
+      '</div>' +
+      renderNewCardModal();
+  }
+
+  document.addEventListener('click', function (e) {
+    var pre = e.target.closest('[data-preset]');
+    if (pre) { selectPreset(pre.dataset.preset); return; }
+    if (e.target.hasAttribute('data-scrim')) { st.newModalOpen = false; render(); return; }
+
+    var el = e.target.closest('[data-act]');
+    if (!el) return;
+    if (e.target.closest('[data-stop]') && !el.closest('[data-stop]')) return;
+    var act = el.dataset.act;
+
+    if (act === 'go-screen') { e.preventDefault(); st.screen = el.dataset.v; render(); return; }
+    if (act === 'set-prd-filter') { st.prdFilter = el.dataset.v; render(); return; }
+    if (act === 'board-view') { st.boardView = el.dataset.v; render(); return; }
+    if (act === 'toggle-strip') { st.stripOpen = !st.stripOpen; render(); return; }
+    if (act === 'toggle-archived') { st.showArchived = !st.showArchived; render(); return; }
+    if (act === 'toggle-group') { var g = el.dataset.gid; st.collapsedGroups[g] = !st.collapsedGroups[g]; render(); return; }
+    if (act === 'sel-card') { st.selectedCard = el.dataset.id; render(); return; }
+    if (act === 'close-detail') { st.selectedCard = null; render(); return; }
+    if (act === 'mv-card') {
+      var c = st.cards.find(function (x) { return x.id === el.dataset.id; });
+      if (c) {
+        var ni = ORDER.indexOf(c.status) + (+el.dataset.dir);
+        if (ORDER[ni]) { c.status = ORDER[ni]; st.selectedCard = c.id; render(); }
+      }
+      return;
+    }
+    if (act === 'open-new-card') { st.newCardPrd = el.dataset.prd || ''; st.newModalOpen = true; render(); return; }
+    if (act === 'close-modal') { st.newModalOpen = false; render(); return; }
+    if (act === 'create-card') {
+      var ttl = (document.getElementById('nc-title').value || '').trim() || 'New task';
+      var who = document.getElementById('nc-who').value;
+      var prio = +document.getElementById('nc-prio').value;
+      var prdEl = document.getElementById('nc-prd');
+      var prdVal = prdEl ? (prdEl.value || null) : null;
+      var id = 'AUTH-' + st.nextCardNum++;
+      st.cards.unshift({ id: id, title: ttl, status: 'todo', assignee: who, priority: prio, prd: prdVal, deps: [], ask: 0 });
+      st.selectedCard = id;
+      st.newModalOpen = false;
+      st.toast = 'Created <b>' + esc(id) + '</b>' + (prdVal ? ' linked to <span class="prd-key sm">' + esc(prdVal) + '</span>' : ' (unlinked)') + '.';
+      render(); return;
+    }
+    if (act === 'plan-view') { st.planView = el.dataset.v; render(); return; }
+    if (act === 'toggle-plan-prds') { st.planHasPrds = !st.planHasPrds; render(); return; }
+    if (act === 'plan-to-cards') {
+      st.screen = 'board'; st.hasPrds = true; st.boardView = 'columns';
+      st.prdFilter = el.dataset.id === 'PRD-3' ? '' : el.dataset.id;
+      st.toast = 'Filtered Board to <b>' + esc(el.dataset.id) + '</b> from Plan right rail.';
+      render(); return;
+    }
+    if (act === 'develop-lead') {
+      st.toast = 'Switched to <b>Floor · lead</b> with composer set to <code>PRD dev</code> targeting <b>' + esc(el.dataset.id) + '</b> (persisted via <code>PrdSetComposerPref</code>).';
+      render(); return;
+    }
+    if (act === 'ask-lead-toast') {
+      st.toast = 'Opened "Ask lead to change plan" dialog (queues request to <b>lead</b>).';
+      render(); return;
+    }
+    if (act === 'clear-toast') { st.toast = null; render(); return; }
+  });
+
+  document.addEventListener('change', function (e) {
+    if (e.target.dataset.act === 'filter-prd-select') { st.prdFilter = e.target.value; render(); return; }
+    if (e.target.dataset.act === 'detail-prd') {
+      var c = st.cards.find(function (x) { return x.id === e.target.dataset.id; });
+      if (c) {
+        c.prd = e.target.value || null;
+        st.toast = 'Updated <b>' + esc(c.id) + '</b> via <code>BoardEdit</code> → <code>"prd": ' + (c.prd ? '"' + esc(c.prd) + '"' : 'null') + '</code>. Epic progress bars updated.';
+        render();
+      }
+      return;
+    }
+    if (e.target.dataset.act === 'detail-status') {
+      var c2 = st.cards.find(function (x) { return x.id === e.target.dataset.id; });
+      if (c2) { c2.status = e.target.value; render(); }
+      return;
+    }
+  });
+
+  selectPreset('columns');
+})();
+</script>
+</body>
+</html>

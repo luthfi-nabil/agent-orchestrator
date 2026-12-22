@@ -1,12 +1,14 @@
-//! S13 Plan (mockup: design/plan-board.html). `board.md` shown read only, rendered or as source.
-//! Only the orchestrator (`lead`) writes it; the app reverts anyone else's edit and lists it
-//! under "Refused edits". "Ask lead to change…" opens the message dialog to lead.
+//! S13 Plan (mockup: design/plan-board.html & board-plan-prd-m25.html). `board.md` shown read only,
+//! rendered or as source. Only the orchestrator (`lead`) writes it; the app reverts anyone else's
+//! edit and lists it under "Refused edits". When PRDs exist, surfaces PRDs in a 320 px right rail
+//! above Refused edits with progress, matched `board.md` milestones, and quick actions (M25.3).
 
 use iced::widget::{column, container, row, scrollable};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message};
 use crate::model::*;
+use crate::prd::{find_plan_milestones, PrdMsg};
 use crate::theme::*;
 use crate::ui::*;
 
@@ -22,6 +24,7 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
         return label("No folder open.", TS_SM, t.text_faint).into();
     };
     let plan = &floor.plan;
+    let has_prds = !floor.prds.items.is_empty();
     let lead = floor
         .agents
         .iter()
@@ -41,6 +44,12 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
             "Ask lead to change…",
             Btn::Default,
             lead.map(|l| Message::OpenCompose(l.id.clone()))
+        ),
+        btn(
+            &t,
+            "◫ PRDs",
+            Btn::Default,
+            Some(Message::Nav(crate::app::Screen::Prds))
         ),
         btn(
             &t,
@@ -108,6 +117,103 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
         .height(Length::Fill)
         .style(move |_| boxed(bg, line, R_LG));
 
+    // Right rail: PRDs panel (when PRDs exist, or quiet CTA when empty) + Refused edits
+    let mut rail = column![].spacing(SP_3);
+    if has_prds {
+        let mut prds_col = column![row![
+            bold("PRDS", TS_XS, t.text_faint),
+            grow(),
+            btn_sm(
+                &t,
+                "+ New PRD",
+                Btn::Ghost,
+                Some(Message::Prd(PrdMsg::OpenCreateModal(true))),
+            ),
+        ]
+        .align_y(Alignment::Center)]
+        .spacing(SP_2);
+
+        for p in &floor.prds.items {
+            let (done, total, doing, blocked) =
+                super::prd::prd_progress_stats(&floor.board.cards, &p.id);
+            let milestones = find_plan_milestones(&plan.text, &p.id);
+            let mut card = column![
+                row![
+                    super::prd::prd_key_chip(&t, &p.id, Some(p.status)),
+                    super::prd::prd_status_pill(&t, p.status),
+                ]
+                .spacing(SP_1)
+                .align_y(Alignment::Center),
+                bold(p.title.clone(), TS_SM, t.text),
+                super::prd::progress_bar(&t, done, total, blocked, 110.0),
+                label(
+                    format!("{done}/{total} done · {doing} doing · {blocked} blocked"),
+                    TS_XS,
+                    t.text_faint
+                ),
+            ]
+            .spacing(4);
+
+            if milestones.is_empty() {
+                card = card.push(label("Not referenced in board.md yet", TS_XS, t.text_faint));
+            } else {
+                for m in milestones {
+                    card = card.push(label(format!("¶ {m}"), TS_XS, t.accent));
+                }
+            }
+
+            let mut acts = row![
+                btn_sm(
+                    &t,
+                    "Open / Edit",
+                    Btn::Default,
+                    Some(Message::Prd(PrdMsg::Open(p.id.clone()))),
+                ),
+                btn_sm(
+                    &t,
+                    "Cards",
+                    Btn::Default,
+                    Some(Message::Prd(PrdMsg::ViewCards(p.id.clone()))),
+                ),
+            ]
+            .spacing(SP_1);
+            if p.status.is_targetable() && lead.is_some() {
+                acts = acts.push(btn_sm(
+                    &t,
+                    "Develop with lead",
+                    Btn::Primary,
+                    Some(Message::PlanDevelopWithLead(p.id.clone())),
+                ));
+            }
+            card = card.push(acts.wrap().vertical_spacing(4.0));
+
+            let (pb, pl) = (t.bg_sunken, t.border);
+            prds_col = prds_col.push(
+                container(card)
+                    .padding(SP_2)
+                    .width(Length::Fill)
+                    .style(move |_| boxed(pb, pl, R_MD)),
+            );
+        }
+        rail = rail.push(prds_col).push(hline(&t));
+    } else {
+        rail = rail
+            .push(
+                row![
+                    label("No PRDs yet", TS_XS, t.text_faint),
+                    grow(),
+                    btn_sm(
+                        &t,
+                        "Create PRD",
+                        Btn::Ghost,
+                        Some(Message::Nav(crate::app::Screen::Prds)),
+                    ),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .push(hline(&t));
+    }
+
     // Refused edits
     let mut refused = column![row![
         bold("REFUSED EDITS", TS_XS, t.text_faint),
@@ -141,8 +247,11 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
                 .style(move |_| boxed(rb, rl, R_MD)),
         );
     }
-    let side = container(scrollable(container(refused).padding(SP_3)))
-        .width(Length::Fixed(280.0))
+    rail = rail.push(refused);
+
+    let rail_w = if has_prds { 320.0 } else { 280.0 };
+    let side = container(scrollable(container(rail).padding(SP_3)))
+        .width(Length::Fixed(rail_w))
         .height(Length::Fill)
         .style(move |_| boxed(bg, line, R_LG));
 

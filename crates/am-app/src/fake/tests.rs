@@ -264,6 +264,7 @@ B"
             attachments: vec![],
             in_reply_to: None,
             chosen: vec![],
+            prd_id: None,
         },
     );
     let f = last_floor(b.poll());
@@ -868,4 +869,49 @@ fn cancel_turn_and_resend_cancelled_round_trip_in_fake_backend() {
             ..
         } if agent == "qa"
     )));
+}
+
+#[test]
+fn hfm1_hfm7_refresh_models_buttons_run_then_settle_in_the_demo() {
+    let mut b = FakeBackend::new();
+    let get = |b: &FakeBackend, prov: Provider| {
+        b.providers()
+            .into_iter()
+            .find(|p| p.cfg.provider == prov)
+            .unwrap()
+    };
+    // HFM-1: one provider runs ("Refreshing…", disabled) and settles with a result line.
+    b.provider_cmd(ProviderCmd::RefreshModels(Provider::Antigravity));
+    assert!(get(&b, Provider::Antigravity).models_refresh.running);
+    assert!(!get(&b, Provider::Codex).models_refresh.running);
+    for _ in 0..20 {
+        b.poll();
+    }
+    let agy = get(&b, Provider::Antigravity);
+    assert!(!agy.models_refresh.running);
+    assert!(
+        agy.models_refresh.note.contains("models") && agy.models_refresh.note.contains("refreshed"),
+        "{:?}",
+        agy.models_refresh
+    );
+    // A provider with no list command never runs.
+    b.provider_cmd(ProviderCmd::RefreshModels(Provider::Cursor));
+    assert!(!get(&b, Provider::Cursor).models_refresh.running);
+    assert!(!get(&b, Provider::Cursor).can_refresh_models());
+    b.provider_cmd(ProviderCmd::RefreshModels(Provider::ClaudeCode));
+    assert!(get(&b, Provider::ClaudeCode).models_refresh.running);
+    // HFM-7: refresh all runs every provider that has a list command, and only those.
+    b.provider_cmd(ProviderCmd::RefreshAllModels);
+    for p in b.providers() {
+        assert_eq!(
+            p.models_refresh.running,
+            p.can_refresh_models(),
+            "{:?}",
+            p.cfg.provider
+        );
+    }
+    for _ in 0..20 {
+        b.poll();
+    }
+    assert!(b.providers().iter().all(|p| !p.models_refresh.running));
 }

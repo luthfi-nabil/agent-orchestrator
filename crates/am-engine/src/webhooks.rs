@@ -303,6 +303,7 @@ impl Floor {
                     assignee: Some(target.clone()),
                     priority: None,
                     deps: vec![],
+                    prd: None,
                 },
             )?;
             if let Some(c) = b.card_mut(&key) {
@@ -461,6 +462,7 @@ impl Floor {
             Some(&target),
             json!({ "item": id, "source": "automation", "kind": "prompt" }),
         );
+        self.try_wake_for_work(&target, "webhook", false);
         Ok(())
     }
 

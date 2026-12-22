@@ -38,6 +38,19 @@ pub(super) fn state_from(s: CoreState) -> AgentState {
     }
 }
 
+pub(super) fn stop_reason_from(r: am_engine::StopReason) -> StopReason {
+    match r {
+        am_engine::StopReason::Sleeping => StopReason::Sleeping,
+        am_engine::StopReason::HandedOff => StopReason::HandedOff,
+        am_engine::StopReason::BreakerStop => StopReason::BreakerStop,
+        am_engine::StopReason::LimitRefused => StopReason::LimitRefused,
+        am_engine::StopReason::NotLoggedIn => StopReason::NotLoggedIn,
+        am_engine::StopReason::StartFailed => StopReason::StartFailed,
+        am_engine::StopReason::BackgroundDeferred => StopReason::BackgroundDeferred,
+        am_engine::StopReason::Exited => StopReason::Exited,
+    }
+}
+
 fn map_queue_pause(
     paused: bool,
     reasons: &[am_core::queue::PauseReason],
@@ -117,6 +130,104 @@ pub(super) fn agent_info(v: &AgentView) -> AgentInfo {
         },
         session_missing: v.session_missing,
         cancelling: v.cancelling,
+        stopping: v.stopping,
+        stop_reason: v.stop_reason.map(stop_reason_from),
+        sleep_at: v.sleep_at.clone(),
+        wake_failed: v.wake_failed.clone(),
+        handed_off_to: v.handed_off_to.clone(),
+        handed_off_at: v.handed_off_at.clone(),
+        handed_off_from: v.handed_off_from.clone(),
+    }
+}
+
+pub(super) fn handoff_note(e: am_engine::HandoffEvent) -> crate::handoff::HandoffNote {
+    use crate::handoff::{
+        HandoffAutomationRef, HandoffNote, HandoffPreview, HandoffTargetCandidate,
+    };
+    use am_engine::HandoffEvent as E;
+    match e {
+        E::Started {
+            kind,
+            source,
+            target,
+        } => HandoffNote::Started {
+            kind,
+            source,
+            target,
+        },
+        E::Done {
+            kind,
+            source,
+            target,
+            provider,
+            model,
+            summary_note,
+        } => HandoffNote::Done {
+            kind,
+            source,
+            target,
+            provider: provider.as_deref().map(Provider::from_id),
+            model,
+            summary_note,
+        },
+        E::Failed {
+            kind,
+            source,
+            reason,
+        } => HandoffNote::Failed {
+            kind,
+            source,
+            reason,
+        },
+        E::OpenLeadModal => HandoffNote::OpenLeadModal,
+        E::Preview(p) => HandoffNote::Preview(HandoffPreview {
+            source: p.source,
+            source_name: p.source_name,
+            is_temp: p.is_temp,
+            sleeping: p.sleeping,
+            paused: p.paused,
+            tearing_down: p.tearing_down,
+            eligible_queue_count: p.eligible_queue_count,
+            eligible_inbox_count: p.eligible_inbox_count,
+            open_cards_count: p.open_cards_count,
+            open_asks_count: p.open_asks_count,
+            automations: p
+                .automations
+                .into_iter()
+                .map(|a| HandoffAutomationRef {
+                    id: a.id,
+                    kind: a.kind,
+                    label: a.label,
+                    enabled: a.enabled,
+                })
+                .collect(),
+            candidates: p
+                .candidates
+                .into_iter()
+                .map(|c| HandoffTargetCandidate {
+                    id: c.id,
+                    name: c.name,
+                    provider: Provider::from_id(&c.provider),
+                    model: c.model,
+                    sleeping: c.sleeping,
+                    running: c.running,
+                })
+                .collect(),
+            refusal: p.refusal,
+        }),
+    }
+}
+
+pub(super) fn sleep_note(e: am_engine::SleepEvent) -> SleepNote {
+    use am_engine::SleepEvent as E;
+    match e {
+        E::Slept { agent, by } => SleepNote::Slept { agent, by },
+        E::NeedsConfirm { agent, provider } => SleepNote::NeedsConfirm { agent, provider },
+        E::Refused { agent, reason } => SleepNote::Refused { agent, reason },
+        E::Woken { agent, by } => SleepNote::Woken { agent, by },
+        E::WakeFailed { agent, reason } => SleepNote::WakeFailed { agent, reason },
+        E::StartedAll { woken } => SleepNote::StartedAll { woken },
+        E::BackgroundTabsSetting { enabled } => SleepNote::BackgroundTabsSetting { enabled },
     }
 }
 
@@ -306,6 +417,7 @@ pub(super) fn map_queue(
                 .map(crate::composer_map::view_att)
                 .collect(),
             steer: it.delivery == am_core::queue::Delivery::Now,
+            prd_id: it.prd_id.clone(),
         };
         if it.state.is_open() {
             items.push(item);
@@ -401,6 +513,7 @@ pub(super) fn map_board(b: &am_engine::BoardView) -> BoardData {
                     .and_then(|v| v.as_i64())
                     .map(|n| n.clamp(1, 3) as u8),
                 deps: c.deps.clone(),
+                prd: c.prd.clone(),
             })
             .collect(),
         asks: b.asks.iter().map(map_ask).collect(),
@@ -471,5 +584,211 @@ pub(super) fn map_plan(p: &am_engine::PlanView) -> PlanData {
                 kept_at: r.kept_at.clone(),
             })
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_agent_view() -> AgentView {
+        AgentView {
+            record: AgentRecord {
+                id: "dev".into(),
+                name: "Dev".into(),
+                cwd: std::path::PathBuf::from("."),
+                provider: "claude".into(),
+                model: "sonnet-5.5".into(),
+                role: "dev".into(),
+                goal: "work".into(),
+                created_at: "2026-12-20T00:00:00Z".into(),
+                ..Default::default()
+            },
+            state: CoreState::Idle,
+            session_missing: false,
+            running: false,
+            last_tool: None,
+            tokens: None,
+            cost_usd: None,
+            context_pct: None,
+            model_seen: None,
+            model_detected: None,
+            model_source: Default::default(),
+            model_differs: false,
+            last_active: None,
+            inbox_backlog: 0,
+            start_error: None,
+            queue_len: 0,
+            queue_failed: 0,
+            queue_paused: false,
+            pause_reasons: vec![],
+            brief_unconfirmed: false,
+            not_logged_in: None,
+            login_checking: false,
+            skip_effective: true,
+            skip_from_agent: false,
+            skip_launched: None,
+            cancelling: false,
+            stopping: false,
+            stop_reason: None,
+            sleep_at: None,
+            wake_failed: None,
+            handed_off_to: None,
+            handed_off_at: None,
+            handed_off_from: None,
+        }
+    }
+
+    #[test]
+    fn maps_all_stop_reasons_and_stopping_flag() {
+        let cases = [
+            (
+                am_engine::StopReason::Sleeping,
+                StopReason::Sleeping,
+                true,
+                false,
+            ),
+            (
+                am_engine::StopReason::HandedOff,
+                StopReason::HandedOff,
+                true,
+                false,
+            ),
+            (
+                am_engine::StopReason::BreakerStop,
+                StopReason::BreakerStop,
+                true,
+                false,
+            ),
+            (
+                am_engine::StopReason::LimitRefused,
+                StopReason::LimitRefused,
+                true,
+                false,
+            ),
+            (
+                am_engine::StopReason::NotLoggedIn,
+                StopReason::NotLoggedIn,
+                false,
+                true,
+            ),
+            (
+                am_engine::StopReason::StartFailed,
+                StopReason::StartFailed,
+                false,
+                true,
+            ),
+            (
+                am_engine::StopReason::BackgroundDeferred,
+                StopReason::BackgroundDeferred,
+                true,
+                false,
+            ),
+            (
+                am_engine::StopReason::Exited,
+                StopReason::Exited,
+                false,
+                false,
+            ),
+        ];
+
+        for (eng_reason, ui_reason, intentional, failure) in cases {
+            let mut v = sample_agent_view();
+            v.stopping = true;
+            v.stop_reason = Some(eng_reason);
+            let mapped = agent_info(&v);
+            assert!(mapped.stopping);
+            assert_eq!(mapped.stop_reason, Some(ui_reason));
+            assert_eq!(ui_reason.is_intentional(), intentional);
+            assert_eq!(ui_reason.is_failure(), failure);
+            assert_eq!(ui_reason.is_intentional(), eng_reason.is_intentional());
+            assert_eq!(ui_reason.is_failure(), eng_reason.is_failure());
+        }
+
+        let running = sample_agent_view();
+        let mapped = agent_info(&running);
+        assert!(!mapped.stopping);
+        assert_eq!(mapped.stop_reason, None);
+        assert_eq!(mapped.sleep_at, None);
+        assert_eq!(mapped.wake_failed, None);
+
+        let mut sleeping = sample_agent_view();
+        sleeping.stop_reason = Some(am_engine::StopReason::Sleeping);
+        sleeping.sleep_at = Some("2026-12-20T00:00:00Z".into());
+        sleeping.wake_failed = Some("not logged in".into());
+        let mapped_sleep = agent_info(&sleeping);
+        assert!(mapped_sleep.is_sleeping());
+        assert_eq!(
+            mapped_sleep.sleep_at.as_deref(),
+            Some("2026-12-20T00:00:00Z")
+        );
+        assert_eq!(mapped_sleep.wake_failed.as_deref(), Some("not logged in"));
+    }
+
+    #[test]
+    fn maps_all_sleep_events() {
+        use am_engine::SleepEvent as E;
+        assert_eq!(
+            sleep_note(E::Slept {
+                agent: "lead".into(),
+                by: "auto".into()
+            }),
+            SleepNote::Slept {
+                agent: "lead".into(),
+                by: "auto".into()
+            }
+        );
+        assert_eq!(
+            sleep_note(E::NeedsConfirm {
+                agent: "ui".into(),
+                provider: "antigravity".into()
+            }),
+            SleepNote::NeedsConfirm {
+                agent: "ui".into(),
+                provider: "antigravity".into()
+            }
+        );
+        assert_eq!(
+            sleep_note(E::Refused {
+                agent: "temp-1".into(),
+                reason: "temps never sleep".into()
+            }),
+            SleepNote::Refused {
+                agent: "temp-1".into(),
+                reason: "temps never sleep".into()
+            }
+        );
+        assert_eq!(
+            sleep_note(E::Woken {
+                agent: "lead".into(),
+                by: "user".into()
+            }),
+            SleepNote::Woken {
+                agent: "lead".into(),
+                by: "user".into()
+            }
+        );
+        assert_eq!(
+            sleep_note(E::WakeFailed {
+                agent: "ui".into(),
+                reason: "login failed".into()
+            }),
+            SleepNote::WakeFailed {
+                agent: "ui".into(),
+                reason: "login failed".into()
+            }
+        );
+        assert_eq!(
+            sleep_note(E::StartedAll {
+                woken: vec!["lead".into(), "ui".into()]
+            }),
+            SleepNote::StartedAll {
+                woken: vec!["lead".into(), "ui".into()]
+            }
+        );
+        assert_eq!(
+            sleep_note(E::BackgroundTabsSetting { enabled: false }),
+            SleepNote::BackgroundTabsSetting { enabled: false }
+        );
     }
 }

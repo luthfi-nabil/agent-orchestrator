@@ -74,6 +74,9 @@ pub struct Capabilities {
     pub hooks: bool,
     pub tokens: TokenSource,
     pub resume: bool,
+    /// True when the provider supports explicit resume by per-agent session/conversation ID
+    /// (verified in `docs/spike-resume.md`, M23b-S01).
+    pub resume_by_id: bool,
     pub login_check: bool,
     /// Idle and permission prompts are read from the screen.
     pub screen_detection: bool,
@@ -88,6 +91,7 @@ impl Capabilities {
         hooks: false,
         tokens: TokenSource::None,
         resume: false,
+        resume_by_id: false,
         login_check: false,
         screen_detection: false,
         verified: false,
@@ -123,7 +127,9 @@ pub enum Telemetry {
         name: String,
         error: bool,
     },
-    Stop,
+    Stop {
+        bg_work: am_core::sleep::BgWorkState,
+    },
     Status {
         tokens: Option<u64>,
         cost_usd: Option<f64>,
@@ -289,6 +295,11 @@ pub trait Provider: Send + Sync {
     fn cancel_supported(&self) -> bool {
         false
     }
+    /// True when this provider supports explicit session resume by per-agent ID (never `-c`,
+    /// `--continue`, or `--last`, which risk cross-agent bleed in a shared folder; M23b-S01).
+    fn supports_session_resume(&self) -> bool {
+        false
+    }
 }
 
 // ---- program resolution ---------------------------------------------------------------------
@@ -434,23 +445,46 @@ pub fn expand_model_template(template: &str, model: Option<&str>) -> (Vec<String
 
 /// Credentials that would make a CLI bill per token instead of using the subscription login
 /// (F1.2 and F13.2 "not an API key"). Removed from child environments unless the agent opts out.
-pub const API_CREDENTIAL_VARS: [&str; 5] = [
+///
+/// These names are removed even when unset here, so a `command`/env override cannot bring them
+/// back. Any other variable that ends in `_API_KEY` or `_APIKEY` is removed too (see
+/// [`is_api_credential_var`]): the list cannot name every provider (review v0.2.1 M4).
+pub const API_CREDENTIAL_VARS: &[&str] = &[
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "OPENAI_API_KEY",
     "GEMINI_API_KEY",
     "GOOGLE_API_KEY",
+    "GOOGLE_GENAI_API_KEY",
+    "CURSOR_API_KEY",
+    "OPENROUTER_API_KEY",
+    "OPENCODE_API_KEY",
+    "CODEX_API_KEY",
+    "AZURE_OPENAI_API_KEY",
+    "MISTRAL_API_KEY",
+    "GROQ_API_KEY",
+    "XAI_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "TOGETHER_API_KEY",
+    "PERPLEXITY_API_KEY",
+    "COHERE_API_KEY",
 ];
 
 /// Harness variables injected by [`base_env`] that provider env overrides may never clobber.
 pub const RESERVED_HARNESS_VARS: [&str; 4] = ["AGENT_ID", "AGENT_NAME", "AGENT_DIR", "FLOOR_ROOT"];
 
-/// True if `k` is an API credential environment variable gated by Feature 13.
+/// True if `k` is an API credential environment variable gated by Feature 13: a known provider
+/// key name, or any name that ends in `_API_KEY` / `_APIKEY` (or is `API_KEY` itself).
 pub fn is_api_credential_var(k: &str) -> bool {
     let t = k.trim();
-    API_CREDENTIAL_VARS
+    if API_CREDENTIAL_VARS
         .iter()
         .any(|v| t.eq_ignore_ascii_case(v))
+    {
+        return true;
+    }
+    let up = t.to_ascii_uppercase();
+    up == "API_KEY" || up == "APIKEY" || up.ends_with("_API_KEY") || up.ends_with("_APIKEY")
 }
 
 /// True if `k` is a reserved harness environment variable (`AGENT_ID`, `AGENT_NAME`, `AGENT_DIR`, `FLOOR_ROOT`).
@@ -543,11 +577,20 @@ pub fn env_to_remove(allow_api_keys: bool) -> Vec<String> {
         // Remove them even when unset here: a `command`/env override must not reintroduce them.
         for name in API_CREDENTIAL_VARS {
             if !v.iter().any(|k| k.eq_ignore_ascii_case(name)) {
-                v.push(name.to_owned());
+                v.push((*name).to_owned());
             }
         }
     }
     v
+}
+
+/// Remove every inherited API-key variable (and the parent Claude session variables) from a
+/// provider probe or login check. Every probe goes through this so none can keep a credential
+/// the user's shell happens to export (review v0.2.1 M4).
+pub(crate) fn strip_provider_env(cmd: &mut std::process::Command) {
+    for k in env_to_remove(false) {
+        cmd.env_remove(k);
+    }
 }
 
 // ---- claude -----------------------------------------------------------------------------------
@@ -579,11 +622,7 @@ pub fn claude_model_arg(model: &str) -> String {
     let m = model.trim();
     if let Some((family, ver)) = m.split_once('-') {
         let fam_ok = matches!(family, "opus" | "sonnet" | "haiku" | "fable");
-        if fam_ok
-            && !ver.is_empty()
-            && ver.chars().all(|c| c.is_ascii_digit() || c == '.')
-            && ver.contains('.')
-        {
+        if fam_ok && !ver.is_empty() && ver.chars().all(|c| c.is_ascii_digit() || c == '.') {
             return format!("claude-{family}-{}", ver.replace('.', "-"));
         }
     }
@@ -730,7 +769,7 @@ impl Provider for ClaudeProvider {
             program,
             args,
             env,
-            env_remove: env_to_remove(self.allow_api_keys),
+            env_remove: inherited_env_to_remove(),
         })
     }
 
@@ -741,6 +780,7 @@ impl Provider for ClaudeProvider {
             hooks: true,
             tokens: TokenSource::Hooks,
             resume: true,
+            resume_by_id: true,
             login_check: true,
             screen_detection: true,
             verified: true,
@@ -826,7 +866,9 @@ impl Provider for ClaudeProvider {
                     error,
                 })
             }
-            "Stop" => Some(Telemetry::Stop),
+            "Stop" => Some(Telemetry::Stop {
+                bg_work: parse_stop_bg_work(&p),
+            }),
             "statusline" => {
                 let cw = p.get("context_window");
                 let tin = cw
@@ -883,6 +925,24 @@ impl Provider for ClaudeProvider {
 
     fn cancel_supported(&self) -> bool {
         crate::provider_registry::resolve_cancel_supported(&self.cancel_key, b"\x1b", true)
+    }
+
+    fn supports_session_resume(&self) -> bool {
+        true
+    }
+}
+
+/// Parse Claude `Stop` hook `background_tasks` & `session_crons` arrays (`docs/spike-resume.md` §2.4).
+/// Either non-empty -> `Active`; both present empty `[]` -> `None`; either missing or non-array -> `Unknown`.
+pub(crate) fn parse_stop_bg_work(payload: &Value) -> am_core::sleep::BgWorkState {
+    let bt = payload.get("background_tasks").and_then(Value::as_array);
+    let sc = payload.get("session_crons").and_then(Value::as_array);
+    if bt.is_some_and(|a| !a.is_empty()) || sc.is_some_and(|a| !a.is_empty()) {
+        return am_core::sleep::BgWorkState::Active;
+    }
+    match (bt, sc) {
+        (Some(a), Some(b)) if a.is_empty() && b.is_empty() => am_core::sleep::BgWorkState::None,
+        _ => am_core::sleep::BgWorkState::Unknown,
     }
 }
 
@@ -1004,6 +1064,53 @@ mod tests {
         assert!(!should_strip_env("ANTHROPIC_BASE_URL"));
     }
 
+    /// M4: any inherited `*_API_KEY` goes, not only five names; a probe never sees the sentinel.
+    #[test]
+    fn every_inherited_api_key_variable_is_stripped_from_a_probe() {
+        for name in [
+            "OPENROUTER_API_KEY",
+            "ACME_NEW_VENDOR_API_KEY",
+            "lower_vendor_apikey",
+            "API_KEY",
+        ] {
+            assert!(is_api_credential_var(name), "{name}");
+            assert!(should_strip_env(name), "{name}");
+        }
+        assert!(!is_api_credential_var("GITHUB_TOKEN"));
+        assert!(!is_api_credential_var("API_KEYBOARD"));
+        let sentinel = "sentinel-fixlimits-4f1e9c2a77";
+        std::env::set_var("AM_FIXLIMITS_PROBE_API_KEY", sentinel);
+        std::env::set_var("OPENROUTER_API_KEY", sentinel);
+        assert!(env_to_remove(false)
+            .iter()
+            .any(|k| k == "AM_FIXLIMITS_PROBE_API_KEY"));
+        // the per-agent opt-out keeps keys, but never the parent Claude session variables
+        assert!(!env_to_remove(true)
+            .iter()
+            .any(|k| k == "AM_FIXLIMITS_PROBE_API_KEY" || k == "OPENROUTER_API_KEY"));
+        let mut c = if cfg!(windows) {
+            let mut c = std::process::Command::new("cmd");
+            c.args([
+                "/C",
+                "echo [%AM_FIXLIMITS_PROBE_API_KEY%][%OPENROUTER_API_KEY%]",
+            ]);
+            c
+        } else {
+            let mut c = std::process::Command::new("sh");
+            c.args([
+                "-c",
+                "echo [$AM_FIXLIMITS_PROBE_API_KEY][$OPENROUTER_API_KEY]",
+            ]);
+            c
+        };
+        strip_provider_env(&mut c);
+        let out = c.output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(!text.contains(sentinel), "{text}");
+        std::env::remove_var("AM_FIXLIMITS_PROBE_API_KEY");
+        std::env::remove_var("OPENROUTER_API_KEY");
+    }
+
     fn rec(model: &str, mode: PermissionMode) -> AgentRecord {
         AgentRecord {
             id: "bob".into(),
@@ -1024,12 +1131,16 @@ mod tests {
             skip_permissions: None,
             duty: String::new(),
             created_at: String::new(),
+            ..Default::default()
         }
     }
 
     #[test]
     fn model_names() {
         assert_eq!(claude_model_arg("opus-5.5"), "claude-opus-5-5");
+        assert_eq!(claude_model_arg("opus-5.6"), "claude-opus-5-6");
+        assert_eq!(claude_model_arg("opus-5"), "claude-opus-5");
+        assert_eq!(claude_model_arg("sonnet-5.6"), "claude-sonnet-5-6");
         assert_eq!(claude_model_arg("fable-5.2"), "claude-fable-5-2");
         assert_eq!(claude_model_arg("sonnet"), "sonnet");
         assert_eq!(claude_model_arg("claude-haiku-5-5"), "claude-haiku-5-5");
@@ -1090,7 +1201,51 @@ mod tests {
         );
         assert_eq!(
             p.parse_telemetry(&line("Stop", json!({}))),
-            Some(Telemetry::Stop)
+            Some(Telemetry::Stop {
+                bg_work: am_core::sleep::BgWorkState::Unknown,
+            })
+        );
+        assert_eq!(
+            p.parse_telemetry(&line(
+                "Stop",
+                json!({"background_tasks": [], "session_crons": []})
+            )),
+            Some(Telemetry::Stop {
+                bg_work: am_core::sleep::BgWorkState::None,
+            })
+        );
+        assert_eq!(
+            p.parse_telemetry(&line(
+                "Stop",
+                json!({"background_tasks": [{"id": "b1", "status": "running"}], "session_crons": []})
+            )),
+            Some(Telemetry::Stop {
+                bg_work: am_core::sleep::BgWorkState::Active,
+            })
+        );
+        assert_eq!(
+            p.parse_telemetry(&line(
+                "Stop",
+                json!({"background_tasks": [], "session_crons": [{"id": "c1"}]})
+            )),
+            Some(Telemetry::Stop {
+                bg_work: am_core::sleep::BgWorkState::Active,
+            })
+        );
+        assert_eq!(
+            p.parse_telemetry(&line(
+                "Stop",
+                json!({"background_tasks": [], "session_crons": null})
+            )),
+            Some(Telemetry::Stop {
+                bg_work: am_core::sleep::BgWorkState::Unknown,
+            })
+        );
+        assert_eq!(
+            p.parse_telemetry(&line("Stop", json!({"background_tasks": [{"id": "b1"}]}))),
+            Some(Telemetry::Stop {
+                bg_work: am_core::sleep::BgWorkState::Active,
+            })
         );
         assert_eq!(
             p.parse_telemetry(&line("PreToolUse", json!({"tool_name":"Bash"}))),
@@ -1169,6 +1324,22 @@ mod tests {
         let spec = ClaudeProvider::default().launch(&ctx).unwrap();
         let args = spec.args.join(" ");
         assert!(args.contains("--model claude-opus-5-5"), "{args}");
+        for model in ["opus-5.6", "sonnet-5.6"] {
+            let agent = rec(model, PermissionMode::AcceptEdits);
+            let launch = LaunchCtx {
+                agent: &agent,
+                command: ctx.command.clone(),
+                session_id: ctx.session_id.clone(),
+                ..ctx
+            };
+            let spec = ClaudeProvider::default().launch(&launch).unwrap();
+            let expected = format!("claude-{}", model.replace('.', "-"));
+            assert!(spec
+                .args
+                .windows(2)
+                .any(|a| a[0] == "--model" && a[1] == expected));
+        }
+
         assert!(args.contains("--permission-mode acceptEdits"));
         assert!(args.contains("--resume sess-1"));
         assert!(args.contains("--settings"));

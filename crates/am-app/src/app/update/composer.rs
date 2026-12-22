@@ -288,6 +288,88 @@ impl App {
                     self.backend.send(fid, EngineCommand::QueueResume(agent));
                 }
             }
+            ComposerMsg::SetPrdMode(mode) => {
+                let target = if chat_target {
+                    crate::composer::CHAT_KEY.to_string()
+                } else {
+                    agent.clone()
+                };
+                let prd_id = {
+                    let prds = self.floor_snapshot_by_id(fid).map(|f| &f.prds);
+                    let existing_id = prds.and_then(|p| p.pref_for(&target).prd_id);
+                    if mode == crate::prd::PromptInjectMode::PrdDev {
+                        let valid_existing = existing_id.filter(|id| {
+                            prds.is_some_and(|p| {
+                                p.find(id).is_some_and(|item| {
+                                    item.status.is_targetable() && !item.file_missing
+                                })
+                            })
+                        });
+                        valid_existing.or_else(|| {
+                            prds.and_then(|p| {
+                                p.targetable_items().first().map(|item| item.id.clone())
+                            })
+                        })
+                    } else {
+                        existing_id
+                    }
+                };
+                let pref = crate::prd::ComposerPrdPref {
+                    mode,
+                    prd_id: prd_id.clone(),
+                };
+                if self.active_floor_id() == Some(fid) {
+                    if let Some(f) = self.floor.as_mut() {
+                        f.prds.composer_prefs.insert(target.clone(), pref);
+                    }
+                } else if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == Some(fid)) {
+                    if let Some(snap) = tab.snap.as_mut() {
+                        snap.prds.composer_prefs.insert(target.clone(), pref);
+                    }
+                }
+                self.backend.send(
+                    fid,
+                    EngineCommand::PrdSetComposerPref {
+                        target,
+                        mode: mode.to_core(),
+                        prd_id,
+                    },
+                );
+            }
+            ComposerMsg::PickPrd(id) => {
+                let target = if chat_target {
+                    crate::composer::CHAT_KEY.to_string()
+                } else {
+                    agent.clone()
+                };
+                let pref = crate::prd::ComposerPrdPref {
+                    mode: crate::prd::PromptInjectMode::PrdDev,
+                    prd_id: Some(id.clone()),
+                };
+                if self.active_floor_id() == Some(fid) {
+                    if let Some(f) = self.floor.as_mut() {
+                        f.prds.composer_prefs.insert(target.clone(), pref);
+                    }
+                } else if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == Some(fid)) {
+                    if let Some(snap) = tab.snap.as_mut() {
+                        snap.prds.composer_prefs.insert(target.clone(), pref);
+                    }
+                }
+                self.backend.send(
+                    fid,
+                    EngineCommand::PrdSetComposerPref {
+                        target,
+                        mode: crate::prd::PromptInjectMode::PrdDev.to_core(),
+                        prd_id: Some(id),
+                    },
+                );
+            }
+            ComposerMsg::OpenPrd(opt_id) => {
+                return self.open_prd_in_main(fid, opt_id, false);
+            }
+            ComposerMsg::CreatePrd => {
+                return self.open_prd_in_main(fid, None, true);
+            }
         }
         Task::none()
     }
@@ -300,7 +382,37 @@ impl App {
             .agent_in_floor(fid, agent)
             .and_then(crate::composer::off_reason)
             .is_some();
+        let prd_res: Result<Option<String>, &'static str> = {
+            let prds = self.floor_snapshot_by_id(fid).map(|f| &f.prds);
+            let pref = prds.map(|p| p.pref_for(agent)).unwrap_or_default();
+            if pref.mode == crate::prd::PromptInjectMode::PrdDev {
+                match pref
+                    .prd_id
+                    .as_deref()
+                    .and_then(|id| prds.and_then(|p| p.find(id)))
+                {
+                    Some(s) if s.status.is_targetable() && !s.file_missing => {
+                        Ok(Some(s.id.clone()))
+                    }
+                    Some(_) => {
+                        Err("Target PRD is archived/done or missing — switch PRD or use Normal.")
+                    }
+                    None => {
+                        Err("No active or draft PRD selected — create one or switch to Normal.")
+                    }
+                }
+            } else {
+                Ok(None)
+            }
+        };
         let d = self.draft_mut_in(tab_key, agent);
+        let prd_id = match prd_res {
+            Ok(p) => p,
+            Err(why) => {
+                d.notice = Some(Notice::new(NoticeKind::Refused, why));
+                return;
+            }
+        };
         if off || d.sending.is_some() || !d.can_send() {
             return;
         }
@@ -325,9 +437,9 @@ impl App {
         self.backend.send(
             fid,
             if steer {
-                crate::cmd::queue_steer(agent, text, &attachments)
+                crate::cmd::queue_steer_with_prd(agent, text, &attachments, prd_id)
             } else {
-                crate::cmd::queue_add(agent, text, false, &attachments)
+                crate::cmd::queue_add_with_prd(agent, text, false, &attachments, prd_id)
             },
         );
     }
@@ -348,7 +460,11 @@ impl App {
             .entry((key, agent.to_string()))
             .or_default();
         match note {
-            ComposerNote::Queued { steer, attachments } => {
+            ComposerNote::Queued {
+                steer,
+                attachments,
+                wake_note,
+            } => {
                 d.clear_after_send();
                 let files = if attachments > 0 {
                     format!(
@@ -358,14 +474,21 @@ impl App {
                 } else {
                     String::new()
                 };
-                d.notice = Some(Notice::new(
-                    NoticeKind::Ok,
-                    if steer {
-                        format!("Steered{files}. The switch is back on Send.")
+                let text = if let Some(wn) = wake_note {
+                    if files.is_empty() {
+                        wn
                     } else {
-                        format!("Queued{files}. It is typed when the agent is idle.")
-                    },
-                ));
+                        format!(
+                            "{wn} ({attachments} attachment{})",
+                            if attachments == 1 { "" } else { "s" }
+                        )
+                    }
+                } else if steer {
+                    format!("Steered{files}. The switch is back on Send.")
+                } else {
+                    format!("Queued{files}. It is typed when the agent is idle.")
+                };
+                d.notice = Some(Notice::new(NoticeKind::Ok, text));
             }
             ComposerNote::Refused { reason, .. } => {
                 d.sending = None;

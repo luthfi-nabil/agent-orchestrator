@@ -3,6 +3,7 @@
 use am_core::attachment::AttachmentRef;
 use am_core::board::{AskOption, Card, CardPatch, Status};
 use am_core::eventlog::LogEvent;
+pub use am_core::lifecycle::StopReason;
 pub use am_core::meeting::MeetingView;
 use am_core::queue::{Delivery, MoveTo, QueueItem};
 use am_core::registry::{AgentPatch, AgentRecord, AgentState, NewAgent};
@@ -75,6 +76,15 @@ pub struct EngineConfig {
     /// Non-blocking temp teardown: max time to retry deleting a temp's folder across ticks on
     /// transient file-lock errors before logging a warning and finishing (AMN-68, review-m11 S4).
     pub teardown_dir_timeout: Duration,
+    /// Non-blocking ordinary stop: max time to wait across ticks for an agent process to exit
+    /// before logging a timeout warning and continuing (M23b-B02).
+    pub stop_exit_timeout: Duration,
+    /// Duration of one `auto_sleep_minutes` unit (60s in production; shortened in tests, M23c).
+    pub auto_sleep_minute_len: Duration,
+    /// M23c (Decision 4): keep background tabs asleep at app start (default true).
+    pub sleep_background_tabs_on_start: bool,
+    /// M23d: max time (including queue wait) for optional pre-handoff summary (default 45s).
+    pub handoff_summary_timeout: Duration,
     /// Start the CLI sessions of agents (false in tests that only check files).
     pub start_sessions: bool,
     /// Test only (H2f): the engine thread panics on the first loop turn after a floor is open, so the engine-stopped
@@ -88,6 +98,8 @@ pub struct EngineConfig {
     pub memory_check_every: Duration,
     /// M24a: how often the project root is scanned for workflow files (`AGENTS.md` / `CLAUDE.md`).
     pub workflow_scan_every: Duration,
+    /// M25: how often `.agentmonitor/prds/index.json` is scanned for PRD changes.
+    pub prd_scan_every: Duration,
     /// Extra or replacement providers by name (tests plug fakes in here).
     pub providers: Vec<Arc<dyn Provider>>,
     /// F15.6: before a Claude Code agent starts, mark its folder trusted in Claude's own config
@@ -146,6 +158,10 @@ impl Default for EngineConfig {
             cancel_timeout: Duration::from_secs(10),
             teardown_exit_timeout: Duration::from_secs(3),
             teardown_dir_timeout: Duration::from_secs(2),
+            stop_exit_timeout: Duration::from_secs(5),
+            auto_sleep_minute_len: Duration::from_secs(60),
+            sleep_background_tabs_on_start: true,
+            handoff_summary_timeout: Duration::from_secs(45),
             start_sessions: true,
             test_panic: false,
             term_rows: 30,
@@ -153,6 +169,7 @@ impl Default for EngineConfig {
             clear_summary_timeout: Duration::from_secs(180),
             memory_check_every: Duration::from_secs(60),
             workflow_scan_every: Duration::from_secs(5),
+            prd_scan_every: Duration::from_secs(5),
             providers: vec![],
             trust_folders: true,
             claude_config_path: None,
@@ -379,6 +396,9 @@ pub enum EngineCommand {
         attachments: Vec<AttachmentRef>,
         in_reply_to: Option<String>,
         chosen: Vec<usize>,
+        /// Optional PRD target for PRD Development Mode prompt injection (M25).
+        #[serde(default)]
+        prd_id: Option<String>,
     },
     /// Dismiss a question that has no card.
     ChatClose {
@@ -413,6 +433,9 @@ pub enum EngineCommand {
         delivery: Delivery,
         /// "Add to top": the new item goes to the front of the open items (Send only).
         top: bool,
+        /// Optional PRD target for PRD Development Mode prompt injection (M25).
+        #[serde(default)]
+        prd_id: Option<String>,
     },
     /// Change the text and (when `attachments` is `Some`) the attachment list of the user's own
     /// queued prompt. The list is the full wanted list: a path that already belongs to the item
@@ -469,6 +492,9 @@ pub enum EngineCommand {
         assignee: Option<String>,
         priority: Option<i64>,
         deps: Vec<String>,
+        /// Optional parent PRD key (e.g. `"PRD-1"`), M25.
+        #[serde(default)]
+        prd: Option<String>,
     },
     /// Move a card to a column. The assignee is kept, also on `done`.
     BoardMove {
@@ -635,6 +661,161 @@ pub enum EngineCommand {
         target: am_core::workflow::WorkflowTarget,
     },
     WorkflowSave(Box<WorkflowSaveRequest>),
+    WorkflowDriftPreview {
+        target: WorkflowTarget,
+        revision: WorkflowRevision,
+    },
+    WorkflowResolve(Box<WorkflowResolveRequest>),
+    WorkflowReviewStart {
+        request: String,
+        target: WorkflowReviewTarget,
+        expected_hashes: Vec<WorkflowRevision>,
+        draft: Option<WorkflowReviewDraft>,
+        provider: String,
+        model: String,
+    },
+    WorkflowReviewCancel {
+        run_id: String,
+    },
+    WorkflowReviewLast,
+    /// M25: PRD Creator/Editor and per-agent composer PRD preferences.
+    PrdTemplateList {
+        request_id: u64,
+    },
+    PrdTemplateOpen {
+        request_id: u64,
+        id: String,
+    },
+    PrdTemplatePreview {
+        request_id: u64,
+        text: String,
+    },
+    PrdTemplateSave {
+        request_id: u64,
+        id: Option<String>,
+        expected_revision: Option<String>,
+        name: String,
+        text: String,
+    },
+    PrdTemplateRename {
+        request_id: u64,
+        id: String,
+        expected_revision: String,
+        name: String,
+    },
+    PrdTemplateDelete {
+        request_id: u64,
+        id: String,
+        expected_revision: String,
+    },
+    PrdCreateCustom {
+        request_id: u64,
+        template_id: String,
+        expected_revision: String,
+        title: String,
+        owner: String,
+        target_milestone: String,
+    },
+    PrdDuplicate {
+        request_id: u64,
+        id: String,
+        expect_hash: String,
+        expected_revision: String,
+    },
+    PrdAssetImport {
+        request_id: u64,
+        id: String,
+        sources: Vec<std::path::PathBuf>,
+    },
+    PrdAssetList {
+        request_id: u64,
+        id: String,
+    },
+    PrdAssetRead {
+        request_id: u64,
+        id: String,
+        key: String,
+        size: PrdAssetSize,
+    },
+    PrdAssetRenameAlt {
+        request_id: u64,
+        id: String,
+        key: String,
+        revision: String,
+        alt: String,
+    },
+    PrdAssetDelete {
+        request_id: u64,
+        id: String,
+        key: String,
+        revision: String,
+    },
+    PrdList,
+    PrdCreate {
+        title: String,
+        owner: String,
+        target_milestone: String,
+        from_template: bool,
+    },
+    PrdOpen {
+        id: String,
+    },
+    PrdSave(Box<PrdSaveRequest>),
+    PrdUpdateMeta {
+        id: String,
+        title: Option<String>,
+        status: Option<am_core::prd::PrdStatus>,
+        owner: Option<String>,
+        target_milestone: Option<String>,
+    },
+    PrdDelete {
+        id: String,
+    },
+    PrdSetComposerPref {
+        target: String,
+        mode: am_core::prd::ComposerPrdMode,
+        prd_id: Option<String>,
+    },
+    /// M23c: put an awake permanent agent to sleep manually.
+    SleepAgent {
+        id: String,
+        #[serde(default)]
+        force_non_resumable: bool,
+    },
+    /// M23c: wake a sleeping or stopped agent manually.
+    WakeAgent(String),
+    /// M23c: wake every sleeping or background-deferred permanent agent on this floor.
+    StartAllAgents,
+    /// M23c: set orchestrator auto-sleep idle window in minutes (`0` = Off).
+    SetAutoSleep(u32),
+    /// M23c: set whether background tabs stay asleep at app start (`app.json`).
+    SetSleepBackgroundTabs(bool),
+    /// M23d: switch orchestrator (`lead`) to another `(provider, model)` keeping id `lead`.
+    HandoffLead {
+        provider: String,
+        model: String,
+        #[serde(default)]
+        note: String,
+        #[serde(default)]
+        summarize: bool,
+    },
+    /// M23d: hand off a worker's or running temp's job to an existing or new agent.
+    HandoffWorker {
+        source: String,
+        target: HandoffTarget,
+        #[serde(default = "default_true")]
+        carry_queue: bool,
+        #[serde(default = "default_true")]
+        carry_cards: bool,
+        #[serde(default)]
+        summarize: bool,
+        #[serde(default)]
+        note: String,
+    },
+    /// M23d: preview eligible items, open cards/asks, missions/webhooks, and candidates.
+    HandoffPreview(String),
+    /// M23d: clear `handed_off_to` after user confirmation and start the agent again.
+    ClearHandedOffAndStart(String),
     Shutdown,
 }
 
@@ -753,8 +934,129 @@ pub enum EngineEvent {
     Voice(VoiceEvent),
     /// M24a: workflow file status, open, save, conflict, or save error.
     Workflow(WorkflowEvent),
+    /// M25: PRD list, open, save, conflict, delete, or error events.
+    Prd(PrdEvent),
+    /// M23c: agent sleep, wake, confirmation, or refusal events.
+    Sleep(SleepEvent),
+    /// M23d: orchestrator switch & worker/temp handoff events.
+    Handoff(HandoffEvent),
     /// The engine loop ended.
     Closed,
+}
+
+/// Target of a worker/temp handoff (`M23d-B01`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[allow(clippy::large_enum_variant)]
+pub enum HandoffTarget {
+    Existing(String),
+    New(NewAgent),
+}
+
+/// Mission or webhook still targeting a handoff source (`M23d.3g`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HandoffAutomationRef {
+    pub id: String,
+    pub kind: String,
+    pub label: String,
+    pub enabled: bool,
+}
+
+/// Candidate existing target for a worker/temp handoff.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HandoffTargetCandidate {
+    pub id: String,
+    pub name: String,
+    pub provider: String,
+    pub model: String,
+    pub sleeping: bool,
+    pub running: bool,
+}
+
+/// Preview summary returned for `EngineCommand::HandoffPreview` (`M23d.3g`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HandoffPreviewView {
+    pub source: String,
+    pub source_name: String,
+    pub is_temp: bool,
+    pub sleeping: bool,
+    pub paused: bool,
+    pub tearing_down: bool,
+    pub eligible_queue_count: usize,
+    pub eligible_inbox_count: usize,
+    pub open_cards_count: usize,
+    pub open_asks_count: usize,
+    pub automations: Vec<HandoffAutomationRef>,
+    pub candidates: Vec<HandoffTargetCandidate>,
+    pub refusal: Option<String>,
+}
+
+/// Handoff notifications emitted by the engine (`M23d-B01`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[allow(clippy::large_enum_variant)]
+pub enum HandoffEvent {
+    Started {
+        kind: String,
+        source: String,
+        target: String,
+    },
+    Done {
+        kind: String,
+        source: String,
+        target: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary_note: Option<String>,
+    },
+    Failed {
+        kind: String,
+        source: String,
+        reason: String,
+    },
+    OpenLeadModal,
+    Preview(HandoffPreviewView),
+}
+
+/// Sleep & wake notifications emitted by the engine (M23c).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SleepEvent {
+    /// Agent entered sleep (`by` is `"auto"` or `"user"`).
+    Slept { agent: String, by: String },
+    /// Manual sleep on a non-resumable agent requires confirmation before losing CLI chat history.
+    NeedsConfirm { agent: String, provider: String },
+    /// Manual sleep or wake was refused.
+    Refused { agent: String, reason: String },
+    /// Sleeping or background-deferred agent started waking (`by` names the trigger).
+    Woken { agent: String, by: String },
+    /// Wake failed; engine will not auto-retry in a loop.
+    WakeFailed { agent: String, reason: String },
+    /// Result of `StartAllAgents`.
+    StartedAll { woken: Vec<String> },
+    /// Updated machine-wide `sleepBackgroundTabsOnStart` preference.
+    BackgroundTabsSetting { enabled: bool },
 }
 
 /// Steps of a clear (plan 3.5).
@@ -878,6 +1180,27 @@ pub struct AgentView {
     /// True while a user CancelTurn request is waiting for the turn to stop (M23a).
     #[serde(default)]
     pub cancelling: bool,
+    /// True while the agent's process is stopping asynchronously across ticks (M23b-B02).
+    #[serde(default)]
+    pub stopping: bool,
+    /// Unified reason why a non-archived agent is not currently running (M23b-B03).
+    #[serde(default)]
+    pub stop_reason: Option<StopReason>,
+    /// ISO timestamp when the agent was put to sleep, if sleeping (M23c).
+    #[serde(default)]
+    pub sleep_at: Option<String>,
+    /// Reason a wake attempt failed (cleared on manual retry/user prompt, M23c).
+    #[serde(default)]
+    pub wake_failed: Option<String>,
+    /// Target agent id if this agent's job was handed off (M23d).
+    #[serde(default)]
+    pub handed_off_to: Option<String>,
+    /// ISO timestamp when this agent's job was handed off (M23d).
+    #[serde(default)]
+    pub handed_off_at: Option<String>,
+    /// Source agent id this agent received a handoff from (M23d).
+    #[serde(default)]
+    pub handed_off_from: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -941,6 +1264,8 @@ pub enum ComposerEvent {
         item: String,
         steer: bool,
         attachments: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wake_note: Option<String>,
     },
     /// An edit was saved.
     Edited { agent: String, item: String },
@@ -1024,6 +1349,14 @@ pub struct HeldRequest {
     pub reason: HeldReason,
 }
 
+fn default_auto_sleep_minutes() -> u32 {
+    am_core::sleep::DEFAULT_AUTO_SLEEP_MINUTES
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FloorView {
@@ -1040,6 +1373,15 @@ pub struct FloorView {
     /// M24a: compact workflow flag and reach summary (drives background tab marks and floor header).
     #[serde(default)]
     pub workflow: WorkflowSummary,
+    /// M25: compact PRD summaries + persisted composer PRD preferences (no Markdown bodies).
+    #[serde(default)]
+    pub prds: PrdSummaryList,
+    /// M23c: orchestrator auto-sleep idle window in minutes (`0` = Off).
+    #[serde(default = "default_auto_sleep_minutes")]
+    pub auto_sleep_minutes: u32,
+    /// M23c (Decision 4): keep background tabs asleep at app start.
+    #[serde(default = "default_true")]
+    pub sleep_background_tabs_on_start: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1242,8 +1584,10 @@ impl AskView {
 mod assist;
 mod board_guard;
 mod media;
+mod prd;
 mod workflow;
 pub use assist::*;
 pub use board_guard::*;
 pub use media::*;
+pub use prd::*;
 pub use workflow::*;

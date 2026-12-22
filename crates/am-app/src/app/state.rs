@@ -16,6 +16,8 @@ pub enum Screen {
     /// Task board (S5), plan (S13) and questions for the user (S6), milestone 3.
     Board,
     Plan,
+    /// Product Requirements Documents creator & editor (M25).
+    Prds,
     /// Project workflow file creator & editor (M24a).
     Workflow,
     Ask,
@@ -153,6 +155,8 @@ pub struct NewCardState {
     pub deps: String,
     /// Column the card starts in.
     pub status: CardStatus,
+    /// Optional parent PRD key (`PRD-N`, M25).
+    pub prd: Option<String>,
     pub show_errors: bool,
 }
 
@@ -164,6 +168,7 @@ impl NewCardState {
             priority: 2,
             deps: String::new(),
             status: CardStatus::Todo,
+            prd: None,
             show_errors: false,
         }
     }
@@ -195,6 +200,7 @@ pub enum NewCardMsg {
     Priority(u8),
     Deps(String),
     Status(CardStatus),
+    Prd(Option<String>),
     Submit,
 }
 
@@ -246,6 +252,25 @@ pub enum Message {
     Restart(String),
     /// Forget the saved session and start the agent with a new one (M22.2).
     StartFresh(String),
+    /// M23c: put an awake permanent agent to sleep (manual).
+    SleepAgent(String),
+    /// M23c: confirm non-resumable conversation loss and sleep anyway.
+    SleepConfirmGo,
+    /// M23c: wake / start a sleeping or stopped permanent agent.
+    WakeAgent(String),
+    /// M23c: start all sleeping permanent agents on the active floor.
+    StartAllAgents,
+    /// M23c: Guardrails Sleep panel controls.
+    SetAutoSleep(u32),
+    AutoSleepDraft(String),
+    AutoSleepCommit,
+    SetSleepBackgroundTabs(bool),
+    /// M23d: Job Handoff modal actions & triggers.
+    OpenHandoffLead,
+    OpenHandoffWorker(String),
+    StartHandedOffAsk(String),
+    StartHandedOffConfirmGo,
+    Handoff(crate::handoff::HandoffMsg),
     /// Opens the clear dialog (the clear itself starts with `ClearGo`).
     Clear(String),
     ClearGo,
@@ -347,6 +372,13 @@ pub enum Message {
     PopRestart(String),
     PopStartFresh(String),
     PopQueuePauseToggle(String),
+    PopWakeAgent(String),
+    PopSleepAgent(String),
+    PopOpenHandoffLead,
+    PopOpenHandoffWorker(String),
+    PopStartHandedOffAsk(String),
+    PopOpenDetail(String),
+    PopOpenProviders,
     QueueEditStart {
         agent: String,
         item: String,
@@ -384,6 +416,16 @@ pub enum Message {
     BoardWho(String),
     BoardFilter(String),
     BoardShowDone,
+    BoardPrdFilter(String),
+    BoardViewMode(screens::board::BoardViewMode),
+    BoardToggleStrip,
+    BoardToggleArchivedPrds,
+    BoardTogglePrdGroup(String),
+    BoardPrd {
+        card: String,
+        prd: Option<String>,
+    },
+    NewCardOpenForPrd(Option<String>),
     BoardAssignee {
         card: String,
         who: String,
@@ -403,6 +445,7 @@ pub enum Message {
     PrefixEdit(String),
     PrefixSave,
     PlanSource(bool),
+    PlanDevelopWithLead(String),
     /// Go to Ask me with this question selected.
     AskOpen {
         card: String,
@@ -503,6 +546,8 @@ pub enum Message {
     WinPosition(Option<iced::Point>),
     /// Project workflow file creator & editor (M24a).
     Workflow(crate::workflow::WorkflowMsg),
+    /// Product Requirements Documents creator & editor (M25).
+    Prd(crate::prd::PrdMsg),
     /// Window-tagged subscription events (M24b).
     WindowShortcut(iced::window::Id, crate::shortcuts::Shortcut),
     WindowEscape(iced::window::Id),
@@ -567,6 +612,22 @@ pub enum Modal {
     About,
     /// M24a: Save Review dialog for the project workflow file.
     WorkflowSaveReview,
+    /// M25: Create new PRD dialog.
+    PrdCreate(crate::prd::PrdCreateState),
+    /// M25: Delete PRD confirmation dialog showing linked Board card count.
+    PrdDelete(crate::prd::PrdDeleteState),
+    /// M23c: confirmation modal before manually sleeping a non-resumable agent.
+    SleepConfirm {
+        floor: FloorId,
+        agent: String,
+        provider: String,
+    },
+    /// M23d: orchestrator switch & continue modal.
+    HandoffLead(Box<crate::handoff::LeadHandoffModal>),
+    /// M23d: worker / running-temp job handoff modal.
+    HandoffWorker(Box<crate::handoff::WorkerHandoffModal>),
+    /// M23d: confirmation before starting an agent marked `handedOffTo`.
+    StartHandedOffConfirm(crate::handoff::HandedOffStartConfirm),
 }
 
 /// Anti-flicker hold keeping a folder tab marked `working` after its last active turn ends (M23.6).
@@ -758,6 +819,8 @@ pub struct App {
     pub trust_folders: bool,
     /// Setting "Continue queue on failed delivery" (M16).
     pub queue_continue_on_failure: bool,
+    /// Setting "Keep background tabs asleep at app start" (M23c).
+    pub sleep_background_tabs_on_start: bool,
     pub prov_ui: ProvUi,
     /// Skip-permissions values per provider and model (milestone 13).
     pub skip: SkipSettings,
@@ -826,6 +889,8 @@ pub struct App {
     pub mem_ui: MemUi,
     /// Per-floor workflow editor & creator state (M24a); preserves unsaved edits across tab switches.
     pub workflow_ui: HashMap<FloorId, crate::workflow::WorkflowUi>,
+    /// Per-floor PRD list & editor state (M25); preserves unsaved edits across tab switches.
+    pub prd_ui: HashMap<FloorId, crate::prd::PrdUi>,
     pub modal: Option<Modal>,
     pub error: Option<String>,
     pub faults: crate::faults::FaultUi,

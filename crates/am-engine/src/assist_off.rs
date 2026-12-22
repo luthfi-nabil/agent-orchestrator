@@ -10,6 +10,12 @@ pub(crate) struct Assist {
     pub(crate) last_start_limit: Option<String>,
 }
 
+impl Assist {
+    pub(crate) fn agent(&self) -> Option<&str> {
+        None
+    }
+}
+
 impl Floor {
     pub(crate) fn assist_meeting_view(&self) -> Option<MeetingView> {
         self.meetings.view()

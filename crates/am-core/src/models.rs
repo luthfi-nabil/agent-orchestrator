@@ -45,8 +45,73 @@ pub const AGY_BUILTIN: &[(&str, &str)] = &[
 ];
 
 /// Claude Code model names the app offers (full ids and aliases are also accepted).
-pub const CLAUDE_BUILTIN: &[&str] = &["opus-5.5", "sonnet-5.5", "haiku-5.5", "fable-5.2"];
+pub const CLAUDE_BUILTIN: &[&str] = &[
+    "opus-5.5",
+    "opus-5.6",
+    "sonnet-5.6",
+    "sonnet-5.5",
+    "haiku-5.5",
+    "fable-5.2",
+];
 const CLAUDE_ALIASES: &[&str] = &["opus", "sonnet", "haiku", "fable", "default"];
+
+/// Read the model identifiers from Claude Code's undocumented cache snapshot.
+pub fn parse_claude_known_models(json: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Vec::new();
+    };
+    let mut ids = Vec::new();
+    for key in [
+        "additionalModelCostsCache",
+        "additionalModelOptionsCache",
+        "modelAccessCache",
+    ] {
+        if let Some(map) = value[key].as_object() {
+            ids.extend(map.keys().map(String::as_str));
+        }
+        if let Some(items) = value[key].as_array() {
+            for item in items {
+                ids.extend(item.as_str());
+                for field in ["id", "modelId", "model", "value"] {
+                    ids.extend(item[field].as_str());
+                }
+            }
+        }
+    }
+    let mut models: Vec<_> = ids
+        .into_iter()
+        .filter_map(|id| {
+            let (family, version) = id.strip_prefix("claude-")?.split_once('-')?;
+            let family_order = ["opus", "sonnet", "haiku", "fable"]
+                .iter()
+                .position(|f| *f == family)?;
+            let parts: Vec<_> = version.split('-').collect();
+            let major = parts.first()?.parse::<u32>().ok()?;
+            let minor = parts.get(1).map_or(Some(0), |p| p.parse::<u32>().ok())?;
+            let date = match parts.as_slice() {
+                [_] | [_, _] => 0,
+                [_, _, date] if date.len() == 8 => date.parse::<u32>().ok()?,
+                _ => return None,
+            };
+            let model = if date != 0 {
+                id.to_owned()
+            } else if parts.len() == 1 {
+                format!("{family}-{major}")
+            } else {
+                format!("{family}-{major}.{minor}")
+            };
+            Some((family_order, std::cmp::Reverse((major, minor, date)), model))
+        })
+        .collect();
+    models.sort();
+    models.dedup();
+    models.into_iter().map(|(_, _, model)| model).collect()
+}
+
+/// Read one snapshot without modifying Claude Code's configuration.
+pub fn read_claude_known_models(path: &std::path::Path) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| format!("cannot read Claude Code cache: {e}"))
+}
 
 /// Canonical provider key: `agy` and `antigravity` are one provider;
 /// `opencode-go` / `opencode_go` / `opencode go` fold to `opencode-go`.
@@ -81,7 +146,8 @@ pub fn parse_agy_models(out: &str) -> Vec<ModelOption> {
         .filter_map(|l| {
             let (id, label) = l.split_once('\t')?;
             let (id, label) = (id.trim(), label.trim());
-            if id.is_empty() || id.contains(char::is_whitespace) || label.is_empty() {
+            if !valid_plain_model_id(id) || label.is_empty() || label.chars().any(char::is_control)
+            {
                 return None;
             }
             Some(ModelOption {
@@ -93,15 +159,46 @@ pub fn parse_agy_models(out: &str) -> Vec<ModelOption> {
         .collect()
 }
 
-/// Parse the output of `opencode models`: one model id per line (for example
-/// `opencode-go/claude-haiku-5-5`, `ollama/llama3.2:1b`). Blank lines are skipped, lines are
-/// trimmed, and duplicates are removed while preserving order.
+/// An id with no provider part (`gemini-4-argon-medium`, `auto`): letters, digits, `.`, `_`, `-`,
+/// starting with a letter or digit. A diagnostic such as `Warning:` is not one.
+fn valid_plain_model_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// True for an OpenCode model identifier `<provider>/<model>`: a provider of letters, digits,
+/// `.`, `_`, `-` and a model path of non-empty segments (letters, digits, `.`, `_`, `-`, `:`, `+`,
+/// `@`), no spaces or control characters. Banner and diagnostic lines are not identifiers.
+pub fn valid_opencode_model_id(id: &str) -> bool {
+    if id.is_empty() || id.len() > 200 {
+        return false;
+    }
+    let Some((provider, model)) = id.split_once('/') else {
+        return false;
+    };
+    valid_plain_model_id(provider)
+        && model.split('/').all(|seg| {
+            !seg.is_empty()
+                && seg.chars().all(|c| {
+                    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '+' | '@')
+                })
+        })
+}
+
+/// Parse the output of `opencode models`: one `<provider>/<model>` id per line (for example
+/// `opencode-go/claude-haiku-5-5`, `ollama/llama3.2:1b`). Blank lines and lines that are not a
+/// valid identifier (banners, warnings, paths, URLs) are skipped, lines are trimmed, and
+/// duplicates are removed while preserving order.
 pub fn parse_opencode_models(out: &str) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     let mut models = Vec::new();
     for line in out.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() {
+        if !valid_opencode_model_id(trimmed) {
             continue;
         }
         if seen.insert(trimmed) {
@@ -173,17 +270,18 @@ pub fn parse_codex_models_cache(json: &str) -> Vec<String> {
     out
 }
 
-/// Path to Codex's `models_cache.json` (`$CODEX_HOME/models_cache.json`, or `~/.codex/models_cache.json`).
-pub fn codex_models_cache_path() -> Option<std::path::PathBuf> {
+/// Codex home directory (`$CODEX_HOME`, or `~/.codex`).
+fn codex_home_dir() -> Option<std::path::PathBuf> {
     if let Some(dir) = std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()) {
-        return Some(std::path::PathBuf::from(dir).join("models_cache.json"));
+        return Some(std::path::PathBuf::from(dir));
     }
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    Some(
-        std::path::PathBuf::from(home)
-            .join(".codex")
-            .join("models_cache.json"),
-    )
+    Some(std::path::PathBuf::from(home).join(".codex"))
+}
+
+/// Path to Codex's `models_cache.json` (`$CODEX_HOME/models_cache.json`, or `~/.codex/models_cache.json`).
+pub fn codex_models_cache_path() -> Option<std::path::PathBuf> {
+    codex_home_dir().map(|d| d.join("models_cache.json"))
 }
 
 /// Read visible Codex models from `~/.codex/models_cache.json`, if present and valid.
@@ -195,6 +293,182 @@ pub fn read_codex_cached_models() -> Vec<String> {
         return Vec::new();
     };
     parse_codex_models_cache(&raw)
+}
+
+/// Path to Codex's `config.toml` (`$CODEX_HOME/config.toml`, or `~/.codex/config.toml`).
+pub fn codex_config_path() -> Option<std::path::PathBuf> {
+    codex_home_dir().map(|d| d.join("config.toml"))
+}
+
+fn parse_toml_quoted_value(v: &str) -> Option<String> {
+    let v = v.trim_start();
+    if let Some(rest) = v.strip_prefix('"') {
+        let mut out = String::new();
+        let mut escaped = false;
+        for (idx, ch) in rest.char_indices() {
+            if escaped {
+                out.push(ch);
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                let tail = rest[idx + 1..].trim();
+                if tail.is_empty() || tail.starts_with('#') {
+                    let trimmed = out.trim();
+                    return (!trimmed.is_empty()).then(|| trimmed.to_owned());
+                }
+                return None;
+            } else {
+                out.push(ch);
+            }
+        }
+        return None;
+    }
+    if let Some(rest) = v.strip_prefix('\'') {
+        let (val, tail) = rest.split_once('\'')?;
+        let tail = tail.trim();
+        if tail.is_empty() || tail.starts_with('#') {
+            let trimmed = val.trim();
+            return (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        }
+    }
+    None
+}
+
+/// Parse Codex's top-level `model = "..."` or `model = '...'` from `~/.codex/config.toml`
+/// before the first `[section]` header, ignoring `#` comments and inline trailing `#` comments.
+pub fn parse_codex_config_default_model(toml: &str) -> Option<String> {
+    for raw_line in toml.strip_prefix('\u{feff}').unwrap_or(toml).lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') {
+            break;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() == "model" {
+            if let Some(model) = parse_toml_quoted_value(val) {
+                return Some(model);
+            }
+        }
+    }
+    None
+}
+
+/// Read the top-level `model` from Codex's `config.toml`, if present and valid.
+pub fn read_codex_default_model() -> Option<String> {
+    let path = codex_config_path()?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    parse_codex_config_default_model(&raw)
+}
+
+/// Resolve Codex's default model from live/cached models and `~/.codex/config.toml`:
+/// - When `config_default` is non-empty and either `live` is empty or `live` contains it
+///   (case-insensitively), prefer `config_default` (using the casing in `live` when present).
+/// - Otherwise fall back to `live.first()`, else `"gpt-5.1-codex"`.
+pub fn resolve_codex_default_model(live: &[String], config_default: Option<&str>) -> String {
+    let clean_live: Vec<&str> = live
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if let Some(cfg) = config_default.map(str::trim).filter(|s| !s.is_empty()) {
+        if clean_live.is_empty() {
+            return cfg.to_owned();
+        }
+        if let Some(matched) = clean_live.iter().find(|m| m.eq_ignore_ascii_case(cfg)) {
+            return (*matched).to_owned();
+        }
+    }
+    clean_live
+        .first()
+        .map(|s| (*s).to_owned())
+        .unwrap_or_else(|| "gpt-5.1-codex".to_owned())
+}
+
+/// Parse `gemini models -o json`: a JSON array of objects with a `modelId` (or `id`). Lines before
+/// the array (`Loaded cached credentials.`) are skipped. Duplicates are removed, order kept.
+pub fn parse_gemini_models_json(out: &str) -> Vec<String> {
+    let Some(start) = out.find('[') else {
+        return Vec::new();
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&out[start..]) else {
+        return Vec::new();
+    };
+    let Some(arr) = val.as_array() else {
+        return Vec::new();
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut models = Vec::new();
+    for item in arr {
+        let id = item
+            .get("modelId")
+            .or_else(|| item.get("id"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .unwrap_or("");
+        let plain = id.strip_prefix("models/").unwrap_or(id);
+        if valid_plain_model_id(plain) && seen.insert(id.to_owned()) {
+            models.push(id.to_owned());
+        }
+    }
+    models
+}
+
+/// How many of `next` are not in `previous` (case-insensitive): the "M new" of a refresh note.
+pub fn count_new_models(previous: &[String], next: &[String]) -> usize {
+    next.iter()
+        .filter(|n| !previous.iter().any(|p| p.eq_ignore_ascii_case(n)))
+        .count()
+}
+
+/// Last live model lists of Antigravity, Gemini and Claude Code,
+/// kept without an expiry so the pickers and the model validation keep the last good list.
+#[derive(Default)]
+pub struct LiveModels {
+    map: std::sync::Mutex<BTreeMap<String, Vec<String>>>,
+}
+
+impl LiveModels {
+    pub fn get(&self, provider: &str) -> Vec<String> {
+        self.map
+            .lock()
+            .unwrap()
+            .get(&canon(provider))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Store a list; an empty list is ignored so a failed refresh never wipes the last good one.
+    pub fn set(&self, provider: &str, models: Vec<String>) {
+        if models.is_empty() {
+            return;
+        }
+        self.map.lock().unwrap().insert(canon(provider), models);
+    }
+}
+
+fn live_registry() -> &'static LiveModels {
+    static REG: std::sync::OnceLock<LiveModels> = std::sync::OnceLock::new();
+    REG.get_or_init(LiveModels::default)
+}
+
+/// Remember the live list of Antigravity, Gemini or Claude Code.
+pub fn set_live_models(provider: &str, models: Vec<String>) {
+    if matches!(
+        canon(provider).as_str(),
+        "antigravity" | "gemini" | "claude"
+    ) {
+        live_registry().set(provider, models);
+    }
+}
+
+/// The remembered live list of `provider` (empty when none).
+pub fn live_models(provider: &str) -> Vec<String> {
+    live_registry().get(provider)
 }
 
 /// The built-in model names of a provider, the default first.
@@ -237,9 +511,10 @@ pub fn effective_models_with_live(
     builtin_models(provider)
 }
 
-/// The list the pickers show: the user's own list when it has entries, else the built-in one.
+/// The list the pickers show: the user's own list when it has entries, else the last live list
+/// (Antigravity, Gemini, Claude Code), else the built-in one.
 pub fn effective_models(provider: &str, custom: &[String]) -> Vec<String> {
-    effective_models_with_live(provider, custom, &[])
+    effective_models_with_live(provider, custom, &live_models(provider))
 }
 
 /// Lower case letters and digits only: `Claude Sonnet 5.5 (Medium)` and
@@ -271,6 +546,7 @@ pub fn validate_model(provider: &str, model: &str, custom: &[String]) -> Result<
             let low = m.to_ascii_lowercase();
             if low.starts_with("claude-")
                 || CLAUDE_ALIASES.contains(&low.as_str())
+                || CLAUDE_BUILTIN.contains(&low.as_str())
                 || list.iter().any(|x| x.eq_ignore_ascii_case(m))
             {
                 Ok(m.to_owned())
@@ -435,6 +711,49 @@ mod tests {
     }
 
     #[test]
+    fn opencode_models_output_ignores_banners_and_diagnostics() {
+        // M2: an exit-0 banner is not a model; only provider/model identifiers count.
+        for banner in [
+            "Error: no auth",
+            "Loading models...",
+            "Update available: v1.2.3",
+            "https://opencode.ai/docs",
+            "C:/Users/me/.opencode/log",
+            "warn/ something went wrong",
+            "/leading-slash",
+            "trailing/",
+            "a//b",
+            "\u{1b}[33mwarn/x\u{1b}[0m",
+        ] {
+            assert!(
+                parse_opencode_models(banner).is_empty(),
+                "{banner:?} must not become a model"
+            );
+        }
+        let mixed = "Update available: v9\nopencode-go/glm-5\n\u{1b}[2mnote\u{1b}[0m\nopenrouter/anthropic/claude-3.5-sonnet:beta\namazon-bedrock/us.anthropic.claude-v2:0\nError: x/y z\n";
+        assert_eq!(
+            parse_opencode_models(mixed),
+            vec![
+                "opencode-go/glm-5",
+                "openrouter/anthropic/claude-3.5-sonnet:beta",
+                "amazon-bedrock/us.anthropic.claude-v2:0",
+            ]
+        );
+    }
+
+    #[test]
+    fn agy_and_gemini_ids_are_validated() {
+        let out = "Warning:\tsomething odd\nok-model\tOK Model\nbad id\tBad\n";
+        let v = parse_agy_models(out);
+        assert_eq!(v.len(), 1, "{v:?}");
+        assert_eq!(v[0].id, "ok-model");
+        let g = parse_gemini_models_json(
+            r#"[{"modelId":"auto"},{"modelId":"Error: x"},{"id":"gemini-2.5-pro"}]"#,
+        );
+        assert_eq!(g, vec!["auto", "gemini-2.5-pro"]);
+    }
+
+    #[test]
     fn effective_models_with_live_prefers_custom_then_live_then_builtin() {
         let live = vec![
             "opencode-go/claude-haiku-5-5".to_owned(),
@@ -512,5 +831,138 @@ mod tests {
         );
         assert!(parse_codex_models_cache("not json").is_empty());
         assert!(parse_codex_models_cache("{}").is_empty());
+    }
+
+    #[test]
+    fn parse_codex_config_default_model_handles_quotes_comments_and_sections() {
+        assert_eq!(
+            parse_codex_config_default_model(
+                "\u{feff}# top comment\nmodel = \"gpt-6-luna\" # inline\n"
+            ),
+            Some("gpt-6-luna".to_owned())
+        );
+        assert_eq!(
+            parse_codex_config_default_model(
+                "model_reasoning_effort = \"high\"\nmodel = 'gpt-6.3-astra' # trailing\n"
+            ),
+            Some("gpt-6.3-astra".to_owned())
+        );
+        assert_eq!(
+            parse_codex_config_default_model("model = \"gpt-6-luna#tag\" # comment\n"),
+            Some("gpt-6-luna#tag".to_owned())
+        );
+        // Handles CRLF line endings and `[[array_table]]` headers cleanly.
+        assert_eq!(
+            parse_codex_config_default_model(
+                "\u{feff}# top comment\r\nmodel = \"gpt-6-luna\" # inline\r\n"
+            ),
+            Some("gpt-6-luna".to_owned())
+        );
+        assert_eq!(
+            parse_codex_config_default_model(
+                "model_reasoning_effort = \"high\"\r\nmodel = 'gpt-6.3-astra'\r\n"
+            ),
+            Some("gpt-6.3-astra".to_owned())
+        );
+        assert_eq!(
+            parse_codex_config_default_model(
+                "[[model_providers]]\r\nmodel = \"gpt-5.1-codex\"\r\n"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_codex_config_default_model(
+                "model = \"gpt-6.3-astra\"\r\n[[mcp_servers]]\r\nmodel = \"other\"\r\n"
+            ),
+            Some("gpt-6.3-astra".to_owned())
+        );
+        // Ignores `model =` inside `[section]` tables.
+        assert_eq!(
+            parse_codex_config_default_model(
+                "[projects.\"D:\\\\Repo\"]\nmodel = \"gpt-5.1-codex\"\n"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_codex_config_default_model(
+                "# model = \"commented-out\"\n[profiles.fast]\nmodel = \"gpt-6-luna\"\n"
+            ),
+            None
+        );
+        // Empty or invalid trailing text is rejected.
+        assert_eq!(parse_codex_config_default_model("model = \"\"\n"), None);
+        assert_eq!(parse_codex_config_default_model("model = \"   \"\n"), None);
+        assert_eq!(
+            parse_codex_config_default_model("model = \"gpt-6-luna\" bogus\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn resolve_codex_default_model_prefers_valid_config_else_live_else_builtin() {
+        let live = vec!["gpt-6.3-astra".to_owned(), "gpt-6-luna".to_owned()];
+
+        // Config default present in live (case-insensitive) -> uses live casing.
+        assert_eq!(
+            resolve_codex_default_model(&live, Some("  GPT-6-LUNA ")),
+            "gpt-6-luna"
+        );
+        // Missing or blank config default -> picks top live model.
+        assert_eq!(resolve_codex_default_model(&live, None), "gpt-6.3-astra");
+        assert_eq!(
+            resolve_codex_default_model(&live, Some("   ")),
+            "gpt-6.3-astra"
+        );
+        // Retired/obsolete config default not in non-empty live -> falls back to top live model.
+        assert_eq!(
+            resolve_codex_default_model(&live, Some("gpt-4-retired")),
+            "gpt-6.3-astra"
+        );
+        // Empty live list: keeps non-empty config default, else built-in fallback.
+        assert_eq!(
+            resolve_codex_default_model(&[], Some(" gpt-6-luna ")),
+            "gpt-6-luna"
+        );
+        assert_eq!(resolve_codex_default_model(&[], None), "gpt-5.1-codex");
+    }
+
+    #[test]
+    fn gemini_models_json_skips_banner_and_dedupes() {
+        let out = "Loaded cached credentials.\n[\n {\"modelId\":\"auto\",\"name\":\"Auto\"},\n {\"id\":\"gemini-2.5-pro\"},\n {\"modelId\":\"auto\"},\n {\"name\":\"x\"}\n]";
+        assert_eq!(
+            parse_gemini_models_json(out),
+            vec!["auto", "gemini-2.5-pro"]
+        );
+        assert!(parse_gemini_models_json("no json here").is_empty());
+        assert!(parse_gemini_models_json("[ broken").is_empty());
+    }
+
+    #[test]
+    fn live_models_keep_last_good_list_and_count_new() {
+        let l = LiveModels::default();
+        assert!(l.get("agy").is_empty());
+        l.set("agy", vec!["a".into(), "b".into()]);
+        l.set("antigravity", vec![]);
+        assert_eq!(l.get("antigravity"), vec!["a", "b"]);
+        let prev = vec!["A".to_owned(), "b".to_owned()];
+        let next = vec!["a".to_owned(), "c".to_owned(), "d".to_owned()];
+        assert_eq!(count_new_models(&prev, &next), 2);
+    }
+}
+
+#[cfg(test)]
+mod claude_cache_tests {
+    use super::*;
+
+    #[test]
+    fn known_models_from_cache() {
+        let fixture = r#"{"additionalModelCostsCache":{"claude-fable-5":{},"claude-fable-5-1":{},"claude-fable-5-2":{},"claude-haiku-4-5-20251001":{},"claude-haiku-5-5":{},"claude-opus-4-5-20251101":{},"claude-opus-4-6":{},"claude-opus-4-7":{},"claude-opus-4-8":{},"claude-opus-5":{},"claude-opus-5-5":{},"claude-opus-5-6":{},"claude-sonnet-4-6":{},"claude-sonnet-5":{},"claude-sonnet-5-5":{},"claude-sonnet-5-6":{},"unrelated":{}},"additionalModelOptionsCache":[{"value":"claude-opus-5-6"}],"modelAccessCache":{"claude-sonnet-5-6":true},"other":{"claude-opus-99-99":{}}}"#;
+        let models = parse_claude_known_models(fixture);
+        assert_eq!(models.len(), 16);
+        assert_eq!(&models[..3], ["opus-5.6", "opus-5.5", "opus-5"]);
+        assert!(models.contains(&"sonnet-5.6".into()));
+        assert!(models.contains(&"claude-haiku-4-5-20251001".into()));
+        assert!(parse_claude_known_models("{").is_empty());
+        assert!(parse_claude_known_models("{}").is_empty());
     }
 }

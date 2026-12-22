@@ -69,6 +69,8 @@ pub struct ProviderConfig {
     pub command: String,
     pub skip_flag: String,
     pub default_model: String,
+    /// Whether the default was explicitly chosen by the user (Codex).
+    pub default_model_explicit: bool,
     /// The user's own model list; empty = the built-in list of the provider (`am_core::models`).
     pub models: Vec<String>,
     /// Programmable model argument template (`$models` / `$model`), e.g. `mini --model $models`.
@@ -96,6 +98,7 @@ impl ProviderConfig {
             command: p.default_command().into(),
             skip_flag: p.default_flag().into(),
             default_model: p.default_models().first().cloned().unwrap_or_default(),
+            default_model_explicit: false,
             models: Vec::new(),
             model_args: p.default_model_args().into(),
             extra_args: String::new(),
@@ -187,19 +190,14 @@ pub enum SteerHold {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ComposerNote {
     /// Nothing was queued: a limit, a missing path or a Steer refusal.
-    Refused {
-        reason: String,
-        steer: bool,
-    },
+    Refused { reason: String, steer: bool },
     Queued {
         steer: bool,
         attachments: usize,
+        wake_note: Option<String>,
     },
     /// A Steer could not be typed; the text goes back into the box.
-    SteerFailed {
-        text: String,
-        reason: String,
-    },
+    SteerFailed { text: String, reason: String },
     /// A running turn was cancelled via `CancelTurn` (M23a).
     TurnCancelled {
         item: Option<String>,
@@ -215,13 +213,9 @@ pub enum ComposerNote {
         attachments: Vec<AttachDraft>,
     },
     /// `CancelTurn` was refused before sending any key (M23a).
-    CancelRefused {
-        reason: String,
-    },
+    CancelRefused { reason: String },
     /// `CancelTurn` sent the key once, but the turn did not stop within timeout (M23a).
-    CancelFailed {
-        reason: String,
-    },
+    CancelFailed { reason: String },
 }
 
 /// An attachment as the composer holds it (a path on the user's disk) or as a queue item shows it.
@@ -259,9 +253,68 @@ pub struct ProviderInfo {
     pub cancel_verified: bool,
     /// True when Cancel is enabled for this provider (verified built-in or user-set key, M23a).
     pub cancel_enabled: bool,
+    /// True when the provider supports explicit resume by per-agent session/conversation ID (M23b).
+    pub resume_by_id: bool,
+    /// State of the "Refresh models" button and the line under it (HF-Model-Refresh).
+    pub models_refresh: ModelsRefresh,
+}
+
+/// "Refresh models" state of one provider (HFM-1, HFM-4).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModelsRefresh {
+    /// The list command is running ("Refreshing…", button disabled).
+    pub running: bool,
+    /// Result line: "N models · M new · refreshed HH:MM" or "Command failed: … (kept cached list)".
+    pub note: String,
+    /// The last refresh failed (the note is shown as a warning).
+    pub failed: bool,
+}
+
+impl ModelsRefresh {
+    /// The note of a provider whose CLI has no list command.
+    pub const BUILT_IN_NOTE: &'static str = "Built-in list (this CLI has no model list command)";
+
+    /// The note of a finished refresh.
+    pub fn done(total: usize, new_count: usize, at: &str) -> Self {
+        Self {
+            running: false,
+            note: format!("{total} models · {new_count} new · refreshed {at}"),
+            failed: false,
+        }
+    }
+
+    pub fn claude_done(total: usize, new_count: usize) -> Self {
+        Self {
+            running: false,
+            note: format!("{total} models · {new_count} new · from Claude Code cache"),
+            failed: false,
+        }
+    }
+
+    /// The note of a failed refresh (the previous list stays).
+    pub fn failure(reason: &str) -> Self {
+        Self {
+            running: false,
+            note: format!("Command failed: {reason} (kept cached list)"),
+            failed: true,
+        }
+    }
 }
 
 impl ProviderInfo {
+    /// This provider has a model list source, so "Refresh models" works.
+    pub fn can_refresh_models(&self) -> bool {
+        am_engine::model_refresh::supports_refresh(self.cfg.provider.id())
+    }
+
+    /// The default model is chosen but is no longer in the list (shown "(not in latest list)").
+    pub fn default_not_in_list(&self) -> bool {
+        let d = self.cfg.default_model.trim();
+        self.can_refresh_models()
+            && !d.is_empty()
+            && !self.models.iter().any(|m| m.eq_ignore_ascii_case(d))
+    }
+
     /// Recompute `cancel_verified` and `cancel_enabled` from `self.cfg` (M23a).
     pub fn sync_cancel(&mut self) {
         let p = self.cfg.provider;
@@ -289,6 +342,10 @@ impl ProviderInfo {
 pub enum ProviderCmd {
     CheckAll,
     TestLogin(Provider),
+    /// Run the provider's model list command now (HF-Model-Refresh).
+    RefreshModels(Provider),
+    /// Refresh the models of every provider that has a list command.
+    RefreshAllModels,
     TestBrief(Provider),
     Save(ProviderConfig),
     Reset(Provider),

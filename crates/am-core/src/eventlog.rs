@@ -107,6 +107,12 @@ pub enum EventKind {
     Cancel,
     /// Project workflow file (AGENTS.md / CLAUDE.md) scan, dismiss, or save (M24a).
     Workflow,
+    /// Product Requirements Document (PRD) create, save, metadata, delete, or composer pref (M25).
+    Prd,
+    /// An agent was put to sleep (M23b/M23c).
+    Sleep,
+    /// An agent's job or the orchestrator was handed off (M23b/M23d).
+    Handoff,
 }
 
 impl EventKind {
@@ -325,5 +331,18 @@ mod tests {
         assert!(!raw.contains("s3cr3t-VALUE"), "{raw}");
         assert!(raw.contains("token=*** ok"));
         unregister_mask("s3cr3t-VALUE");
+    }
+
+    #[test]
+    fn sleep_wake_and_handoff_serialize_in_kebab_case() {
+        assert_eq!(
+            serde_json::to_string(&EventKind::Sleep).unwrap(),
+            "\"sleep\""
+        );
+        assert_eq!(serde_json::to_string(&EventKind::Wake).unwrap(), "\"wake\"");
+        assert_eq!(
+            serde_json::to_string(&EventKind::Handoff).unwrap(),
+            "\"handoff\""
+        );
     }
 }

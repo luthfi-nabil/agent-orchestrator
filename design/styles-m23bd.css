@@ -1,0 +1,747 @@
+/* =====================================================================
+   M23c (Agent Sleep & Wake) + M23d (Job Handoff) mockups (Card AMN-111)
+   Shared tokens & classes for:
+     - Sleeping badge (☽ sleeping) + sub-label (asleep 18m / background tab)
+     - Handed-off badge (↗ handed off to <target>) + clickable target link
+     - Stopping pill (M23b non-blocking stop: stopping…)
+     - Sleeping terminal placeholder & composer sleeping / failed-wake notices
+     - Guardrails Sleep panel & Orchestrator limit fallback panel
+     - Lead switch (Continue on another model) & Worker/Temp handoff modals
+   Loaded after styles.css, m10.css, styles-m23a.css, and styles-m24.css.
+   Iced-friendly rules: flat surfaces, 1 px borders, rounded corners,
+   zero gradients, zero shadows, plain text glyphs, dark & light themes.
+   ===================================================================== */
+
+/* ---------- M23c / M23d semantic tokens (dark default) ---------- */
+:root {
+  /* Sleeping: calm muted slate-blue (never error/red) */
+  --state-sleep:        #8ea9c4;
+  --state-sleep-weak:   #192330;
+  --state-sleep-border: #33465c;
+
+  /* Handed off: calm indigo-violet (distinct from sleeping, archived, danger) */
+  --state-handoff:        #a5b4fc;
+  --state-handoff-weak:   #1f233b;
+  --state-handoff-border: #3d4675;
+
+  /* Modal width for handoff dialogs */
+  --w-handoff-dialog: 620px;
+}
+
+:root[data-theme="light"] {
+  --state-sleep:        #475f78;
+  --state-sleep-weak:   #e9f0f7;
+  --state-sleep-border: #b6c6d8;
+
+  --state-handoff:        #4f46e5;
+  --state-handoff-weak:   #eef2ff;
+  --state-handoff-border: #c7d2fe;
+}
+
+/* ---------- Milestone tags ---------- */
+.m23c-tag {
+  color: var(--state-sleep);
+  border-color: var(--state-sleep-border);
+  background: var(--state-sleep-weak);
+}
+.m23d-tag {
+  color: var(--state-handoff);
+  border-color: var(--state-handoff-border);
+  background: var(--state-handoff-weak);
+}
+
+/* ---------- Sleeping, Handed-off & Stopping badges ---------- */
+.badge.state-sleep {
+  color: var(--state-sleep);
+  background: var(--state-sleep-weak);
+  border: 1px solid var(--state-sleep-border);
+  gap: 5px;
+}
+.badge.state-sleep .moon {
+  font-size: 11px;
+  line-height: 1;
+}
+.sleep-sub {
+  font-size: var(--ts-xs);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.badge.state-handoff {
+  color: var(--state-handoff);
+  background: var(--state-handoff-weak);
+  border: 1px solid var(--state-handoff-border);
+  gap: 5px;
+}
+.handoff-to {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--ts-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.handoff-link {
+  border: 0;
+  background: none;
+  padding: 0 2px;
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: var(--ts-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--accent);
+  cursor: pointer;
+}
+.handoff-link:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+.badge.state-stopping {
+  color: var(--warn);
+  background: var(--state-paused-weak);
+  border: 1px dashed var(--warn);
+  gap: 5px;
+}
+
+/* Folder tab sleeping indicator (Decision 4 background tab) */
+.tb.sleep {
+  color: var(--state-sleep);
+  background: var(--state-sleep-weak);
+  border: 1px solid var(--state-sleep-border);
+  padding: 0 6px;
+  height: 18px;
+  font-size: var(--ts-xs);
+  font-weight: var(--fw-semibold);
+}
+
+/* Subtle row states in Floor table (never looks errored or archived) */
+.table tr.row-sleeping td {
+  color: var(--text-muted);
+}
+.table tr.row-sleeping .avatar {
+  border-color: var(--state-sleep-border);
+  color: var(--state-sleep);
+}
+.table tr.row-handed-off td {
+  color: var(--text-muted);
+}
+.table tr.row-handed-off .avatar {
+  border-color: var(--state-handoff-border);
+  color: var(--state-handoff);
+  border-style: dashed;
+}
+
+/* Action buttons for sleep / wake / handoff */
+.btn.sleep-btn {
+  color: var(--state-sleep);
+  border-color: var(--state-sleep-border);
+  background: var(--state-sleep-weak);
+}
+.btn.sleep-btn:hover {
+  border-color: var(--state-sleep);
+  color: var(--text);
+}
+.btn.wake-btn {
+  color: var(--state-active);
+  border-color: var(--state-active);
+  background: var(--state-active-weak);
+  font-weight: var(--fw-semibold);
+}
+.btn.wake-btn:hover {
+  border-color: var(--text);
+}
+.btn.handoff-btn {
+  color: var(--state-handoff);
+  border-color: var(--state-handoff-border);
+  background: var(--state-handoff-weak);
+}
+.btn.handoff-btn:hover {
+  border-color: var(--state-handoff);
+  color: var(--text);
+}
+
+/* ---------- Sleeping terminal placeholder ---------- */
+.term-sleep-placeholder {
+  background: var(--bg-sunken);
+  color: var(--term-fg);
+  padding: var(--sp-6) var(--sp-5);
+  min-height: 168px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: var(--sp-3);
+  border-bottom: 1px solid var(--border);
+}
+.term-sleep-placeholder .sleep-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: 480px;
+  padding: var(--sp-4) var(--sp-5);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--state-sleep-border);
+  background: var(--bg-surface);
+  color: var(--text);
+}
+.term-sleep-placeholder .sleep-glyph {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-pill);
+  background: var(--state-sleep-weak);
+  border: 1px solid var(--state-sleep-border);
+  color: var(--state-sleep);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+}
+.term-sleep-placeholder .sleep-title {
+  font-size: var(--ts-md);
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
+.term-sleep-placeholder .sleep-desc {
+  font-size: var(--ts-sm);
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+.term-sleep-placeholder .sleep-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  font-size: var(--ts-xs);
+  color: var(--text-faint);
+}
+.term-sleep-placeholder .sleep-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-2);
+  margin-top: 2px;
+}
+
+/* Handed-off terminal placeholder */
+.term-sleep-placeholder.handoff-ph .sleep-card {
+  border-color: var(--state-handoff-border);
+}
+.term-sleep-placeholder.handoff-ph .sleep-glyph {
+  background: var(--state-handoff-weak);
+  border-color: var(--state-handoff-border);
+  color: var(--state-handoff);
+}
+
+/* ---------- Composer sleeping & failed-wake notices ---------- */
+.cmp-line.sleep-notice {
+  color: var(--state-sleep);
+  background: var(--state-sleep-weak);
+  border: 1px solid var(--state-sleep-border);
+  border-radius: var(--r-md);
+  padding: 5px var(--sp-3);
+  align-items: center;
+}
+.cmp-line.sleep-notice::before {
+  content: "☽";
+  font-size: 11px;
+  top: 0;
+}
+.cmp-line.wake-failed {
+  color: var(--danger);
+  background: var(--danger-weak);
+  border: 1px solid var(--danger);
+  border-radius: var(--r-md);
+  padding: 5px var(--sp-3);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.cmp-line.wake-failed::before {
+  content: "✕";
+  font-size: 11px;
+  font-weight: 700;
+  top: 0;
+}
+.cmp-line.handoff-notice {
+  color: var(--state-handoff);
+  background: var(--state-handoff-weak);
+  border: 1px solid var(--state-handoff-border);
+  border-radius: var(--r-md);
+  padding: 5px var(--sp-3);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.cmp-line.handoff-notice::before {
+  content: "↗";
+  font-size: 11px;
+  font-weight: 700;
+  top: 0;
+}
+
+/* ---------- Guardrails panels (M23c Sleep & M23d Fallback) ---------- */
+.gr-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-3) var(--sp-4);
+  padding: var(--sp-4);
+  border-bottom: 1px solid var(--border);
+}
+.gr-setting:last-child {
+  border-bottom: 0;
+}
+.gr-setting .txt {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.gr-setting .txt .hint {
+  max-width: 620px;
+  line-height: 1.45;
+}
+.gr-setting .ctl {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  flex: none;
+}
+
+.gr-custom-min {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--ts-sm);
+  color: var(--text-muted);
+}
+.gr-custom-min .input {
+  width: 68px;
+  height: 28px;
+  padding: 0 var(--sp-2);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.gr-chain-box {
+  margin-top: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--bg-app);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.gr-chain-box.empty {
+  border-style: dashed;
+  border-color: var(--warn);
+  background: var(--state-paused-weak);
+}
+.gr-chain-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  padding: 6px var(--sp-2);
+  border-radius: var(--r-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  font-size: var(--ts-sm);
+}
+.gr-chain-row .rank {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--r-pill);
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  font-size: var(--ts-xs);
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.gr-chain-row.active-pick {
+  border-color: var(--ok);
+}
+.gr-chain-row.active-pick .rank {
+  border-color: var(--ok);
+  color: var(--ok);
+  background: var(--state-active-weak);
+}
+.gr-chain-row.blocked {
+  opacity: .72;
+}
+
+.gr-json-pre {
+  margin: 0;
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--bg-sunken);
+  color: var(--term-fg);
+  font-family: var(--font-mono);
+  font-size: var(--ts-xs);
+  line-height: 1.5;
+  overflow: auto;
+}
+
+/* ---------- Orchestrator banner extensions (M23d) ---------- */
+.orch-banner-frame {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+.orch-banner.in-frame {
+  grid-column: auto;
+  border-bottom: 0;
+}
+.ob-idx {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--bg-app);
+  border: 1px solid var(--border-strong);
+  color: var(--text-faint);
+}
+.btn.primary .ob-idx {
+  background: rgba(0, 0, 0, 0.22);
+  border-color: transparent;
+  color: var(--text-on-accent);
+}
+.ob-auto-hint {
+  margin-top: 6px;
+  padding: 5px var(--sp-2);
+  border-radius: var(--r-sm);
+  border: 1px dashed var(--warn);
+  background: var(--bg-surface);
+  font-size: var(--ts-xs);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ---------- Handoff & Confirmation Modals ---------- */
+.ho-stage {
+  position: relative;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  background: var(--bg-app);
+  padding: var(--sp-5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dialog.ho-dialog {
+  width: min(var(--w-handoff-dialog), 100%);
+}
+.dialog.ho-dialog-sm {
+  width: min(500px, 100%);
+}
+.ho-dialog .dialog-head {
+  padding: var(--sp-3) var(--sp-5);
+}
+.ho-dialog .dialog-body {
+  padding: var(--sp-4) var(--sp-5);
+  gap: var(--sp-3);
+}
+.ho-dialog .dialog-foot {
+  padding: var(--sp-3) var(--sp-5);
+}
+
+/* Two-column Kept / Lost or Stays / Resets breakdown */
+.ho-split-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-3);
+}
+@media (max-width: 680px) {
+  .ho-split-cards { grid-template-columns: 1fr; }
+}
+.ho-info-box {
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--bg-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--ts-sm);
+}
+.ho-info-box.kept {
+  border-color: var(--state-active);
+  background: var(--bg-surface);
+}
+.ho-info-box.lost {
+  border-color: var(--warn);
+  background: var(--state-paused-weak);
+}
+.ho-info-box ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: var(--ts-xs);
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+.ho-info-box ul b {
+  color: var(--text);
+}
+
+/* Candidate picker with live usage-limit meters */
+.ho-cand-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ho-cand {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-raised);
+  cursor: pointer;
+  font-size: var(--ts-sm);
+}
+.ho-cand:hover {
+  border-color: var(--accent);
+}
+.ho-cand.selected {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+.ho-cand.at-limit {
+  border-color: var(--danger);
+  background: var(--danger-weak);
+}
+.ho-cand.current-model {
+  opacity: .55;
+  cursor: default;
+}
+.ho-cand .cand-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.ho-cand .cand-name {
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ho-cand .cand-meter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* Summary-attempt status strip */
+.ho-summary-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--accent);
+  background: var(--accent-weak);
+  font-size: var(--ts-xs);
+  color: var(--text);
+}
+.ho-summary-status .prog {
+  width: 110px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--bg-sunken);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  flex: none;
+}
+.ho-summary-status .prog .fill {
+  height: 100%;
+  background: var(--accent);
+}
+
+/* Carry-over checklist in Worker Handoff modal */
+.ho-carry-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.ho-carry-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--bg-raised);
+  cursor: pointer;
+  font-size: var(--ts-sm);
+}
+.ho-carry-item:hover {
+  border-color: var(--border-strong);
+}
+.ho-carry-item.disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+.ho-carry-item .check {
+  margin-top: 2px;
+}
+.ho-carry-item .body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ho-carry-item .sub {
+  font-size: var(--ts-xs);
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+/* Missions & Webhooks warning callout */
+.ho-auto-warn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--warn);
+  background: var(--state-paused-weak);
+  font-size: var(--ts-xs);
+  color: var(--text);
+}
+.ho-auto-warn .hd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--ts-sm);
+  font-weight: var(--fw-semibold);
+}
+.ho-auto-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ho-auto-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px var(--sp-2);
+  border-radius: var(--r-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+/* Sleep interaction notice inside Handoff modal */
+.ho-sleep-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--state-sleep-border);
+  background: var(--state-sleep-weak);
+  font-size: var(--ts-xs);
+  color: var(--text);
+  line-height: 1.45;
+}
+.ho-sleep-note .ic {
+  color: var(--state-sleep);
+  font-size: 13px;
+  flex: none;
+}
+
+/* Detail header bar frame */
+.detail-head-frame {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--bg-surface);
+  position: relative;
+}
+.detail-head-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Utility layout helpers for M23c/M23d galleries */
+.m23bd-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-4);
+  align-items: start;
+}
+@media (max-width: 1020px) {
+  .m23bd-grid { grid-template-columns: 1fr; }
+}
+.m23bd-shot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.m23bd-shot.wide {
+  grid-column: 1 / -1;
+}
+.m23bd-shot .cap {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  font-size: var(--ts-sm);
+  flex-wrap: wrap;
+}
+.m23bd-inline-toast {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--accent);
+  background: var(--accent-weak);
+  font-size: var(--ts-sm);
+  color: var(--text);
+}
+.m23bd-inline-toast.warn {
+  border-color: var(--warn);
+  background: var(--state-paused-weak);
+}
+.m23bd-inline-toast.ok {
+  border-color: var(--ok);
+  background: var(--state-active-weak);
+}

@@ -156,3 +156,20 @@ Plan impact from `M24a-S01`:
 - **S01a:** Save Review for running Claude agents can note that `--resume` and `/clear` re-read `CLAUDE.md`/`@AGENTS.md`, while keeping the queued re-read note (default on) for already-running sessions without restart/clear.
 - **S01b:** Keep `GEMINI_IMPORT_VERIFIED = false` in `am-core/src/workflow.rs` (the `GEMINI.md` bridge stays disabled per D11; Gemini agents rely on the start-brief `Project rules:` line).
 - **S01c:** Keep `cursor` as `ReachState::Unverified` (`"cursor-agent not verified [U]"`) in `am-core/src/workflow.rs`.
+
+## 8. Resume by Session ID & Claude `Stop` Hook Audit (2026-12-20, M23b-S01)
+
+Full measurements, raw `Stop` hook JSON payloads, and the `Provider::supports_session_resume()` contract table are in [`app/docs/spike-resume.md`](spike-resume.md). Summary:
+
+| Provider (CLI version) | Explicit Resume-by-ID Flag | Same-Folder Two-Agent Isolation | `supports_session_resume` Verdict | Label |
+|---|---|---|---|---|
+| Claude Code (`2.1.353`) | `--resume <uuid>` (captures `session_id` via `SessionStart` hook) | Verified (`CODE_ALPHA_9173` vs `CODE_BRAVO_4826`); interactive ConPTY ready in `1.56 s`; 2.5 min idle resume hit 99.6% prompt cache (`48,711` read / `173` created); `Stop` hook emits `background_tasks` & `session_crons` arrays | **`true`** | V |
+| Antigravity (`agy 1.6.1`) | `--conversation <uuid>` (captures `Created conversation <uuid>` from `--log-file`) | Verified (`AGY_ALPHA_3141` vs `AGY_BRAVO_2718`) | **`true` once `-c` replaced** (`--conversation <uuid>` + `--log-file` capture) | V |
+| OpenCode / OpenCode Go (`v2.3.2`) | `opencode mini -s <id>` (create-or-continue with caller-chosen `ses_<id>`) | Verified (`TAG_ALPHA_7711` vs `TAG_BRAVO_8822`); interactive `mini -s` verified | **`true` once `-c` replaced** (`-s <id>`) | V |
+| Codex (`0.172.0`) | `codex resume <uuid>` | Verified in `exec --json` mode (`CODEX_ALPHA_1357` vs `CODEX_BRAVO_2468`); interactive capture across concurrent same-folder agents lacks `--session-id` / per-launch `--log-file` | **`false`** (for `M23b-B03` v1) | V (exec) / U (safe PTY capture) |
+| Gemini CLI (`0.74.1`) | `-r <index\|latest>`, `--session-file` (`--session-id` new only) | Blocked (`This client is no longer supported for Gemini Code Assist for individuals`) | **`false`** | U |
+| Cursor (`cursor-agent`) | `--resume` (docs only) | Not installed on this PC | **`false`** | U |
+
+Claude 30+ min / `"Resume from summary"` notes:
+- Claude uses `ephemeral_1h_input_tokens` (1-hour prompt cache TTL); real 30+ min sleep was not run live in `S01` (`[U]` exact 30–60 min boundary), while read-only `lead` telemetry confirms `prompt_cache_likely_expired: false` at ~3 min and `true` at 4–18 hr (forcing full cache rewrite, e.g. `127,725` created tokens at 18.3 hr). `[V]`
+- Binary strings confirm the `"Resume from summary (instant, recommended)"` / `"Resume full session as-is"` prompt exists in `claude.exe` `[V]`; exact context/idle trigger threshold in ConPTY remains `[U]`.

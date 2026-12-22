@@ -182,6 +182,7 @@ mod tests {
             skip_permissions: ov,
             duty: String::new(),
             created_at: String::new(),
+            ..Default::default()
         }
     }
 

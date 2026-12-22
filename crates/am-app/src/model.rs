@@ -23,6 +23,38 @@ impl AgentState {
     }
 }
 
+/// Unified reason why an unarchived agent is currently stopped (M23b-F01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopReason {
+    Sleeping,
+    HandedOff,
+    BreakerStop,
+    LimitRefused,
+    NotLoggedIn,
+    StartFailed,
+    BackgroundDeferred,
+    Exited,
+}
+
+impl StopReason {
+    /// True when the agent was intentionally kept stopped (not a crash or startup failure).
+    pub fn is_intentional(self) -> bool {
+        matches!(
+            self,
+            Self::Sleeping
+                | Self::HandedOff
+                | Self::BreakerStop
+                | Self::LimitRefused
+                | Self::BackgroundDeferred
+        )
+    }
+
+    /// True when the agent failed to start (used so tab failure badges ignore intentional stops).
+    pub fn is_failure(self) -> bool {
+        matches!(self, Self::NotLoggedIn | Self::StartFailed)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentKind {
     Lead,
@@ -285,6 +317,32 @@ pub struct AgentInfo {
     pub session_missing: bool,
     /// True while a user CancelTurn request is waiting for the turn to stop (M23a).
     pub cancelling: bool,
+    /// True while the agent's process is stopping asynchronously across ticks (M23b).
+    pub stopping: bool,
+    /// Unified reason why an unarchived non-running agent is stopped (M23b).
+    pub stop_reason: Option<StopReason>,
+    /// ISO timestamp when the agent entered sleep, if sleeping (M23c).
+    pub sleep_at: Option<String>,
+    /// Sticky failure reason when waking failed; cleared on manual retry/user prompt (M23c).
+    pub wake_failed: Option<String>,
+    /// Target agent id if this agent's job was handed off (M23d).
+    pub handed_off_to: Option<String>,
+    /// ISO timestamp when this agent's job was handed off (M23d).
+    pub handed_off_at: Option<String>,
+    /// Source agent id this agent received a handoff from (M23d).
+    pub handed_off_from: Option<String>,
+}
+
+/// Sleep & wake notification forwarded from the engine (M23c).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SleepNote {
+    Slept { agent: String, by: String },
+    NeedsConfirm { agent: String, provider: String },
+    Refused { agent: String, reason: String },
+    Woken { agent: String, by: String },
+    WakeFailed { agent: String, reason: String },
+    StartedAll { woken: Vec<String> },
+    BackgroundTabsSetting { enabled: bool },
 }
 
 /// Why a row shows a red badge in place of its state (plan 3.7).
@@ -317,6 +375,82 @@ impl Health {
 impl AgentInfo {
     pub fn is_archived(&self) -> bool {
         self.state == AgentState::Archived
+    }
+
+    /// True when this unarchived agent's job was handed off to another agent (`M23d`).
+    pub fn is_handed_off(&self) -> bool {
+        !self.is_archived()
+            && (self.stop_reason == Some(StopReason::HandedOff) || self.handed_off_to.is_some())
+    }
+
+    /// True when this unarchived agent is intentionally asleep (`Sleeping` or `BackgroundDeferred`).
+    pub fn is_sleeping(&self) -> bool {
+        !self.is_archived()
+            && !self.is_handed_off()
+            && matches!(
+                self.stop_reason,
+                Some(StopReason::Sleeping | StopReason::BackgroundDeferred)
+            )
+    }
+
+    /// Minutes elapsed since `sleep_at` (RFC 3339), if available.
+    pub fn sleep_age_min(&self) -> Option<u32> {
+        let iso = self.sleep_at.as_deref()?;
+        let t = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
+        let d = chrono::Utc::now() - t.with_timezone(&chrono::Utc);
+        Some(d.num_minutes().max(0) as u32)
+    }
+
+    /// Sub-label shown beside the sleeping badge (`"asleep Nm"` or `"background tab"`).
+    pub fn sleep_sub_label(&self) -> Option<String> {
+        if self.is_archived() || self.is_handed_off() {
+            return None;
+        }
+        match self.stop_reason {
+            Some(StopReason::BackgroundDeferred) => Some("background tab".to_string()),
+            Some(StopReason::Sleeping) => Some(
+                self.sleep_age_min()
+                    .map_or_else(|| "asleep".to_string(), |m| format!("asleep {m}m")),
+            ),
+            _ => None,
+        }
+    }
+
+    /// True when a permanent non-assist agent is stopped (not sleeping, handed-off, or archived)
+    /// and can show a manual Start action.
+    pub fn is_stopped_permanent(&self) -> bool {
+        !self.is_archived()
+            && self.kind != AgentKind::Temp
+            && !self.assist
+            && !self.stopping
+            && !self.is_sleeping()
+            && !self.is_handed_off()
+            && self.stop_reason.is_some()
+    }
+
+    /// True when an awake permanent non-assist agent can be put to sleep manually.
+    pub fn can_sleep_manual(&self) -> bool {
+        !self.is_archived()
+            && self.kind != AgentKind::Temp
+            && !self.assist
+            && !self.stopping
+            && !self.is_sleeping()
+            && !self.is_handed_off()
+            && self.stop_reason.is_none()
+    }
+
+    /// True when the orchestrator (`lead`) can switch to another model (`M23d`).
+    pub fn can_handoff_lead(&self) -> bool {
+        self.kind == AgentKind::Lead && !self.is_archived() && !self.stopping
+    }
+
+    /// True when a worker or running temp (before `done`) can be handed off (`M23d`).
+    pub fn can_handoff_worker(&self) -> bool {
+        self.kind != AgentKind::Lead
+            && !self.is_archived()
+            && !self.assist
+            && !self.stopping
+            && !self.is_handed_off()
     }
 
     pub fn initials(&self) -> String {
@@ -479,6 +613,36 @@ pub struct FloorSnapshot {
     pub chat_confirm: bool,
     /// M24a: compact workflow flag and reach summary (tab marks + floor banner/header).
     pub workflow: crate::workflow::WorkflowSummary,
+    /// M25: compact PRD summaries + persisted composer PRD preferences (no Markdown bodies).
+    pub prds: crate::prd::PrdSummaryList,
+    /// M23c: orchestrator auto-sleep idle window in minutes (`0` = Off, default `30`).
+    pub auto_sleep_minutes: u32,
+    /// M23c (Decision 4): keep background tabs asleep at app start (default `true`).
+    pub sleep_background_tabs_on_start: bool,
+}
+
+impl FloorSnapshot {
+    /// Count permanent non-archived, non-handed-off, non-breaker-stopped, non-paused agents
+    /// currently sleeping or `BackgroundDeferred` (excludes temps and meeting assistants).
+    pub fn start_all_eligible_count(&self) -> usize {
+        self.agents
+            .iter()
+            .filter(|a| {
+                a.kind != AgentKind::Temp
+                    && !a.assist
+                    && !a.is_archived()
+                    && !a.stopping
+                    && !a.is_handed_off()
+                    && a.is_sleeping()
+                    && !a.queue.pause.is_paused()
+                    && !matches!(a.health, Health::LoginChecking)
+                    && !self
+                        .guard
+                        .agent(&a.id)
+                        .is_some_and(|g| !g.pause.is_empty() || g.level == BreakerLevel::Stop)
+            })
+            .count()
+    }
 }
 
 #[derive(Debug, Clone)]

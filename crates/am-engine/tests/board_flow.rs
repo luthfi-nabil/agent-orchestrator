@@ -170,6 +170,7 @@ fn user_creates_and_moves_cards_and_the_assignee_stays_on_done() {
         assignee: Some("lead".into()),
         priority: Some(1),
         deps: vec![],
+        prd: None,
     });
     r.wait("created", |r| r.board().is_some_and(|b| b.cards.len() == 1));
     let key = r.board().unwrap().cards[0].id.clone();
@@ -405,6 +406,7 @@ fn key_prefix_change_applies_to_new_cards_only() {
         assignee: None,
         priority: None,
         deps: vec![],
+        prd: None,
     });
     r.wait("new card", |r| {
         r.board().is_some_and(|b| b.cards.len() == 2)

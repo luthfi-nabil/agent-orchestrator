@@ -78,6 +78,7 @@ fn composer_skills_memory_and_held_requests_have_their_own_codes() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     check(&mut r, "composer.unknown_agent");
     r.h.send(EngineCommand::StartHeld("none".into()));

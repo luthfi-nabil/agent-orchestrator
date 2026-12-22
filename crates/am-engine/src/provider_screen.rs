@@ -280,6 +280,25 @@ pub fn startup_prompt(provider: &str, screen: &str) -> Option<StartupAnswer> {
                 keys: StartupKeys::DownThenEnter,
             });
         }
+        if has("resume from summary")
+            && has("resume full session as-is")
+            && option("resume full session as-is")
+        {
+            let keys = if options
+                .iter()
+                .rev()
+                .find(|o| o.cursor)
+                .is_some_and(|o| o.text.starts_with("resume full session as-is"))
+            {
+                StartupKeys::Enter
+            } else {
+                StartupKeys::DownThenEnter
+            };
+            return Some(StartupAnswer {
+                kind: "resume-full",
+                keys,
+            });
+        }
     }
     // The CLIs whose trust dialog selects "yes" at first. Like the Claude branch: only the tail
     // rows are searched and the option rows must be there too (a "yes" option and a cursor
@@ -317,7 +336,11 @@ fn option_rows(rows: &[String]) -> Vec<OptionRow> {
             let word = |w: &str| {
                 t == w || t.starts_with(&format!("{w},")) || t.starts_with(&format!("{w} "))
             };
-            (word("yes") || word("no")).then(|| OptionRow {
+            (word("yes")
+                || word("no")
+                || t.starts_with("resume from summary")
+                || t.starts_with("resume full session as-is"))
+            .then(|| OptionRow {
                 cursor,
                 text: t.to_owned(),
             })
@@ -344,11 +367,12 @@ pub fn startup_cursor(screen: &str) -> CursorRow {
     match options.iter().rev().find(|o| o.cursor) {
         None => CursorRow::Unknown,
         Some(o) => {
-            const ACCEPT: [&str; 4] = [
+            const ACCEPT: [&str; 5] = [
                 "yes, add it",
                 "yes, i accept",
                 "yes, i trust this folder",
                 "yes, proceed",
+                "resume full session as-is",
             ];
             if ACCEPT.iter().any(|a| o.text.starts_with(a)) {
                 CursorRow::Accept
@@ -791,6 +815,32 @@ mod tests {
         }
         assert_eq!(startup_prompt("claude", CLAUDE_READY), None);
         assert_eq!(classify("claude", CLAUDE_READY), ScreenState::Ready);
+
+        // M23c-B02: Resume from summary vs Resume full session as-is dialog.
+        let resume_summary_first = "\
+  Resuming the full session uses a lot of your usage limits. Resuming from a summary uses less.
+  ❯ 1. Resume from summary (instant, recommended)
+    2. Resume full session as-is
+  Enter to confirm · Esc to cancel";
+        let r1 = startup_prompt("claude", resume_summary_first).unwrap();
+        assert_eq!(
+            (r1.kind, r1.keys),
+            ("resume-full", StartupKeys::DownThenEnter)
+        );
+        assert_eq!(startup_cursor(resume_summary_first), CursorRow::Other);
+        assert_eq!(
+            classify("claude", resume_summary_first),
+            ScreenState::TrustPrompt
+        );
+
+        let resume_full_selected = "\
+  Resuming the full session uses a lot of your usage limits. Resuming from a summary uses less.
+    1. Resume from summary (instant, recommended)
+  ❯ 2. Resume full session as-is
+  Enter to confirm · Esc to cancel";
+        let r2 = startup_prompt("claude", resume_full_selected).unwrap();
+        assert_eq!((r2.kind, r2.keys), ("resume-full", StartupKeys::Enter));
+        assert_eq!(startup_cursor(resume_full_selected), CursorRow::Accept);
     }
 
     #[test]

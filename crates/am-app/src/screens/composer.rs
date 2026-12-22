@@ -37,6 +37,8 @@ pub struct ComposerCtx<'a> {
     pub floor: FloorId,
     pub agent: &'a AgentInfo,
     pub queue: Option<&'a QueueView>,
+    /// M25: per-floor PRD summaries & composer preferences (sourced from `floor_snapshot_by_id`, never `app.floor`).
+    pub prds: &'a crate::prd::PrdSummaryList,
     pub win_h: f32,
     pub composer_drag: bool,
     pub editor_id: iced::widget::Id,
@@ -256,7 +258,9 @@ pub(crate) fn composer_toolbar<'a, M: 'a, R: iced::advanced::Renderer + 'a>(
 pub fn view<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
     let floor = app.active_floor_id().unwrap_or(0);
     let tab_key = app.tab_key();
-    let queue = app.floor.as_ref().and_then(|f| f.queues.get(&a.id));
+    let snap = app.floor_snapshot_by_id(floor);
+    let queue = snap.and_then(|f| f.queues.get(&a.id));
+    let prds = snap.map(|f| &f.prds).unwrap_or(&app.composer.empty_prds);
     view_ctx(
         app,
         ComposerCtx {
@@ -266,11 +270,259 @@ pub fn view<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
             floor,
             agent: a,
             queue,
+            prds,
             win_h: app.win_size.height,
             composer_drag: app.composer_drag.is_some(),
             editor_id: iced::widget::Id::new(COMPOSER_ID),
         },
     )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PrdChoiceItem {
+    id: String,
+    label: String,
+}
+
+impl std::fmt::Display for PrdChoiceItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+fn prd_picker<'a>(
+    t: &Tokens,
+    choices: Vec<PrdChoiceItem>,
+    selected: Option<PrdChoiceItem>,
+    placeholder: &'static str,
+    locked: bool,
+    on_pick: impl Fn(String) -> Message + 'a,
+) -> Element<'a, Message> {
+    let t = *t;
+    if locked {
+        let (text, color) = match selected {
+            Some(item) => (item.label, t.text_muted),
+            None => (placeholder.to_owned(), t.text_faint),
+        };
+        return container(
+            row![label(text, TS_XS, color), label("▾", TS_XS, t.text_faint)]
+                .spacing(SP_1)
+                .align_y(Alignment::Center),
+        )
+        .padding(Padding::from([3.0, SP_2]))
+        .style(move |_| boxed(t.bg_raised, t.border_strong, R_MD))
+        .into();
+    }
+    let mut pl = iced::widget::pick_list(choices, selected, move |c| on_pick(c.id))
+        .text_size(TS_XS)
+        .padding(Padding::from([3.0, SP_2]))
+        .width(Length::Shrink)
+        .style(move |_, s| pick_style(&t, s))
+        .menu_style(move |_| menu_style(&t));
+    if !placeholder.is_empty() {
+        pl = pl.placeholder(placeholder);
+    }
+    pl.into()
+}
+
+/// Compact `Normal | PRD dev` context strip shared by terminal & Chat composers (M25.2).
+/// Returns `(element, prd_blocks_send, optional_disable_reason, active_prd_id)`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prd_context_strip<'a>(
+    t: &Tokens,
+    prds: &'a crate::prd::PrdSummaryList,
+    target: &str,
+    locked: bool,
+    on_mode: impl Fn(crate::prd::PromptInjectMode) -> Message + 'a,
+    on_pick: impl Fn(String) -> Message + 'a,
+    on_open: impl Fn(Option<String>) -> Message + 'a,
+    on_create: Message,
+) -> (
+    Element<'a, Message>,
+    bool,
+    Option<&'static str>,
+    Option<String>,
+) {
+    use crate::prd::PromptInjectMode;
+    let t = *t;
+    let pref = prds.pref_for(target);
+    let mode_btn = |txt: &'static str, m: PromptInjectMode| {
+        let on = pref.mode == m;
+        let (bg, fg, line) = if on {
+            if m == PromptInjectMode::PrdDev {
+                (t.accent_weak, t.accent, t.accent)
+            } else {
+                (t.bg_selected, t.text, t.border_strong)
+            }
+        } else {
+            (t.bg_surface, t.text_muted, t.border_strong)
+        };
+        button(vcenter(if on {
+            bold(txt, TS_XS, fg)
+        } else {
+            label(txt, TS_XS, fg)
+        }))
+        .height(Length::Fixed(24.0))
+        .padding(Padding::from([0.0, SP_2]))
+        .style(move |_, _| button::Style {
+            background: Some(iced::Background::Color(bg)),
+            text_color: fg,
+            border: iced::Border {
+                color: line,
+                width: 1.0,
+                radius: iced::border::radius(R_SM),
+            },
+            ..Default::default()
+        })
+        .on_press_maybe((!locked).then(|| on_mode(m)))
+    };
+
+    let mut strip = row![row![
+        mode_btn("Normal", PromptInjectMode::Normal),
+        mode_btn("◫ PRD dev", PromptInjectMode::PrdDev),
+    ]
+    .spacing(0)]
+    .spacing(SP_2)
+    .align_y(Alignment::Center);
+
+    if pref.mode == PromptInjectMode::Normal {
+        strip = strip.push(label(
+            "Standard prompt · zero extra context",
+            TS_XS,
+            t.text_faint,
+        ));
+        let el = container(strip.wrap().vertical_spacing(4.0))
+            .width(Length::Fill)
+            .padding(Padding {
+                top: 0.0,
+                right: 0.0,
+                bottom: 4.0,
+                left: 0.0,
+            });
+        return (el.into(), false, None, None);
+    }
+
+    let targetable = prds.targetable_items();
+    let choices: Vec<PrdChoiceItem> = targetable
+        .iter()
+        .map(|p| PrdChoiceItem {
+            id: p.id.clone(),
+            label: p.display_label(),
+        })
+        .collect();
+    let selected_summary = pref.prd_id.as_deref().and_then(|id| prds.find(id));
+
+    match selected_summary {
+        Some(p) if !p.status.is_targetable() || p.file_missing => {
+            let state_word = if p.file_missing {
+                "missing"
+            } else {
+                match p.status {
+                    crate::prd::PrdStatus::Done => "done",
+                    crate::prd::PrdStatus::Archived => "archived",
+                    _ => "unavailable",
+                }
+            };
+            strip = strip.push(
+                container(bold(format!("⚠ {} ({state_word})", p.id), TS_XS, t.warn))
+                    .padding(Padding::from([2.0, 6.0]))
+                    .style(move |_| boxed(t.state_paused_weak, t.warn, R_SM)),
+            );
+            if !choices.is_empty() {
+                strip = strip.push(prd_picker(
+                    &t,
+                    choices,
+                    None::<PrdChoiceItem>,
+                    "Switch PRD…",
+                    locked,
+                    on_pick,
+                ));
+            }
+            strip = strip.push(btn_sm(
+                &t,
+                "Use Normal",
+                Btn::Ghost,
+                (!locked).then(|| on_mode(PromptInjectMode::Normal)),
+            ));
+            let el = container(strip.wrap().vertical_spacing(4.0))
+                .width(Length::Fill)
+                .padding(Padding {
+                    top: 0.0,
+                    right: 0.0,
+                    bottom: 4.0,
+                    left: 0.0,
+                });
+            (
+                el.into(),
+                true,
+                Some("Selected PRD is archived or done — switch PRD or use Normal"),
+                None,
+            )
+        }
+        Some(p) => {
+            let cur = choices.iter().find(|c| c.id == p.id).cloned();
+            strip = strip.push(prd_picker(&t, choices, cur, "", locked, on_pick));
+            strip = strip.push(btn_sm(
+                &t,
+                "Open ↗",
+                Btn::Ghost,
+                Some(on_open(Some(p.id.clone()))),
+            ));
+            strip = strip.push(label("● PRD context", TS_XS, t.accent).font(UI_BOLD));
+            let el = container(strip.wrap().vertical_spacing(4.0))
+                .width(Length::Fill)
+                .padding(Padding {
+                    top: 0.0,
+                    right: 0.0,
+                    bottom: 4.0,
+                    left: 0.0,
+                });
+            (el.into(), false, None, Some(p.id.clone()))
+        }
+        None => {
+            if choices.is_empty() {
+                strip = strip.push(label(
+                    "No active or draft PRDs in this folder",
+                    TS_XS,
+                    t.warn,
+                ));
+                strip = strip.push(btn_sm(&t, "+ Create PRD", Btn::Primary, Some(on_create)));
+                let el = container(strip.wrap().vertical_spacing(4.0))
+                    .width(Length::Fill)
+                    .padding(Padding {
+                        top: 0.0,
+                        right: 0.0,
+                        bottom: 4.0,
+                        left: 0.0,
+                    });
+                (
+                    el.into(),
+                    true,
+                    Some("Create a PRD or switch to Normal"),
+                    None,
+                )
+            } else {
+                strip = strip.push(prd_picker(
+                    &t,
+                    choices,
+                    None::<PrdChoiceItem>,
+                    "Pick PRD…",
+                    locked,
+                    on_pick,
+                ));
+                strip = strip.push(btn_sm(&t, "Open ↗", Btn::Ghost, Some(on_open(None))));
+                let el = container(strip.wrap().vertical_spacing(4.0))
+                    .width(Length::Fill)
+                    .padding(Padding {
+                        top: 0.0,
+                        right: 0.0,
+                        bottom: 4.0,
+                        left: 0.0,
+                    });
+                (el.into(), true, Some("Pick an active or draft PRD"), None)
+            }
+        }
+    }
 }
 
 pub fn view_ctx<'a>(app: &'a App, ctx: ComposerCtx<'a>) -> Element<'a, Message> {
@@ -300,6 +552,21 @@ pub fn view_ctx<'a>(app: &'a App, ctx: ComposerCtx<'a>) -> Element<'a, Message> 
 
     // ---- chips
     let mut col = column![].spacing(6);
+    let aid_prd_mode = a.id.clone();
+    let aid_prd_pick = a.id.clone();
+    let aid_prd_open = a.id.clone();
+    let aid_prd_create = a.id.clone();
+    let (prd_strip_el, prd_blocks_send, prd_why, active_prd_id) = prd_context_strip(
+        &t,
+        ctx.prds,
+        &a.id,
+        locked,
+        move |m| origin_msg(origin, &aid_prd_mode, ComposerMsg::SetPrdMode(m)),
+        move |id| origin_msg(origin, &aid_prd_pick, ComposerMsg::PickPrd(id)),
+        move |opt| origin_msg(origin, &aid_prd_open, ComposerMsg::OpenPrd(opt)),
+        origin_msg(origin, &aid_prd_create, ComposerMsg::CreatePrd),
+    );
+    col = col.push(prd_strip_el).push(hline(&t));
     if app.composer.drag_in(ctx.win) {
         col = col.push(
             row![
@@ -378,7 +645,13 @@ pub fn view_ctx<'a>(app: &'a App, ctx: ComposerCtx<'a>) -> Element<'a, Message> 
         .composer_h
         .map_or(auto_h, |h| clamp_height(h, ctx.win_h));
     let (voice_on, ptt) = (app.voice_shown(), app.media.data.settings.ptt.clone());
-    let placeholder = if steer {
+    let placeholder = if let Some(ref pid) = active_prd_id {
+        if steer {
+            format!("Steer {name} in {pid} mode. Enter sends, Shift+Enter adds a line.")
+        } else {
+            format!("Message {name} against {pid}. Enter sends, Shift+Enter adds a line.")
+        }
+    } else if steer {
         format!("Steer {name} now. Enter sends, Shift+Enter adds a line.")
     } else {
         format!(
@@ -439,7 +712,26 @@ pub fn view_ctx<'a>(app: &'a App, ctx: ComposerCtx<'a>) -> Element<'a, Message> 
     col = col.push(editor);
 
     // ---- bar
-    let effect: Element<Message> = if steer {
+    let sleeping = a.is_sleeping();
+    let effect: Element<Message> = if sleeping {
+        if steer {
+            row![
+                bold("Wakes & queues", TS_SM, t.state_sleep),
+                label(" · normal queued prompt on wake", TS_SM, t.text_muted),
+            ]
+            .into()
+        } else {
+            row![
+                bold("Wakes agent", TS_SM, t.state_sleep),
+                label(
+                    " · sending wakes this agent automatically",
+                    TS_SM,
+                    t.text_muted
+                ),
+            ]
+            .into()
+        }
+    } else if steer {
         let how = if !busy {
             if q.pause == QueuePause::AfterCancel {
                 "idle, typed at once · resumes queue after cancel".to_string()
@@ -480,8 +772,11 @@ pub fn view_ctx<'a>(app: &'a App, ctx: ComposerCtx<'a>) -> Element<'a, Message> 
         ]
         .into()
     };
-    let can =
-        off.is_none() && !locked && draft.can_send() && !(steer && steer_blocked(q).is_some());
+    let can = off.is_none()
+        && !locked
+        && !prd_blocks_send
+        && draft.can_send()
+        && !(steer && steer_blocked(q).is_some());
     let send_text = if sending {
         "Attaching…"
     } else if q.steer_hold.is_some() {
@@ -492,11 +787,14 @@ pub fn view_ctx<'a>(app: &'a App, ctx: ComposerCtx<'a>) -> Element<'a, Message> 
         "➤ Send"
     };
     let send_why = if !(can || locked) {
-        Some(match (off, steer.then(|| steer_blocked(q)).flatten()) {
-            (Some(_), _) => "This agent cannot receive messages now".to_string(),
-            (_, Some(w)) => format!("Steer refused: {w}"),
-            _ => draft.why_not().to_string(),
-        })
+        Some(
+            match (off, prd_why, steer.then(|| steer_blocked(q)).flatten()) {
+                (Some(_), _, _) => "This agent cannot receive messages now".to_string(),
+                (_, Some(w), _) => w.to_string(),
+                (_, _, Some(w)) => format!("Steer refused: {w}"),
+                _ => draft.why_not().to_string(),
+            },
+        )
     } else {
         None
     };
@@ -509,6 +807,7 @@ pub fn view_ctx<'a>(app: &'a App, ctx: ComposerCtx<'a>) -> Element<'a, Message> 
         .unwrap_or_else(|| key_name(a.provider.default_cancel_key()));
     let can_cancel = show_cancel
         && off.is_none()
+        && !sleeping
         && a.state == AgentState::Active
         && !a.cancelling
         && prov_cancel_enabled;
@@ -654,33 +953,46 @@ pub fn view_ctx<'a>(app: &'a App, ctx: ComposerCtx<'a>) -> Element<'a, Message> 
                 .into();
                 controls = controls.push(cancel_el);
             }
-            controls
-                .push(
-                    row![
-                        mode_btn("Send", SendMode::Send),
-                        mode_btn("Steer", SendMode::Steer)
-                    ]
-                    .spacing(0),
+            let steer_btn = mode_btn("Steer", SendMode::Steer);
+            let steer_el: Element<Message> = if sleeping {
+                tooltip(
+                    steer_btn,
+                    label(
+                        "Wakes sleeping agent as a normal queued prompt",
+                        TS_XS,
+                        t.text,
+                    ),
+                    tooltip::Position::Top,
                 )
+                .style(move |_| boxed(t.bg_raised, t.border_strong, R_SM))
+                .padding(SP_1)
+                .into()
+            } else {
+                steer_btn.into()
+            };
+            controls
+                .push(row![mode_btn("Send", SendMode::Send), steer_el].spacing(0))
                 .push(send)
         },
     ));
     col = col.push(container(effect).width(Length::Fill));
 
     let drag_active = app.composer.drag_in(ctx.win);
+    let prd_active_border = active_prd_id.is_some();
     let boxed_inner = container(col)
         .padding(Padding::from([SP_2, SP_3]))
         .width(Length::Fill)
         .style(move |_| {
-            let mut s = boxed(
-                t.bg_raised,
-                if steer { t.steer } else { t.border_strong },
-                R_LG,
-            );
-            if drag_active {
-                s.border.color = t.accent;
-            }
-            s
+            let border_c = if drag_active || (prd_active_border && !steer) {
+                t.accent
+            } else if prd_blocks_send {
+                t.warn
+            } else if steer {
+                t.steer
+            } else {
+                t.border_strong
+            };
+            boxed(t.bg_raised, border_c, R_LG)
         });
 
     // ---- one line each, under the box
@@ -843,6 +1155,8 @@ fn cancel_tooltip(
     let prov_cancel_enabled = prov_info.is_some_and(|p| p.cancel_enabled);
     if a.cancelling {
         format!("Sent {cancel_key_lbl} once. Waiting for the turn to end.")
+    } else if a.is_sleeping() {
+        "Agent is sleeping".to_string()
     } else if off.is_some() {
         format!("Cannot cancel: {} is not running.", a.name)
     } else if !prov_cancel_enabled {
@@ -868,6 +1182,26 @@ fn cancel_tooltip(
     }
 }
 
+fn handoff_action_btn<'a>(t: &Tokens, a: &AgentInfo) -> Option<Element<'a, Message>> {
+    if a.can_handoff_lead() {
+        Some(btn_sm(
+            t,
+            "↗ Continue on another model",
+            Btn::Default,
+            Some(Message::OpenHandoffLead),
+        ))
+    } else if a.can_handoff_worker() {
+        Some(btn_sm(
+            t,
+            "↗ Hand off job",
+            Btn::Default,
+            Some(Message::OpenHandoffWorker(a.id.clone())),
+        ))
+    } else {
+        None
+    }
+}
+
 fn notices<'a>(
     app: &'a App,
     origin: ComposerOrigin,
@@ -889,7 +1223,74 @@ fn notices<'a>(
             container(r).padding(Padding::from([0.0, SP_1])).into()
         };
     let mut v = Vec::new();
-    if let Some(why) = off {
+    if a.is_handed_off() {
+        let target = a.handed_off_to.as_deref().unwrap_or("target");
+        let mut acts = vec![];
+        if let Some(tid) = &a.handed_off_to {
+            acts.push(btn_sm(
+                &t,
+                format!("Open {tid} →"),
+                Btn::Default,
+                Some(Message::OpenDetail(tid.clone())),
+            ));
+        }
+        acts.push(btn_sm(
+            &t,
+            "▶ Start…",
+            Btn::Default,
+            Some(Message::StartHandedOffAsk(a.id.clone())),
+        ));
+        v.push(line(
+            t.state_handoff,
+            format!(
+                "{} was handed off to {target} (not archived). Starting clears the handed-off mark.",
+                a.name
+            ),
+            acts,
+        ));
+    } else if let Some(reason) = &a.wake_failed {
+        let mut acts = vec![btn_sm(
+            &t,
+            "▶ Retry start",
+            Btn::Primary,
+            Some(Message::WakeAgent(a.id.clone())),
+        )];
+        if a.session_missing {
+            acts.push(btn_sm(
+                &t,
+                "Start fresh",
+                Btn::Default,
+                Some(Message::StartFresh(a.id.clone())),
+            ));
+        }
+        if let Some(hb) = handoff_action_btn(&t, a) {
+            acts.push(hb);
+        }
+        v.push(line(
+            t.danger,
+            format!("Wake failed: {reason} (no automatic retry)."),
+            acts,
+        ));
+    } else if a.is_sleeping() {
+        v.push(
+            container(
+                row![
+                    label("☽", TS_XS, t.state_sleep),
+                    label(
+                        "Sleeping — sending wakes this agent automatically. Steer sends as a normal queued prompt.",
+                        TS_SM,
+                        t.state_sleep,
+                    ),
+                ]
+                .spacing(SP_2)
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([SP_1, SP_3]))
+            .width(Length::Fill)
+            .style(move |_| boxed(t.state_sleep_weak, t.state_sleep_border, R_MD))
+            .into(),
+        );
+    } else if let Some(why) = off {
         let act = if a.is_archived() {
             btn_sm(
                 &t,
@@ -919,6 +1320,9 @@ fn notices<'a>(
                 },
                 Some(Message::StartFresh(a.id.clone())),
             ));
+            if let Some(hb) = handoff_action_btn(&t, a) {
+                acts.push(hb);
+            }
             if a.session_missing {
                 format!(
                     "Cannot send: {} {why}; its saved session was not found. Start fresh to continue. Your draft is kept.",
@@ -981,27 +1385,31 @@ fn notices<'a>(
         v.push(line(color, msg_txt, acts));
     } else if steer {
         if let Some(w) = steer_blocked(q) {
+            let mut acts = vec![
+                btn_sm(
+                    &t,
+                    "Resume queue",
+                    Btn::Default,
+                    Some(Message::QueuePauseToggle(a.id.clone())),
+                ),
+                btn_sm(
+                    &t,
+                    "Use Send instead",
+                    Btn::Default,
+                    Some(origin_msg(
+                        origin,
+                        &a.id,
+                        ComposerMsg::SetMode(SendMode::Send),
+                    )),
+                ),
+            ];
+            if let Some(hb) = handoff_action_btn(&t, a) {
+                acts.push(hb);
+            }
             v.push(line(
                 t.danger,
                 format!("Steer refused: {} · {w}.", a.name),
-                vec![
-                    btn_sm(
-                        &t,
-                        "Resume queue",
-                        Btn::Default,
-                        Some(Message::QueuePauseToggle(a.id.clone())),
-                    ),
-                    btn_sm(
-                        &t,
-                        "Use Send instead",
-                        Btn::Default,
-                        Some(origin_msg(
-                            origin,
-                            &a.id,
-                            ComposerMsg::SetMode(SendMode::Send),
-                        )),
-                    ),
-                ],
+                acts,
             ));
         }
     } else if q.pause == QueuePause::AfterCancel {
@@ -1016,14 +1424,15 @@ fn notices<'a>(
                 Some(origin_msg(origin, &a.id, ComposerMsg::ResumeQueue)),
             )],
         ));
-    } else if q.pause.is_paused() {
+    } else if q.pause.is_paused() || a.state == AgentState::Paused {
+        let acts = handoff_action_btn(&t, a).into_iter().collect();
         v.push(line(
             t.text_faint,
             format!(
                 "{} queue is paused. A Send waits in the queue until it resumes.",
                 a.name
             ),
-            vec![],
+            acts,
         ));
     }
     if let Some(h) = q.steer_hold {

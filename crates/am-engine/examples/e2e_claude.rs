@@ -91,6 +91,7 @@ Reply in chat with the single word pong. Do not use any tool."
         attachments: vec![],
         in_reply_to: None,
         chosen: vec![],
+        prd_id: None,
     });
     wait("lead active on wake", 60, &mut view, &mut pump, &|v| {
         lead(v).is_some_and(|l| l.state == am_core::AgentState::Active)

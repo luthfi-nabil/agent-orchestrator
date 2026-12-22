@@ -62,7 +62,7 @@ pub async fn paste_image() -> Option<PathBuf> {
     std::fs::create_dir_all(&dir).ok()?;
     let file = dir.join(format!(
         "pasted-{}.png",
-        chrono::Local::now().format("%H%M%S")
+        chrono::Local::now().format("%H%M%S-%9f")
     ));
     save_clipboard_image(&file).then_some(file)
 }
@@ -73,26 +73,41 @@ fn png_format() -> Option<u32> {
 }
 
 #[cfg(windows)]
-fn clipboard_has_image() -> bool {
+pub(crate) fn clipboard_has_image() -> bool {
     classify(png_format(), clipboard_win::is_format_avail) != ClipKind::Other
 }
 
 #[cfg(windows)]
 fn save_clipboard_image(file: &std::path::Path) -> bool {
-    use clipboard_win::{formats::RawData, get_clipboard};
+    use clipboard_win::{formats::RawData, Getter};
+    let Ok(_clip) = clipboard_win::Clipboard::new_attempts(3) else {
+        return false;
+    };
+    let read = |format| {
+        let size = clipboard_win::raw::size(format)?.get();
+        if size > 64_000_000 {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        RawData(format).read_clipboard(&mut bytes).ok()?;
+        Some(bytes)
+    };
     let png = png_format();
     let bytes = match classify(png, clipboard_win::is_format_avail) {
-        ClipKind::Png => png.and_then(|f| get_clipboard::<Vec<u8>, _>(RawData(f)).ok()),
-        ClipKind::Dib => get_clipboard::<Vec<u8>, _>(RawData(8))
-            .ok()
-            .and_then(|d| dib_to_png(&d)),
+        ClipKind::Png => png.and_then(read),
+        ClipKind::Dib => read(if clipboard_win::is_format_avail(8) {
+            8
+        } else {
+            17
+        })
+        .and_then(|d| dib_to_png(&d)),
         ClipKind::Other => None,
     };
     bytes.is_some_and(|b| !b.is_empty() && std::fs::write(file, b).is_ok())
 }
 
 #[cfg(not(windows))]
-fn clipboard_has_image() -> bool {
+pub(crate) fn clipboard_has_image() -> bool {
     false
 }
 
@@ -118,7 +133,7 @@ pub fn dib_to_png(d: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let (w, top_down, h) = (w as usize, h < 0, h.unsigned_abs() as usize);
-    if w > 16384 || h > 16384 {
+    if w > 8192 || h > 8192 || w * h > 16_000_000 {
         return None;
     }
     // Bit-field masks follow a 40-byte header as three extra DWORDs (inside it for V4/V5).
@@ -145,6 +160,17 @@ pub fn dib_to_png(d: &[u8]) -> Option<Vec<u8>> {
     enc.set_compression(png::Compression::Fast);
     enc.write_header().ok()?.write_image_data(&rgb).ok()?;
     Some(out)
+}
+
+/// Pick supported PRD reference image formats.
+pub async fn pick_images() -> Vec<PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .set_title("Import reference images")
+        .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif"])
+        .pick_files()
+        .await
+        .map(|v| v.into_iter().map(|h| h.path().to_path_buf()).collect())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

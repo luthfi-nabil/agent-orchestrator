@@ -78,8 +78,14 @@ pub struct FleetAgent {
     #[serde(default = "unknown_source")]
     pub model_source: String,
     pub is_temp: bool,
-    /// `"active" | "idle" | "paused" | "stopped" | "archived"`
+    /// `"archived" | "handed-off" | "sleeping" | "stopped" | "paused" | "active" | "idle"`
     pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<crate::lifecycle::StopReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleep_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_off_to: Option<String>,
     pub pause_reasons: Vec<String>,
     pub breaker_level: BreakerLevel,
     pub context_pct: Option<u8>,
@@ -146,6 +152,9 @@ mod tests {
                 model_source: "unknown".into(),
                 is_temp: false,
                 state: "idle".into(),
+                stop_reason: None,
+                sleep_at: None,
+                handed_off_to: None,
                 pause_reasons: vec![],
                 breaker_level: BreakerLevel::None,
                 context_pct: None,
@@ -189,5 +198,43 @@ mod tests {
         assert_eq!(a.model_configured, "");
         assert_eq!(a.model_detected, None);
         assert_eq!(a.model_source, "unknown");
+        assert_eq!(a.stop_reason, None);
+        assert_eq!(a.sleep_at, None);
+        assert_eq!(a.handed_off_to, None);
+    }
+
+    #[test]
+    fn fleet_agent_serializes_lifecycle_fields_when_present() {
+        let a = FleetAgent {
+            id: "dev".into(),
+            name: "Dev".into(),
+            role: "r".into(),
+            provider: "claude".into(),
+            model: "sonnet".into(),
+            model_configured: "sonnet".into(),
+            model_detected: None,
+            model_source: "unknown".into(),
+            is_temp: false,
+            state: "sleeping".into(),
+            stop_reason: Some(crate::lifecycle::StopReason::Sleeping),
+            sleep_at: Some("2026-12-20T10:00:00Z".into()),
+            handed_off_to: None,
+            pause_reasons: vec![],
+            breaker_level: BreakerLevel::None,
+            context_pct: None,
+            cost_usd: None,
+            budget: FleetBudget::new(1, None),
+            limit: FleetAgentLimit::default(),
+            inbox_waiting: 0,
+            queue_depth: 0,
+            last_active: None,
+            last_tool: None,
+            skip_permissions: false,
+        };
+        let v = serde_json::to_value(&a).unwrap();
+        assert_eq!(v["state"], "sleeping");
+        assert_eq!(v["stopReason"], "sleeping");
+        assert_eq!(v["sleepAt"], "2026-12-20T10:00:00Z");
+        assert!(v.get("handedOffTo").is_none());
     }
 }

@@ -2064,3 +2064,88 @@ mod tests {
         );
     }
 }
+
+/// A newer replica is drifted only when its raw bytes differ.
+pub fn is_workflow_drift(
+    master_time: std::time::SystemTime,
+    master_hash: &str,
+    replica_time: std::time::SystemTime,
+    replica_hash: &str,
+) -> bool {
+    replica_time > master_time && replica_hash != master_hash
+}
+
+#[cfg(test)]
+mod drift_tests {
+    use super::is_workflow_drift;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn drift_requires_both_newer_time_and_different_bytes() {
+        let master = UNIX_EPOCH + Duration::from_micros(2);
+        for age in 1..=3 {
+            for hash in ["same", "different"] {
+                assert_eq!(
+                    is_workflow_drift(
+                        master,
+                        "same",
+                        UNIX_EPOCH + Duration::from_micros(age),
+                        hash
+                    ),
+                    age == 3 && hash != "same"
+                );
+            }
+        }
+    }
+}
+
+/// Return the sole complete, nonempty full-document rewrite in a review.
+pub fn review_rewrite(markdown: &str) -> Option<&str> {
+    if markdown.len() as u64 > MAX_FILE_BYTES {
+        return None;
+    }
+    let mut offset = 0;
+    let mut start = None;
+    let mut result = None;
+    let mut other_fence = false;
+    for line in markdown.split_inclusive('\n') {
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed == "```workflow-rewrite" && !other_fence {
+            if start.is_some() || result.is_some() {
+                return None;
+            }
+            start = Some(offset + line.len());
+        } else if trimmed == "```" {
+            if let Some(begin) = start.take() {
+                let text = &markdown[begin..offset];
+                if text.trim().is_empty() {
+                    return None;
+                }
+                result = Some(text);
+            } else {
+                other_fence = false;
+            }
+        } else if trimmed.starts_with("```") && start.is_none() {
+            other_fence = true;
+        }
+        offset += line.len();
+    }
+    if start.is_some() {
+        return None;
+    }
+    result
+}
+
+#[cfg(test)]
+mod rewrite_tests {
+    use super::review_rewrite;
+
+    #[test]
+    fn requires_one_complete_nonempty_rewrite() {
+        let valid = "```workflow-rewrite\n# Rules\n```";
+        assert_eq!(review_rewrite(valid), Some("# Rules\n"));
+        assert_eq!(review_rewrite("```workflow-rewrite\n# Rules"), None);
+        assert_eq!(review_rewrite("```workflow-rewrite\n \n```"), None);
+        assert_eq!(review_rewrite(&format!("{valid}\n{valid}")), None);
+    }
+}

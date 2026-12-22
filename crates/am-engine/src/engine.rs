@@ -45,6 +45,8 @@ enum Cmd {
     SetTrust(bool),
     /// M16 setting: keep delivering subsequent queued items past Failed items.
     SetQueueContinueOnFailure(bool),
+    /// M23c setting: keep background tabs asleep at app start.
+    SetSleepBackgroundTabs(bool),
     Shutdown,
 }
 
@@ -112,6 +114,7 @@ impl TabStore {
         disk.max_tabs = self.state.max_tabs;
         disk.webhook_port = self.state.webhook_port;
         disk.queue_continue_on_failure = self.state.queue_continue_on_failure;
+        disk.sleep_background_tabs_on_start = self.state.sleep_background_tabs_on_start;
         for (k, v) in &self.state.extra {
             if self.written_extra.get(k) != Some(v) {
                 disk.extra.insert(k.clone(), v.clone());
@@ -143,6 +146,7 @@ pub struct Engine {
     ignore_limit: Mutex<am_core::ignorelimit::IgnoreLimit>,
     trust_folders: std::sync::atomic::AtomicBool,
     queue_continue_on_failure: std::sync::atomic::AtomicBool,
+    sleep_background_tabs_on_start: std::sync::atomic::AtomicBool,
     listener: Arc<Mutex<crate::webhook_server::ListenerState>>,
     join: Mutex<Option<JoinHandle<()>>>,
 }
@@ -242,6 +246,10 @@ impl Engine {
         let disk_extra = state.extra.clone();
         let mut cfg = cfg;
         cfg.queue_continue_on_failure = state.queue_continue_on_failure;
+        cfg.sleep_background_tabs_on_start = state.sleep_background_tabs_on_start;
+        if cfg.app_json.is_none() {
+            cfg.app_json = Some(app_json.clone());
+        }
         if let Some(b) = state.extra.get("trustFolders").and_then(|v| v.as_bool()) {
             cfg.trust_folders = b;
         }
@@ -303,6 +311,7 @@ impl Engine {
         let ignore_start = cfg.ignore_limit.clone();
         let trust_start = cfg.trust_folders;
         let queue_continue_start = cfg.queue_continue_on_failure;
+        let sleep_bg_start = cfg.sleep_background_tabs_on_start;
         let test_panic = cfg.test_panic;
         let mut cfg = cfg;
         // One recording and speech service for the whole app (milestone 10).
@@ -413,6 +422,21 @@ second line");
                                     }
                                 }
                             }
+                            Cmd::SetSleepBackgroundTabs(on) => {
+                                cfg.sleep_background_tabs_on_start = on;
+                                for (_, f) in floors.iter_mut() {
+                                    f.cfg.sleep_background_tabs_on_start = on;
+                                    f.log(
+                                        am_core::eventlog::EventKind::Settings,
+                                        None,
+                                        serde_json::json!({ "key": "sleepBackgroundTabsOnStart", "value": on }),
+                                    );
+                                    f.emit(EngineEvent::Sleep(SleepEvent::BackgroundTabsSetting {
+                                        enabled: on,
+                                    }));
+                                    f.emit_view(true);
+                                }
+                            }
                             Cmd::Open {
                                 id,
                                 path,
@@ -432,7 +456,7 @@ second line");
                                 );
                                 match r {
                                     Ok(f) => {
-                                        if !start {
+                                        if !start && !cfg.sleep_background_tabs_on_start {
                                             background.push_back(id.clone());
                                         }
                                         floors.push((id, f));
@@ -530,6 +554,7 @@ second line");
             tabs: Mutex::new(TabStore::new(state, path)),
             trust_folders: std::sync::atomic::AtomicBool::new(trust_start),
             queue_continue_on_failure: std::sync::atomic::AtomicBool::new(queue_continue_start),
+            sleep_background_tabs_on_start: std::sync::atomic::AtomicBool::new(sleep_bg_start),
             listener,
             settings: Mutex::new(settings),
             skip: Mutex::new(skip_start),
@@ -919,6 +944,25 @@ second line");
         let _ = self.tx.send(Cmd::SetQueueContinueOnFailure(on));
     }
 
+    /// M23c (Decision 4): whether background tabs stay asleep at app start.
+    pub fn sleep_background_tabs_on_start(&self) -> bool {
+        self.sleep_background_tabs_on_start
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Change `sleepBackgroundTabsOnStart` in `app.json` and update all open floors.
+    pub fn set_sleep_background_tabs(&self, on: bool) {
+        self.sleep_background_tabs_on_start
+            .store(on, std::sync::atomic::Ordering::Relaxed);
+        {
+            let mut t = self.tabs.lock().unwrap();
+            t.state.sleep_background_tabs_on_start = on;
+            t.save();
+        }
+        // harmless: the receiver is gone, so nobody is waiting for it
+        let _ = self.tx.send(Cmd::SetSleepBackgroundTabs(on));
+    }
+
     /// Port of the webhook listener (machine wide; 127.0.0.1 only).
     pub fn webhook_port(&self) -> u16 {
         self.tabs.lock().unwrap().state.webhook_port
@@ -939,6 +983,10 @@ second line");
     // ---- commands and reads -----------------------------------------------------------------
 
     pub fn send(&self, floor: &str, cmd: EngineCommand) {
+        if let EngineCommand::SetSleepBackgroundTabs(on) = cmd {
+            self.set_sleep_background_tabs(on);
+            return;
+        }
         // harmless: the receiver is gone, so nobody is waiting for it
         let _ = self.tx.send(Cmd::Floor(floor.to_owned(), Box::new(cmd)));
     }

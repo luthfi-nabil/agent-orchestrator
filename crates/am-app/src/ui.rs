@@ -143,7 +143,57 @@ pub fn badge<'a>(label_: impl Into<String>, fg: Color, bg: Color) -> El<'a> {
     .into()
 }
 
-pub fn state_badge<'a>(t: &Tokens, a: &AgentInfo) -> El<'a> {
+/// Muted slate-blue sleeping pill with moon glyph (`M23c`, `sleep-wake-m23c.html`).
+pub fn sleep_badge<'a>(t: &Tokens) -> El<'a> {
+    let (fg, bg, line) = (t.state_sleep, t.state_sleep_weak, t.state_sleep_border);
+    container(
+        row![
+            label("☽", TS_XS, fg),
+            label("sleeping", TS_XS, fg).font(UI_BOLD)
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([3.0, SP_2]))
+    .style(move |_| boxed(bg, line, R_PILL))
+    .into()
+}
+
+/// Indigo handed-off pill with arrow glyph (`M23d`, `handoff-m23d.html`).
+pub fn handoff_badge<'a>(t: &Tokens) -> El<'a> {
+    let (fg, bg, line) = (
+        t.state_handoff,
+        t.state_handoff_weak,
+        t.state_handoff_border,
+    );
+    container(
+        row![
+            label("↗", TS_XS, fg),
+            label("handed off", TS_XS, fg).font(UI_BOLD)
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([3.0, SP_2]))
+    .style(move |_| boxed(bg, line, R_PILL))
+    .into()
+}
+
+/// Text and colors `(label, fg, bg)` for an agent's state pill (`state_badge`, M23b/M23c/M23d).
+pub fn state_badge_parts(t: &Tokens, a: &AgentInfo) -> (String, Color, Color) {
+    if a.stopping {
+        return ("stopping…".to_string(), t.warn, t.state_paused_weak);
+    }
+    if a.is_handed_off() {
+        return (
+            "↗ handed off".to_string(),
+            t.state_handoff,
+            t.state_handoff_weak,
+        );
+    }
+    if a.is_sleeping() {
+        return ("☽ sleeping".to_string(), t.state_sleep, t.state_sleep_weak);
+    }
     let (fg, bg) = t.state_colors(a.state);
     let mut s = a.state.label().to_string();
     if matches!(a.state, AgentState::Idle) {
@@ -151,6 +201,17 @@ pub fn state_badge<'a>(t: &Tokens, a: &AgentInfo) -> El<'a> {
             s = format!("idle · {m} min");
         }
     }
+    (s, fg, bg)
+}
+
+pub fn state_badge<'a>(t: &Tokens, a: &AgentInfo) -> El<'a> {
+    if !a.stopping && a.is_handed_off() {
+        return handoff_badge(t);
+    }
+    if !a.stopping && a.is_sleeping() {
+        return sleep_badge(t);
+    }
+    let (s, fg, bg) = state_badge_parts(t, a);
     badge(s, fg, bg)
 }
 

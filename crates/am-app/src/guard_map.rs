@@ -71,6 +71,21 @@ pub fn unmap_guard_cmd(cmd: am_engine::GuardCommand) -> GuardCmd {
         G::LimitPause { provider, pct } => GuardCmd::LimitPause(Provider::from_id(&provider), pct),
         G::RefreshLimits(p) => GuardCmd::RefreshLimits(Provider::from_id(&p)),
         G::BannerAnswer(i) => GuardCmd::BannerAnswer(i),
+        G::LeadLimitFallback(m) => GuardCmd::LeadLimitFallback(map_fallback(m)),
+    }
+}
+
+fn map_fallback(m: am_core::handoff::LeadLimitFallback) -> LeadLimitFallback {
+    match m {
+        am_core::handoff::LeadLimitFallback::OneClick => LeadLimitFallback::OneClick,
+        am_core::handoff::LeadLimitFallback::Automatic => LeadLimitFallback::Automatic,
+    }
+}
+
+fn map_fallback_to_core(m: LeadLimitFallback) -> am_core::handoff::LeadLimitFallback {
+    match m {
+        LeadLimitFallback::OneClick => am_core::handoff::LeadLimitFallback::OneClick,
+        LeadLimitFallback::Automatic => am_core::handoff::LeadLimitFallback::Automatic,
     }
 }
 
@@ -120,6 +135,9 @@ pub fn map_guard_cmd(cmd: GuardCmd) -> am_engine::GuardCommand {
         },
         GuardCmd::RefreshLimits(p) => am_engine::GuardCommand::RefreshLimits(p.id().to_string()),
         GuardCmd::BannerAnswer(idx) => am_engine::GuardCommand::BannerAnswer(idx),
+        GuardCmd::LeadLimitFallback(m) => {
+            am_engine::GuardCommand::LeadLimitFallback(map_fallback_to_core(m))
+        }
     }
 }
 
@@ -210,6 +228,16 @@ pub fn map_guard_view(v: &am_engine::GuardView) -> GuardData {
             card: b.card.clone(),
             options: b.options.clone(),
         }),
+        lead_limit_fallback: map_fallback(v.lead_limit_fallback),
+        lead_backup_models: v
+            .lead_backup_models
+            .iter()
+            .map(|b| BackupModelSpec {
+                provider: Provider::from_id(&b.provider),
+                model: b.model.clone(),
+            })
+            .collect(),
+        lead_fallback_status: v.lead_fallback_status.clone(),
     }
 }
 
@@ -274,9 +302,31 @@ mod tests {
                 card: Some("APP-1".into()),
                 options: vec!["Reset breaker".into()],
             }),
+            lead_limit_fallback: am_core::handoff::LeadLimitFallback::Automatic,
+            lead_backup_models: vec![am_core::handoff::BackupModelSpec {
+                provider: "antigravity".into(),
+                model: "Gemini 4 Neon (High)".into(),
+            }],
+            lead_fallback_status: Some("fallback ready".into()),
         };
 
         let d = map_guard_view(&view);
+        assert_eq!(d.lead_limit_fallback, LeadLimitFallback::Automatic);
+        assert_eq!(d.lead_backup_models.len(), 1);
+        assert_eq!(d.lead_backup_models[0].provider, Provider::Antigravity);
+        assert_eq!(d.lead_fallback_status.as_deref(), Some("fallback ready"));
+        assert_eq!(
+            map_guard_cmd(GuardCmd::LeadLimitFallback(LeadLimitFallback::Automatic)),
+            am_engine::GuardCommand::LeadLimitFallback(
+                am_core::handoff::LeadLimitFallback::Automatic
+            )
+        );
+        assert_eq!(
+            unmap_guard_cmd(am_engine::GuardCommand::LeadLimitFallback(
+                am_core::handoff::LeadLimitFallback::Automatic
+            )),
+            GuardCmd::LeadLimitFallback(LeadLimitFallback::Automatic)
+        );
         assert!(d.live);
         assert_eq!(d.period, BudgetPeriod::Daily);
         assert_eq!(d.floor_limit, Some(4_000_000));
@@ -304,5 +354,52 @@ mod tests {
             map_guard_cmd(GuardCmd::RefreshLimits(Provider::ClaudeCode)),
             am_engine::GuardCommand::RefreshLimits("claude".into())
         );
+    }
+    /// HFU-4: the meter data path carries Codex's 5h and weekly windows (no `n/a`).
+    #[test]
+    fn codex_windows_reach_the_meter_data() {
+        let win = |name: &str, pct: u8| am_engine::LimitWindowView {
+            group: None,
+            window: name.into(),
+            used_pct: pct,
+            resets_in: "3 h".into(),
+            resets_at: Some("00:03".into()),
+        };
+        let view = am_engine::GuardView {
+            period: am_core::budget::BudgetPeriod::Daily,
+            floor_limit: None,
+            floor_used: None,
+            agent_default: None,
+            agents: HashMap::new(),
+            limits: vec![am_engine::ProviderLimitView {
+                provider: "codex".into(),
+                status: am_core::limits::LimitStatus::Ok,
+                plan: Some("plus".into()),
+                read_ago: Some(5),
+                source: Some("app-server".into()),
+                warn_pct: 80,
+                pause_pct: 90,
+                windows: vec![win("5h", 100), win("weekly", 31)],
+            }],
+            limit_warn: 80,
+            limit_pause: 90,
+            rules: am_core::breaker::BreakerRules::default(),
+            trips: vec![],
+            banner: None,
+            lead_limit_fallback: am_core::handoff::LeadLimitFallback::Automatic,
+            lead_backup_models: vec![],
+            lead_fallback_status: None,
+        };
+        let d = map_guard_view(&view);
+        let l = d
+            .provider_limit(Provider::Codex)
+            .expect("codex limit mapped");
+        assert_eq!(l.status, LimitStatus::Ok);
+        assert_eq!(l.windows.len(), 2);
+        assert_eq!(l.windows[0].window, "5h");
+        assert_eq!(l.windows[0].used_pct, 100);
+        assert_eq!(l.windows[1].window, "weekly");
+        assert_eq!(l.source.as_deref(), Some("app-server"));
+        assert_eq!(l.fullest(None).map(|w| w.used_pct), Some(100));
     }
 }

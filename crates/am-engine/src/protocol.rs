@@ -39,7 +39,7 @@ Write ONE JSON file into your `outbox/` (any name ending in `.json`):
 {{ "to": "<agent id> | lead | broadcast", "act": "request | inform | note | propose | query | agree | refuse | done",
   "subject": "one-line summary", "body": "details", "work": "work id (optional)", "in_reply_to": "message id (optional)" }}
 ```
-The app adds `id`, `from`, `time` and delivers it. `note` wakes nobody; every other act wakes the receiver.
+The app adds `id`, `from`, `time` and delivers it. `note` wakes nobody (including sleeping agents: it waits in `inbox/` until their next wake); every other act wakes the receiver (unless its queue is paused).
 Never send a message that only acknowledges or thanks. A bad file moves to `outbox/.failed/` with a reason.
 A chain of replies longer than {MAX_HOPS} hops is refused.
 
@@ -73,12 +73,25 @@ branch in the delivered report. Temps never push to a remote.
 Two shared files at the floor root:
 - `board.md`: the orchestrator's plan, free text. Everyone reads it; only `lead` writes it. If anyone else
   changes it, the app puts the last accepted text back and tells you. To change the plan, `propose` to `lead`.
+  Reference a parent PRD in the milestone heading or header (for example `## M26 | Feature Name (PRD-1)`) so the
+  Plan screen links milestones to their parent PRD automatically.
 - `tasks.json`: the kanban, `{{ "tasks": [ {{card}}, ... ] }}`. A card is
-  `{{ "title": "...", "status": "todo | doing | blocked | done", "assignee": "<agent id>", "priority": 1, "deps": ["AMN-3"] }}`.
+  `{{ "title": "...", "status": "todo | doing | blocked | done", "assignee": "<agent id>", "priority": 1, "deps": ["AMN-3"], "prd": "PRD-1" }}`.
   Leave `id` out when you add a card: the app assigns the ticket key (for example `AMN-12`) within a second.
+  Set `"prd": "PRD-N"` on every card that belongs to a PRD so the Board and Plan track epic progress.
   Refer to cards by that key (also in `work` of a message). Keep your own card's status true. Edit only the card you
   work on, re-read the file right before you write it, and keep every field you do not know. Never clear `assignee`,
   also when a card is `done`: the app puts it back.
+
+## PRDs (`.agentmonitor/prds/`)
+The user may create Product Requirements Documents (PRDs) per folder under `.agentmonitor/prds/`:
+- `index.json`: metadata index of PRDs (`PRD-1`, `PRD-2`, ...) and composer preferences.
+- `PRD-<N>.md`: the Markdown specification for `PRD-N`.
+- `assets/PRD-<N>/`: read-only original reference images; use the absolute original-floor path in the PRD prompt, especially from isolated worktrees.
+PRDs are user-authored and read-only for agents: read the referenced `PRD-<N>.md` when prompted in PRD Development
+Mode (or when working on a card with `"prd": "PRD-N"`), and propose PRD changes via the Chat or a card `humanQA` ask.
+Reference `PRD-N` in `board.md` milestone headings (e.g., `## M26 | Feature Name (PRD-1)`) and set `"prd": "PRD-N"`
+on linked cards in `tasks.json`.
 
 ## Asking the user (the Ask me tab)
 When a card can only move with the user (a decision, an account, a spend, a test on their device), set the card
@@ -99,9 +112,11 @@ The orchestrator (`lead`) clears, restarts, starts or creates permanent agents b
 `agents/lead/agent-requests/` (its own folder; no other folder is read):
 - `{{ "action": "clear", "agent": "<id or name>" }}`: the agent is first asked to save handoff.md and memory.md, then its context is reset and it gets its start brief again.
 - `{{ "action": "restart", "agent": "<id or name>" }}`: stop and start its process again.
-- `{{ "action": "start", "agent": "<id or name>" }}`: start an agent that is not running (an archived one is restored).
+- `{{ "action": "start", "agent": "<id or name>" }}`: start or wake an agent that is not running (wakes a sleeping or background-deferred worker, or restores an archived one).
 - `{{ "action": "create", "name": "...", "cwd": "<folder>", "provider": "claude", "model": "...", "role": "...", "goal": "..." }}`:
   create and start a new agent (`name` and `cwd` required).
+- `{{ "action": "handoff", "agent": "<id or name>", "to": "<target id or name>", "note": "...", "carryQueue": true, "carryCards": true, "summarize": false }}`:
+  hand off a worker's (or active temp's, before `done`) job to an existing target (`to`) or a new agent (`name` + `cwd`). Refused for `lead`.
 The app moves the file to `agents/lead/agent-requests/.done/` or `.failed/` with a `.note.txt` saying what happened.
 The orchestrator itself cannot be targeted. Requests from other agents are ignored.
 
@@ -131,7 +146,7 @@ command with that secret in its environment (never print it). Use this exact pat
 The app writes `fleet.json` at the floor root every 3 seconds (read-only for agents):
 - `budgetPeriod` (`rolling5h` or `daily`) and `floorBudget` (`limit`, `used`, `pct`).
 - `limits[]`: provider subscription usage-limit windows (`provider`, `status`, `group`, `window`, `usedPct`, `resetsAt`, `checkedAt`, `stale`).
-- `agents[]`: each agent's `id`, `name`, `role`, `provider`, `model`, `isTemp`, `state` (`active | idle | paused | stopped | archived`), `pauseReasons`, `breakerLevel` (`none | steer | constrain | stop`), `contextPct`, `costUsd`, `budget` (`limit`, `used`, `pct`), `limit`, `inboxWaiting`, `queueDepth`, `lastActive`, `lastTool`. Missing figures are `null`, never `0`.
+- `agents[]`: each agent's `id`, `name`, `role`, `provider`, `model`, `isTemp`, `state` (`active | idle | paused | sleeping | stopped | archived`), `stopReason`, `sleepAt`, `pauseReasons`, `breakerLevel` (`none | steer | constrain | stop`), `contextPct`, `costUsd`, `budget` (`limit`, `used`, `pct`), `limit`, `inboxWaiting`, `queueDepth`, `lastActive`, `lastTool`. Missing figures are `null`, never `0`.
 
 ## Files only the app writes
 `agents/<id>/activity.jsonl` (and `activity.<n>.jsonl`) is that agent's activity log and `agents/<id>/.telemetry/` is raw CLI output. Both are written by the app only: never edit or delete them.
@@ -196,6 +211,102 @@ pub fn summary_prompt(layout: &FloorLayout, agent: &AgentRecord) -> String {
         a.handoff().display(),
         a.memory().display()
     )
+}
+
+/// Compact wake brief for waking an orchestrator (`lead`) on a non-resumable provider
+/// (`supports_session_resume() == false`, Decision 3 / OQ1): built from `handoff.md` + `memory.md`
+/// (+ `board.md` path and optional workflow file).
+pub fn lead_wake_prompt(
+    layout: &FloorLayout,
+    agent: &AgentRecord,
+    workflow_file: Option<&std::path::Path>,
+) -> String {
+    let a = layout.agent(&agent.id);
+    let mut s = format!(
+        "Waking from sleep (fresh session). Floor protocol: {}. Plan board: {}.",
+        layout.protocol_md().display(),
+        layout.board_md().display(),
+    );
+    if let Some(wf) = workflow_file {
+        s.push_str(&format!(" Project rules: {}. Read it first.", wf.display()));
+    }
+    if !agent.goal.trim().is_empty() {
+        s.push_str(&format!(" Your goal: {}", agent.goal.trim()));
+    }
+    if let Ok(handoff) = std::fs::read_to_string(a.handoff()) {
+        let trimmed = handoff.trim();
+        if !trimmed.is_empty() {
+            s.push_str("\n\n## Recent handoff.md\n");
+            s.push_str(&tail_chars(trimmed, 3500));
+        }
+    }
+    if let Ok(mem) = std::fs::read_to_string(a.memory()) {
+        let trimmed = mem.trim();
+        if !trimmed.is_empty() {
+            s.push_str("\n\n## Memory summary (memory.md)\n");
+            s.push_str(&tail_chars(trimmed, 2500));
+        }
+    }
+    s
+}
+
+fn tail_chars(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_owned();
+    }
+    let skip = count - max_chars;
+    let tail: String = text.chars().skip(skip).collect();
+    format!("...(truncated)\n{tail}")
+}
+
+/// Boot prompt for `lead` after switching models (`M23d.1a`, `M23d.1c`).
+pub fn lead_continuation_prompt(
+    layout: &FloorLayout,
+    agent: &AgentRecord,
+    brief_path: &std::path::Path,
+    workflow_file: Option<&std::path::Path>,
+) -> String {
+    let a = layout.agent(&agent.id);
+    let mut s = format!(
+        "Model handoff complete: you continue as the floor orchestrator (`lead`). \
+         Read your continuation brief at {} first, then review {} and {}. Floor protocol: {}.",
+        brief_path.display(),
+        a.handoff().display(),
+        a.memory().display(),
+        layout.protocol_md().display(),
+    );
+    if let Some(wf) = workflow_file {
+        s.push_str(&format!(" Project rules: {}. Read it first.", wf.display()));
+    }
+    if !agent.goal.trim().is_empty() {
+        s.push_str(&format!(" Your goal: {}", agent.goal.trim()));
+    }
+    s
+}
+
+/// Continuation prompt for a worker/temp taking over a handed-off job (`M23d.3a`).
+pub fn worker_continuation_prompt(
+    layout: &FloorLayout,
+    source_id: &str,
+    brief_path: &std::path::Path,
+    workflow_file: Option<&std::path::Path>,
+    temp_report_to: Option<&str>,
+) -> String {
+    let mut s = format!(
+        "Job handoff from `{source_id}`: read the handoff brief at {} before working on carried-over items. Floor protocol: {}.",
+        brief_path.display(),
+        layout.protocol_md().display(),
+    );
+    if let Some(wf) = workflow_file {
+        s.push_str(&format!(" Project rules: {}.", wf.display()));
+    }
+    if let Some(parent) = temp_report_to {
+        s.push_str(&format!(
+            " This was a temp job: when done, send ONE message with \"act\":\"done\" to {parent}."
+        ));
+    }
+    s
 }
 
 /// First prompt of a temp.
@@ -292,6 +403,7 @@ mod tests {
             allow_api_keys: false,
             skip_permissions: None,
             created_at: String::new(),
+            ..Default::default()
         };
         let wf = layout.project().join("AGENTS.md");
 
@@ -307,5 +419,53 @@ mod tests {
             "Project rules: {}. Read it first.\n",
             wf.display()
         )));
+    }
+
+    #[test]
+    fn protocol_md_documents_prds_and_card_prd_field() {
+        let layout = FloorLayout::new(std::env::temp_dir().join("am-proto-prd"));
+        let doc = protocol_md_with(&layout, "am-helper.exe");
+        assert!(doc.contains("\"prd\": \"PRD-1\""), "{doc}");
+        assert!(doc.contains("## PRDs (`.agentmonitor/prds/`)"), "{doc}");
+        assert!(doc.contains("PRD-<N>.md"), "{doc}");
+        assert!(doc.contains("board.md"), "{doc}");
+        assert!(
+            doc.contains("`active | idle | paused | sleeping | stopped | archived`"),
+            "{doc}"
+        );
+        assert!(doc.contains("sleeping"), "{doc}");
+    }
+
+    #[test]
+    fn lead_wake_prompt_includes_handoff_memory_and_board_path() {
+        let base = std::env::temp_dir().join(format!("am-proto-wake-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let layout = FloorLayout::new(&base);
+        std::fs::create_dir_all(layout.agent("lead").dir()).unwrap();
+        std::fs::write(
+            layout.agent("lead").handoff(),
+            "## AMN-9 | Task\nState: waiting\n",
+        )
+        .unwrap();
+        std::fs::write(
+            layout.agent("lead").memory(),
+            "## Rules (never moved)\n- Rule A\n",
+        )
+        .unwrap();
+        let lead = AgentRecord {
+            id: "lead".into(),
+            name: "Orchestrator".into(),
+            cwd: base.clone(),
+            provider: "antigravity".into(),
+            model: "m".into(),
+            role: "Orchestrator".into(),
+            goal: "Supervise".into(),
+            ..Default::default()
+        };
+        let prompt = lead_wake_prompt(&layout, &lead, None);
+        assert!(prompt.contains("board.md"), "{prompt}");
+        assert!(prompt.contains("State: waiting"), "{prompt}");
+        assert!(prompt.contains("Rule A"), "{prompt}");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

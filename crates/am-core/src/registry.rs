@@ -29,7 +29,7 @@ pub enum PermissionMode {
     Bypass,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRecord {
     pub id: String,
@@ -68,6 +68,21 @@ pub struct AgentRecord {
     /// every other agent. The rules (budget, breaker, router) test this, never the name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub duty: String,
+    /// True when the agent was put to sleep and must not auto-start (M23b/M23c).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sleeping: bool,
+    /// ISO timestamp when the agent was put to sleep (M23b/M23c).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleep_at: Option<String>,
+    /// Target agent id if this agent's job was handed off (M23b/M23d).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_off_to: Option<String>,
+    /// ISO timestamp when this agent's job was handed off (M23b/M23d).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_off_at: Option<String>,
+    /// Source agent id this agent received a handoff from (M23b/M23d).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_off_from: Option<String>,
     pub created_at: String,
 }
 
@@ -260,6 +275,11 @@ impl Registry {
             allow_api_keys: new.allow_api_keys,
             skip_permissions: new.skip_permissions,
             duty: new.duty,
+            sleeping: false,
+            sleep_at: None,
+            handed_off_to: None,
+            handed_off_at: None,
+            handed_off_from: None,
             created_at: now_iso(),
         };
         create_agent_files(layout, &rec)?;
@@ -342,8 +362,84 @@ impl Registry {
         let rec = self
             .get_mut(id)
             .ok_or_else(|| Error::NotFound(format!("agent {id}")))?;
+        let before = rec.archived;
         rec.archived = v;
-        self.save(layout)
+        if let Err(e) = self.save(layout) {
+            if let Some(slot) = self.get_mut(id) {
+                slot.archived = before;
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Persist sleep state atomically (`sleepAt` is cleared when `sleeping` is `false`, M23b-B01).
+    pub fn set_sleeping(
+        &mut self,
+        layout: &FloorLayout,
+        id: &str,
+        sleeping: bool,
+        at: Option<String>,
+    ) -> Result<()> {
+        let rec = self
+            .get_mut(id)
+            .ok_or_else(|| Error::NotFound(format!("agent {id}")))?;
+        let before = (rec.sleeping, rec.sleep_at.clone());
+        rec.sleeping = sleeping;
+        rec.sleep_at = if sleeping { at } else { None };
+        if let Err(e) = self.save(layout) {
+            if let Some(slot) = self.get_mut(id) {
+                slot.sleeping = before.0;
+                slot.sleep_at = before.1;
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Persist handoff target and timestamp atomically (`handedOffAt` cleared when `to` is `None`, M23b-B01).
+    pub fn set_handed_off(
+        &mut self,
+        layout: &FloorLayout,
+        id: &str,
+        to: Option<String>,
+        at: Option<String>,
+    ) -> Result<()> {
+        let rec = self
+            .get_mut(id)
+            .ok_or_else(|| Error::NotFound(format!("agent {id}")))?;
+        let before = (rec.handed_off_to.clone(), rec.handed_off_at.clone());
+        rec.handed_off_to = to.clone();
+        rec.handed_off_at = if to.is_some() { at } else { None };
+        if let Err(e) = self.save(layout) {
+            if let Some(slot) = self.get_mut(id) {
+                slot.handed_off_to = before.0;
+                slot.handed_off_at = before.1;
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Persist `handedOffFrom` atomically on a newly created handoff target (`M23d-B03`).
+    pub fn set_handed_off_from(
+        &mut self,
+        layout: &FloorLayout,
+        id: &str,
+        from: Option<String>,
+    ) -> Result<()> {
+        let rec = self
+            .get_mut(id)
+            .ok_or_else(|| Error::NotFound(format!("agent {id}")))?;
+        let before = rec.handed_off_from.clone();
+        rec.handed_off_from = from;
+        if let Err(e) = self.save(layout) {
+            if let Some(slot) = self.get_mut(id) {
+                slot.handed_off_from = before;
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Drop a record (used when a temp is torn down). The caller removes the folder.
@@ -708,5 +804,72 @@ mod tests {
     fn slug() {
         assert_eq!(slugify("  Hello, World! "), "hello-world");
         assert_eq!(slugify("!!!"), "agent");
+    }
+
+    #[test]
+    fn legacy_v020_registry_loads_and_sleep_and_handoff_helpers_persist_atomically() {
+        let proj = tempdir();
+        let l = FloorLayout::new(&proj);
+        std::fs::create_dir_all(l.floor()).unwrap();
+        let legacy = serde_json::json!({
+            "skipSchema": 1,
+            "agents": [{
+                "id": "ann",
+                "name": "Ann",
+                "cwd": proj,
+                "provider": "claude",
+                "model": "sonnet",
+                "role": "Backend",
+                "goal": "Build",
+                "archived": false,
+                "isTemp": false,
+                "permissionMode": "ask",
+                "createdAt": "2026-12-01T00:00:00Z"
+            }]
+        });
+        std::fs::write(l.registry(), legacy.to_string()).unwrap();
+        let mut r = Registry::load(&l).unwrap();
+        let ann = r.get("ann").unwrap();
+        assert!(!ann.sleeping);
+        assert_eq!(ann.sleep_at, None);
+        assert_eq!(ann.handed_off_to, None);
+        assert_eq!(ann.handed_off_at, None);
+        assert_eq!(ann.handed_off_from, None);
+
+        r.set_sleeping(&l, "ann", true, Some("2026-12-20T10:00:00Z".into()))
+            .unwrap();
+        let raw = std::fs::read_to_string(l.registry()).unwrap();
+        assert!(raw.contains("\"sleeping\": true"), "{raw}");
+        assert!(
+            raw.contains("\"sleepAt\": \"2026-12-20T10:00:00Z\""),
+            "{raw}"
+        );
+
+        r.set_sleeping(&l, "ann", false, None).unwrap();
+        r.set_handed_off(
+            &l,
+            "ann",
+            Some("ann-2".into()),
+            Some("2026-12-20T11:00:00Z".into()),
+        )
+        .unwrap();
+        let reloaded = Registry::load(&l).unwrap();
+        let ann2 = reloaded.get("ann").unwrap();
+        assert!(!ann2.sleeping);
+        assert_eq!(ann2.sleep_at, None);
+        assert_eq!(ann2.handed_off_to.as_deref(), Some("ann-2"));
+        assert_eq!(ann2.handed_off_at.as_deref(), Some("2026-12-20T11:00:00Z"));
+        let raw2 = std::fs::read_to_string(l.registry()).unwrap();
+        assert!(!raw2.contains("\"sleeping\""), "{raw2}");
+        assert!(raw2.contains("\"handedOffTo\": \"ann-2\""), "{raw2}");
+        assert!(
+            raw2.contains("\"handedOffAt\": \"2026-12-20T11:00:00Z\""),
+            "{raw2}"
+        );
+
+        assert!(r.set_sleeping(&l, "missing", true, None).is_err());
+        assert!(r
+            .set_handed_off(&l, "missing", Some("x".into()), None)
+            .is_err());
     }
 }

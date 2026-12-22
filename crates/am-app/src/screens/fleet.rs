@@ -59,8 +59,17 @@ impl FleetUi {
     }
 }
 
-/// The state text of a row: strongest pause chip text when a pause reason holds, else agent state.
+/// The state text of a row: stopping, sleeping, strongest pause chip text when a pause reason holds, else agent state.
 pub fn state_text(a: &AgentInfo, g: Option<&AgentGuard>) -> String {
+    if a.stopping {
+        return "stopping…".to_string();
+    }
+    if a.is_handed_off() {
+        return "handed off".to_string();
+    }
+    if a.is_sleeping() {
+        return "sleeping".to_string();
+    }
     match g.and_then(|g| strongest(&g.pause)) {
         Some(r) => r.chip_text().to_string(),
         None => a.state.label().to_string(),
@@ -69,8 +78,25 @@ pub fn state_text(a: &AgentInfo, g: Option<&AgentGuard>) -> String {
 
 /// State / pause chip with `+N` badge when multiple pause reasons hold.
 pub fn pause_chip<'a>(t: &Tokens, a: &AgentInfo, g: Option<&AgentGuard>) -> Element<'a, Message> {
+    if a.stopping {
+        return badge("stopping…", t.warn, t.state_paused_weak);
+    }
     if a.is_archived() {
         return badge("archived", t.state_archived, t.state_archived_weak);
+    }
+    if a.is_handed_off() {
+        let mut r = row![handoff_badge(t)].spacing(4).align_y(Alignment::Center);
+        if let Some(target) = &a.handed_off_to {
+            r = r.push(label(format!("to {target}"), TS_XS, t.text_faint));
+        }
+        return r.into();
+    }
+    if a.is_sleeping() {
+        let mut r = row![sleep_badge(t)].spacing(4).align_y(Alignment::Center);
+        if let Some(sub) = a.sleep_sub_label() {
+            r = r.push(label(sub, TS_XS, t.text_faint));
+        }
+        return r.into();
     }
     if a.health == Health::NotLoggedIn {
         return badge("not logged in", t.danger, t.danger_weak);
@@ -152,6 +178,7 @@ pub struct Totals {
     pub agents: usize,
     pub active: usize,
     pub idle: usize,
+    pub sleeping: usize,
     pub paused: usize,
     pub tokens: u64,
     pub counted: u64,
@@ -172,6 +199,10 @@ pub fn totals(agents: &[AgentInfo], guard: &GuardData) -> Totals {
         t.agents += 1;
         if g.is_some_and(|g| !g.pause.is_empty()) || a.state == AgentState::Paused {
             t.paused += 1;
+        } else if a.is_handed_off() {
+            t.stopped += 1;
+        } else if a.is_sleeping() {
+            t.sleeping += 1;
         } else if a.state == AgentState::Active {
             t.active += 1;
         } else {
@@ -324,17 +355,18 @@ fn tiles_row<'a>(t: &Tokens, guard: &GuardData, tot: &Totals) -> Element<'a, Mes
         .into(),
         _ => sub("counted, against the floor budget".into()),
     };
-    let ag_sub = if tot.stopped > 0 {
-        format!(
-            "{} active · {} idle · {} paused · {} stopped",
-            tot.active, tot.idle, tot.paused, tot.stopped
-        )
-    } else {
-        format!(
-            "{} active · {} idle · {} paused",
-            tot.active, tot.idle, tot.paused
-        )
-    };
+    let mut ag_parts = vec![
+        format!("{} active", tot.active),
+        format!("{} idle", tot.idle),
+    ];
+    if tot.sleeping > 0 {
+        ag_parts.push(format!("{} sleeping", tot.sleeping));
+    }
+    ag_parts.push(format!("{} paused", tot.paused));
+    if tot.stopped > 0 {
+        ag_parts.push(format!("{} stopped", tot.stopped));
+    }
+    let ag_sub = ag_parts.join(" · ");
     let cost_lbl = if guard.period == BudgetPeriod::Daily {
         "Cost today (est.)".to_string()
     } else {
@@ -727,6 +759,13 @@ mod tests {
             health: Health::Ok,
             session_missing: false,
             cancelling: false,
+            stopping: false,
+            stop_reason: None,
+            sleep_at: None,
+            wake_failed: None,
+            handed_off_to: None,
+            handed_off_at: None,
+            handed_off_from: None,
         }
     }
 

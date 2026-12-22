@@ -43,6 +43,7 @@ fn base(id: &str, from: &str, to: &[&str], tag: Tag, subject: &str, body: &str) 
         subject: subject.into(),
         body: body.into(),
         work: None,
+        prd_id: None,
         attachments: vec![],
         deliveries: vec![],
         replies: 0,
@@ -355,6 +356,7 @@ impl DemoChat {
                 attachments,
                 in_reply_to,
                 chosen,
+                prd_id,
             } => {
                 if text.trim().is_empty() && attachments.is_empty() && chosen.is_empty() {
                     out.notes
@@ -365,6 +367,12 @@ impl DemoChat {
                     .as_deref()
                     .and_then(|id| self.posts.iter().find(|p| p.id == id))
                     .cloned();
+                if prd_id.is_some() && parent.as_ref().is_some_and(|par| par.q == QState::Open) {
+                    out.notes.push(ChatNote::Refused(
+                        "PRD development mode cannot be attached to a card-question reply.".into(),
+                    ));
+                    return out;
+                }
                 let mut recips: Vec<String> = if to.iter().any(|t| t == "all") {
                     agents
                         .iter()
@@ -394,6 +402,7 @@ impl DemoChat {
                 }
                 let mut p = base(&id, "user", &[], Tag::Post, "", &body);
                 p.to = to.clone();
+                p.prd_id = prd_id.as_deref().and_then(am_core::prd::normalize_prd_id);
                 p.deliveries = recips
                     .iter()
                     .map(|a| DeliveryRow {
@@ -608,6 +617,7 @@ mod tests {
                 attachments: vec![],
                 in_reply_to: None,
                 chosen: vec![],
+                prd_id: None,
             },
             &[],
         );
@@ -637,6 +647,7 @@ mod tests {
                 attachments: vec![],
                 in_reply_to: None,
                 chosen: vec![],
+                prd_id: None,
             },
             &[],
         );
@@ -661,6 +672,7 @@ mod tests {
                 attachments: vec![],
                 in_reply_to: Some(qid.clone()),
                 chosen: vec![],
+                prd_id: None,
             },
             &[],
         );

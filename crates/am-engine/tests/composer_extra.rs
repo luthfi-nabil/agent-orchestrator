@@ -38,7 +38,9 @@ impl am_engine::Provider for Scripted {
                 session_id: None,
             }),
             "prompt" => Some(Telemetry::Prompt { text: None }),
-            "stop" => Some(Telemetry::Stop),
+            "stop" => Some(Telemetry::Stop {
+                bg_work: am_core::sleep::BgWorkState::None,
+            }),
             _ => None,
         }
     }
@@ -104,6 +106,7 @@ fn add(r: &Rig, text: &str, atts: Vec<AttachmentRef>, delivery: Delivery) {
         text: text.into(),
         attachments: atts,
         delivery,
+        prd_id: None,
     });
 }
 fn busy_agent(r: &mut Rig, provider: &str) {

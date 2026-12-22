@@ -1,0 +1,486 @@
+/* =====================================================================
+   M25 mockups (AMN-110 / M25-D01):
+     - M25.1 PRD Creator & Editor (prd-editor-m25.html)
+     - M25.2 Composer PRD Development Mode (composer-prd-mode-m25.html)
+     - M25.3 Board & Plan PRD Linkage (board-plan-prd-m25.html)
+   Loaded after styles.css, m10.css, styles-m23a.css, and styles-m24.css.
+   Uses theme.rs / styles.css tokens + M25 PRD status variables.
+   Iced-friendly rules: flat fills, 1 px borders, rounded corners,
+   no gradients, shadows, blur, or CSS animation.
+   ===================================================================== */
+
+/* ---------- M25 tokens: dark theme (default) ---------- */
+:root {
+  --prd-accent:         #38bdf8;
+  --prd-accent-weak:    #12303f;
+
+  /* PRD status lifecycle pills: Draft / Active / Done / Archived */
+  --prd-draft:          #f5b041;
+  --prd-draft-weak:     #3a2c10;
+  --prd-active:         #38bdf8;
+  --prd-active-weak:    #12303f;
+  --prd-done:           #34d399;
+  --prd-done-weak:      #10332a;
+  --prd-archived:       #8691a0;
+  --prd-archived-weak:  #1d222a;
+
+  /* Epic & linkage highlights */
+  --prd-epic-bg:        #161b23;
+  --prd-epic-border:    #2d3746;
+  --prd-bar-track:      #0f1216;
+  --prd-rail-w:         320px;
+}
+
+/* ---------- M25 tokens: light theme ---------- */
+:root[data-theme="light"] {
+  --prd-accent:         #0284c7;
+  --prd-accent-weak:    #e0f2fe;
+
+  --prd-draft:          #b45309;
+  --prd-draft-weak:     #fef3c7;
+  --prd-active:         #0284c7;
+  --prd-active-weak:    #e0f2fe;
+  --prd-done:           #059669;
+  --prd-done-weak:      #d1fae5;
+  --prd-archived:       #64748b;
+  --prd-archived-weak:  #eef1f5;
+
+  --prd-epic-bg:        #f8fafc;
+  --prd-epic-border:    #cbd5e1;
+  --prd-bar-track:      #e6ebf0;
+}
+
+/* ---------- Milestone tag ---------- */
+.m25-tag {
+  color: var(--prd-accent);
+  border-color: var(--prd-accent);
+  background: var(--prd-accent-weak);
+}
+
+/* ---------- PRD status pills (Draft / Active / Done / Archived) ---------- */
+.prd-status {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 20px; padding: 0 7px; border-radius: var(--r-pill);
+  font-size: var(--ts-xs); font-weight: var(--fw-semibold);
+  border: 1px solid currentColor; white-space: nowrap; flex: none;
+}
+.prd-status::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%;
+  background: currentColor; flex: none;
+}
+.prd-status.draft    { color: var(--prd-draft);    background: var(--prd-draft-weak); }
+.prd-status.active   { color: var(--prd-active);   background: var(--prd-active-weak); }
+.prd-status.done     { color: var(--prd-done);     background: var(--prd-done-weak); }
+.prd-status.archived { color: var(--prd-archived); background: var(--prd-archived-weak); border-style: dashed; }
+
+/* ---------- PRD key chip (PRD-1) ---------- */
+.prd-key {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 19px; padding: 0 6px; border-radius: var(--r-sm);
+  font-family: var(--font-mono); font-size: var(--ts-xs); font-weight: 700;
+  color: var(--prd-accent); background: var(--prd-accent-weak);
+  border: 1px solid var(--prd-accent); white-space: nowrap; flex: none;
+}
+.prd-key.btn-like { cursor: pointer; }
+.prd-key.btn-like:hover { border-color: var(--accent-hover); color: var(--text); }
+.prd-key.draft    { color: var(--prd-draft);    background: var(--prd-draft-weak);    border-color: var(--prd-draft); }
+.prd-key.done     { color: var(--prd-done);     background: var(--prd-done-weak);     border-color: var(--prd-done); }
+.prd-key.archived { color: var(--prd-archived); background: var(--prd-archived-weak); border-color: var(--border-strong); border-style: dashed; }
+.prd-key.missing  { color: var(--text-faint);   background: var(--bg-raised);         border-color: var(--border-strong); border-style: dashed; font-weight: var(--fw-regular); }
+.prd-key.sm { height: 17px; padding: 0 5px; font-size: 10px; }
+
+/* ---------- PRD progress bar (3/8 done) ---------- */
+.prd-prog {
+  display: inline-flex; align-items: center; gap: 8px; min-width: 0;
+}
+.prd-prog.block { display: flex; width: 100%; }
+.prd-prog .track {
+  flex: 1 1 72px; min-width: 54px; height: 6px; border-radius: var(--r-pill);
+  background: var(--prd-bar-track); border: 1px solid var(--border); overflow: hidden;
+}
+.prd-prog.md .track { height: 7px; }
+.prd-prog .fill { height: 100%; background: var(--prd-accent); }
+.prd-prog .fill.done { background: var(--prd-done); }
+.prd-prog .fill.warn { background: var(--warn); }
+.prd-prog .fill.zero { background: var(--text-faint); }
+.prd-prog .txt {
+  font-size: var(--ts-xs); color: var(--text-muted);
+  font-variant-numeric: tabular-nums; white-space: nowrap; flex: none;
+}
+.prd-prog .txt b { color: var(--text); font-weight: var(--fw-semibold); }
+
+/* ---------- Embedded app frame with left Floor sidebar (for Screen::Prds & Board/Plan) ---------- */
+.m25-app-frame {
+  border: 1px solid var(--border-strong); border-radius: var(--r-lg);
+  overflow: hidden; background: var(--bg-app);
+  display: flex; flex-direction: column; min-height: 600px; position: relative;
+}
+.m25-app-body {
+  display: grid; grid-template-columns: 196px minmax(0, 1fr);
+  flex: 1 1 auto; min-height: 550px;
+}
+@media (max-width: 960px) { .m25-app-body { grid-template-columns: 1fr; } }
+
+.m25-mini-sidebar {
+  background: var(--bg-surface); border-right: 1px solid var(--border);
+  padding: var(--sp-2); display: flex; flex-direction: column; gap: 2px;
+}
+.m25-mini-sidebar .nav-label { padding: var(--sp-2) var(--sp-2) 2px; }
+.m25-mini-sidebar .nav-item { height: 30px; padding: 0 var(--sp-2); font-size: var(--ts-sm); }
+.m25-mini-sidebar .nav-flag-warn {
+  color: var(--warn); font-weight: 700; font-size: 11px;
+}
+.m25-mini-sidebar .nav-badge {
+  font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums;
+  padding: 0 5px; height: 16px; border-radius: var(--r-pill);
+  display: inline-flex; align-items: center;
+  background: var(--prd-accent-weak); color: var(--prd-accent); border: 1px solid var(--prd-accent);
+}
+.m25-mini-sidebar .nav-badge.muted {
+  background: var(--bg-raised); color: var(--text-muted); border-color: var(--border-strong);
+}
+
+.m25-stage-main {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  background: var(--bg-app); position: relative;
+}
+
+/* ---------- PRD List View ---------- */
+.prd-list-head {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-3) var(--sp-4); background: var(--bg-surface);
+  border-bottom: 1px solid var(--border); min-height: 52px;
+}
+.prd-list-toolbar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4); background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+}
+.prd-list-body {
+  padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-2);
+  overflow: auto; flex: 1 1 auto;
+}
+.prd-row {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-lg);
+  cursor: pointer;
+}
+.prd-row:hover { border-color: var(--border-strong); background: var(--bg-raised); }
+.prd-row.archived { opacity: .78; }
+.prd-row-main {
+  flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 4px;
+}
+.prd-row-title {
+  display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+}
+.prd-row-title .ttl { font-size: var(--ts-md); font-weight: var(--fw-semibold); color: var(--text); }
+.prd-row-meta {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3);
+  font-size: var(--ts-xs); color: var(--text-muted);
+}
+.prd-row-prog { flex: 0 0 180px; display: flex; flex-direction: column; gap: 4px; }
+.prd-row-acts { display: flex; align-items: center; gap: var(--sp-1); flex: none; flex-wrap: wrap; }
+
+/* ---------- PRD Structured Editor ---------- */
+.prd-topbar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4); min-height: 48px;
+  background: var(--bg-surface); border-bottom: 1px solid var(--border);
+}
+.prd-meta-strip {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
+  background: var(--bg-raised); border-bottom: 1px solid var(--border);
+}
+.prd-meta-field {
+  display: inline-flex; align-items: center; gap: 6px; font-size: var(--ts-xs); color: var(--text-faint);
+}
+.prd-meta-field .input,
+.prd-meta-field .select {
+  height: 26px; font-size: var(--ts-sm); padding: 0 var(--sp-2);
+}
+.prd-meta-field .select { padding-right: 24px; background-position: calc(100% - 12px) 11px, calc(100% - 7px) 11px; }
+.prd-meta-field.title-f { flex: 1 1 220px; min-width: 180px; }
+.prd-meta-field.title-f .input { font-weight: var(--fw-semibold); }
+
+.prd-link-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 26px; padding: 0 var(--sp-2); border-radius: var(--r-md);
+  border: 1px solid var(--border-strong); background: var(--bg-surface);
+  font-size: var(--ts-xs); color: var(--text-muted); cursor: pointer; white-space: nowrap;
+}
+.prd-link-chip:hover { border-color: var(--accent); color: var(--text); }
+.prd-link-chip b { color: var(--text); }
+
+/* Indented ### sub-sections in left section tree */
+.wf-sec-row.sub {
+  margin-left: 18px; min-height: 31px; padding: 3px 6px 3px 8px;
+  border-left: 2px solid var(--border-strong); border-radius: 0 var(--r-md) var(--r-md) 0;
+  font-size: var(--ts-xs);
+}
+.wf-sec-row.sub.selected {
+  border-left-color: var(--accent); box-shadow: none;
+}
+.sec-lvl {
+  font-family: var(--font-mono); font-size: 10px; color: var(--text-faint);
+  flex: none; min-width: 18px;
+}
+.wf-sec-row.sub .sec-lvl { color: var(--prd-accent); }
+.sec-sub-btn {
+  height: 20px; padding: 0 5px; border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong); background: var(--bg-surface);
+  color: var(--text-muted); font: inherit; font-size: 10px; cursor: pointer; white-space: nowrap;
+}
+.sec-sub-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+/* 12-item Recommended Section Catalog Popover */
+.prd-cat-wrap { position: relative; }
+.prd-cat-pop {
+  position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 30;
+  width: 340px; max-height: 340px; overflow: auto;
+  background: var(--bg-surface); border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg); padding: var(--sp-2);
+  display: flex; flex-direction: column; gap: 3px;
+}
+.prd-cat-pop-head {
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: 4px var(--sp-2) 6px; border-bottom: 1px solid var(--border);
+  font-size: var(--ts-xs); font-weight: var(--fw-semibold); color: var(--text);
+}
+.prd-cat-item {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 6px var(--sp-2); border-radius: var(--r-md);
+  border: 1px solid transparent; background: transparent;
+  text-align: left; cursor: pointer; font: inherit; color: var(--text); width: 100%;
+}
+.prd-cat-item:hover { background: var(--bg-raised); border-color: var(--border); }
+.prd-cat-item.added { background: var(--bg-app); }
+.prd-cat-item .chk {
+  width: 16px; height: 16px; border-radius: var(--r-sm); flex: none; margin-top: 1px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 700;
+  border: 1px solid var(--border-strong); color: var(--text-faint);
+}
+.prd-cat-item.added .chk {
+  background: var(--prd-done-weak); border-color: var(--prd-done); color: var(--prd-done);
+}
+.prd-cat-item .nm { font-size: var(--ts-xs); font-weight: var(--fw-semibold); color: var(--text); display: block; }
+.prd-cat-item .ds { font-size: 11px; color: var(--text-muted); display: block; line-height: 1.3; margin-top: 1px; }
+
+/* Inline Custom Section Mini-Form */
+.prd-custom-form {
+  padding: var(--sp-2); border: 1px solid var(--accent); border-radius: var(--r-md);
+  background: var(--bg-raised); display: flex; flex-direction: column; gap: 6px;
+}
+.prd-custom-form .input { height: 26px; font-size: var(--ts-xs); padding: 0 var(--sp-2); }
+
+/* ---------- M25.2 Composer PRD Context Strip ---------- */
+.cmp.prd-dev {
+  border-color: var(--prd-accent);
+}
+.cmp.prd-dev.steer {
+  border-color: var(--steer);
+}
+.cmp.prd-warn {
+  border-color: var(--warn);
+}
+.cmp-prd-strip {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px var(--sp-2);
+  padding-bottom: 6px; margin-bottom: 2px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--ts-xs);
+}
+.cmp-prd-seg {
+  display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--r-md);
+  overflow: hidden; background: var(--bg-surface); flex: none;
+}
+.cmp-prd-seg button {
+  height: 24px; padding: 0 9px; border: 0; background: transparent;
+  color: var(--text-muted); font: inherit; font-size: var(--ts-xs); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+}
+.cmp-prd-seg button + button { border-left: 1px solid var(--border-strong); }
+.cmp-prd-seg button:hover { background: var(--bg-raised); color: var(--text); }
+.cmp-prd-seg button.on {
+  background: var(--bg-selected); color: var(--text); font-weight: var(--fw-semibold);
+}
+.cmp-prd-seg button.on.prd-on {
+  background: var(--prd-accent-weak); color: var(--prd-accent);
+  box-shadow: inset 0 -2px 0 var(--prd-accent);
+}
+.cmp-prd-pick {
+  height: 24px; padding: 0 24px 0 8px; font-size: var(--ts-xs);
+  max-width: 280px; width: auto; flex: 0 1 auto; min-width: 140px;
+  background-position: calc(100% - 12px) 10px, calc(100% - 7px) 10px;
+}
+.cmp-prd-cue {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: var(--ts-xs); color: var(--prd-accent); font-weight: var(--fw-semibold);
+  white-space: nowrap;
+}
+.cmp-prd-empty-msg {
+  display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  color: var(--warn); font-size: var(--ts-xs);
+}
+.cmp-prd-warn-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 22px; padding: 0 7px; border-radius: var(--r-sm);
+  border: 1px solid var(--warn); background: var(--state-paused-weak);
+  color: var(--warn); font-size: var(--ts-xs); font-weight: var(--fw-semibold);
+  white-space: nowrap;
+}
+
+/* Collapsible injected context preview block */
+.prd-inject-box {
+  border: 1px solid var(--prd-accent); border-radius: var(--r-md);
+  background: var(--bg-sunken); overflow: hidden;
+}
+.prd-inject-head {
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: 5px var(--sp-3); background: var(--prd-accent-weak);
+  border-bottom: 1px solid var(--prd-accent);
+  font-size: var(--ts-xs); color: var(--text); cursor: pointer;
+}
+.prd-inject-pre {
+  margin: 0; padding: var(--sp-2) var(--sp-3);
+  font-family: var(--font-mono); font-size: var(--ts-xs); line-height: 1.5;
+  color: var(--term-fg); white-space: pre-wrap; word-break: break-word;
+}
+.prd-inject-pre .hl-hdr { color: var(--ansi-6); font-weight: 700; }
+.prd-inject-pre .hl-dir { color: var(--ansi-3); }
+.prd-inject-pre .hl-usr { color: var(--ansi-15); }
+
+/* Chat post & Queue row M25 cards */
+.m25-chat-post {
+  border: 1px solid var(--border); border-radius: var(--r-lg);
+  background: var(--bg-surface); padding: var(--sp-3) var(--sp-4);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.m25-chat-post .hd {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2);
+  font-size: var(--ts-xs); color: var(--text-muted);
+}
+.m25-chat-post .hd b { color: var(--text); font-size: var(--ts-sm); }
+.m25-q-item {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border);
+  font-size: var(--ts-sm);
+}
+.m25-q-item:last-child { border-bottom: 0; }
+
+/* ---------- M25.3 Board PRD Parent Summary Strip ---------- */
+.prd-strip {
+  display: flex; align-items: stretch; gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  background: var(--bg-app); border-bottom: 1px solid var(--border);
+  overflow-x: auto; flex: none;
+}
+.prd-epic-card {
+  display: flex; flex-direction: column; gap: 5px;
+  min-width: 210px; max-width: 248px; flex: 0 0 auto;
+  padding: 8px 10px; border-radius: var(--r-md);
+  background: var(--prd-epic-bg); border: 1px solid var(--prd-epic-border);
+  cursor: pointer; text-align: left; color: var(--text);
+}
+.prd-epic-card:hover { border-color: var(--text-faint); background: var(--bg-raised); }
+.prd-epic-card.on {
+  border-color: var(--prd-accent); background: var(--bg-selected);
+  box-shadow: inset 0 2px 0 var(--prd-accent);
+}
+.prd-epic-card.pill-card {
+  min-width: 112px; max-width: 150px; justify-content: center;
+}
+.prd-epic-card .top {
+  display: flex; align-items: center; gap: 6px;
+}
+.prd-epic-card .ttl {
+  font-size: var(--ts-sm); font-weight: var(--fw-semibold);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.prd-epic-card .open-btn {
+  margin-left: auto; width: 20px; height: 20px; padding: 0;
+  border-radius: var(--r-sm); border: 1px solid transparent;
+  background: transparent; color: var(--text-muted); font-size: 11px;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.prd-epic-card .open-btn:hover {
+  border-color: var(--border-strong); background: var(--bg-surface); color: var(--text);
+}
+
+/* ---------- M25.3 Board "By PRD" Collapsible Epic Groups ---------- */
+.prd-groups-wrap {
+  padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3);
+  overflow: auto; flex: 1 1 auto; min-height: 0;
+}
+.prd-group {
+  border: 1px solid var(--border); border-radius: var(--r-lg);
+  background: var(--bg-surface); overflow: hidden; flex: none;
+}
+.prd-group-head {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-3); min-height: 44px;
+  background: var(--bg-raised); border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+.prd-group.collapsed .prd-group-head { border-bottom: 0; }
+.prd-group-head .chev {
+  width: 16px; text-align: center; color: var(--text-faint); font-size: 11px; flex: none;
+}
+.prd-group-body {
+  padding: var(--sp-3);
+  display: grid; grid-template-columns: repeat(4, minmax(170px, 1fr)); gap: var(--sp-2);
+}
+@media (max-width: 1080px) { .prd-group-body { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.prd-group-col {
+  display: flex; flex-direction: column; gap: 6px; min-width: 0;
+  padding: var(--sp-2); border-radius: var(--r-md);
+  background: var(--bg-app); border: 1px solid var(--border);
+}
+.prd-group-col-hd {
+  display: flex; align-items: center; gap: 6px;
+  font-size: var(--ts-xs); font-weight: var(--fw-semibold); color: var(--text-muted);
+  padding-bottom: 4px; border-bottom: 1px solid var(--border);
+}
+.prd-group-col-hd .sdot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+
+/* ---------- M25.3 Plan Right Rail (320px) + PRDs Panel ---------- */
+.plan-m25-layout {
+  display: grid; grid-template-columns: minmax(0, 1fr) var(--prd-rail-w);
+  gap: var(--sp-4); padding: var(--sp-4); flex: 1 1 auto; min-height: 0; overflow: hidden;
+}
+@media (max-width: 1020px) { .plan-m25-layout { grid-template-columns: 1fr; } }
+.plan-m25-doc { overflow: auto; min-height: 0; }
+.plan-m25-doc .md { padding: var(--sp-4) var(--sp-5); max-width: 760px; }
+.plan-m25-rail {
+  display: flex; flex-direction: column; gap: var(--sp-3);
+  overflow: auto; min-height: 0;
+}
+.plan-prd-card {
+  padding: var(--sp-3); border-bottom: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.plan-prd-card:last-child { border-bottom: 0; }
+.plan-prd-card .hd { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.plan-prd-card .ttl { font-size: var(--ts-sm); font-weight: var(--fw-semibold); color: var(--text); }
+.plan-prd-card .ms-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 7px; border-radius: var(--r-sm);
+  background: var(--bg-raised); border: 1px solid var(--border-strong);
+  font-size: var(--ts-xs); color: var(--text-muted); max-width: 100%;
+}
+.plan-prd-card .ms-chip b { color: var(--text); font-weight: var(--fw-semibold); }
+.plan-prd-card .ms-chip.none { border-style: dashed; color: var(--text-faint); }
+.plan-prd-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+
+/* Board Card Detail & Field Grid helpers */
+.m25-field-grid {
+  display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: var(--sp-2) var(--sp-3);
+  align-items: center; font-size: var(--ts-sm);
+}
+.m25-field-grid > .k { color: var(--text-faint); font-size: var(--ts-xs); }
+.m25-field-grid .select, .m25-field-grid .input { height: 28px; font-size: var(--ts-sm); }
+
+/* Responsive grid helpers */
+.m25-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
+@media (max-width: 980px) { .m25-grid-2 { grid-template-columns: 1fr; } }

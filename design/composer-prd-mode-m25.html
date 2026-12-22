@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Composer PRD Development Mode (M25.2) — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m10.css">
+<link rel="stylesheet" href="styles-m23a.css">
+<link rel="stylesheet" href="styles-m24.css">
+<link rel="stylesheet" href="styles-m25.css">
+</head>
+<body>
+<div class="shell">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="folder-chip">auth-platform</span>
+    <span class="muted small">Composer PRD Development Mode · M25.2</span>
+    <span class="grow"></span>
+    <span class="tag m25-tag">M25 · Prompt Injection</span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle title="Toggle dark / light theme">◐</button>
+  </header>
+
+  <nav class="sidebar">
+    <div class="nav-label">M25 mockups</div>
+    <a class="nav-item" href="prd-editor-m25.html"><span class="glyph">◫</span><span class="grow">PRD Creator &amp; Editor</span></a>
+    <a class="nav-item active" href="composer-prd-mode-m25.html"><span class="glyph">✎</span><span class="grow">Composer PRD Mode</span></a>
+    <a class="nav-item" href="board-plan-prd-m25.html"><span class="glyph">☰</span><span class="grow">Board &amp; Plan Linkage</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#live"><span class="grow">1 · Live state switcher</span></a>
+    <a class="nav-item" href="#narrow"><span class="grow">2 · 460 px Moved &amp; Pop-out</span></a>
+    <a class="nav-item" href="#chat-queue"><span class="grow">3 · Chat &amp; Queue views</span></a>
+    <a class="nav-item" href="#rules"><span class="grow">4 · Injection &amp; M24b rules</span></a>
+    <div class="nav-label">Related mockups</div>
+    <a class="nav-item" href="composer-m23a.html"><span class="glyph">↗</span><span class="grow">Composer width (M23a)</span></a>
+    <a class="nav-item" href="window-move-m24.html"><span class="glyph">↗</span><span class="grow">Moved window (M24b)</span></a>
+    <div class="sidebar-foot">Card AMN-110 · M25-D01.<br>Plan: <code>app/docs/plan-m25.md</code></div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Composer PRD Development Mode · M25.2</h1>
+        <span class="muted small">Compact <code>Normal | PRD dev</code> context strip at the top of the composer keeps the M23.4 bottom toolbar untouched. Engine wraps prompts at delivery time (<code>try_deliver</code> / <code>chat_post</code>), keeping Queue previews, Queue Edit, Prompt History, and Cancel/Restore completely clean.</span>
+      </div>
+      <span class="grow"></span>
+      <a class="btn" href="board-plan-prd-m25.html">Board &amp; Plan Linkage ↗</a>
+    </div>
+
+    <div class="page-body">
+
+      <!-- ============ 1. LIVE INTERACTIVE COMPOSER STAGE ============ -->
+      <section class="col gap-3" id="live">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>1 · State switcher &amp; interactive composer</h2>
+          <span class="muted small">Switch across all 6 states below, toggle <b>Normal | PRD dev</b>, switch between <b>Send | Steer</b>, expand the engine-injected prompt preview, or test sending a prompt.</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-body col gap-2">
+            <div class="state-sw" id="cmp-switcher"></div>
+            <span class="muted small" id="cmp-state-note"></span>
+          </div>
+        </div>
+
+        <div id="cmp-stage"></div>
+      </section>
+
+      <!-- ============ 2. NARROW WIDTH (460 px) MOVED FLOOR WINDOW & POP-OUT ============ -->
+      <section class="col gap-3" id="narrow">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>2 · Narrow width (460 px): Moved Floor Window &amp; Pop-out (M24b isolation)</h2>
+          <span class="muted small">Both secondary windows read PRDs strictly from <code>ctx.prds</code> (<code>floor_snapshot_by_id(ctx.floor)</code> — never <code>app.floor</code>). Clicking <b>Open ↗</b> or <b>+ Create PRD</b> focuses Main on that floor's tab at <code>Screen::Prds</code>.</span>
+        </div>
+
+        <div class="w-bar">
+          <span class="label">Test narrow width:</span>
+          <div class="seg sm">
+            <button type="button" data-narrow-w="460" class="on">460 px (target)</button>
+            <button type="button" data-narrow-w="400">400 px</button>
+            <button type="button" data-narrow-w="560">560 px</button>
+          </div>
+          <input class="w-slider" id="narrow-slider" type="range" min="360" max="640" step="10" value="460">
+          <span class="mono xs muted" id="narrow-readout">460 px · M23.4 medium/narrow wrap · zero clipping</span>
+        </div>
+
+        <div class="w-grid" id="narrow-grid"></div>
+      </section>
+
+      <!-- ============ 3. CHAT & QUEUE SURFACES ============ -->
+      <section class="col gap-3" id="chat-queue">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>3 · Shared Chat &amp; Agent Queue tab</h2>
+          <span class="muted small">Chat top-level composer supports <code>Normal | PRD dev</code> (hidden on card-question replies). Sent Chat posts and Queue rows show a crisp <code>PRD-1</code> badge while keeping user text clean of boilerplate.</span>
+        </div>
+
+        <div class="m25-grid-2" id="chat-queue-grid"></div>
+      </section>
+
+      <!-- ============ 4. RULES ============ -->
+      <section class="col gap-3" id="rules">
+        <h2>4 · Delivery, persistence &amp; isolation rules (M25.2a–f)</h2>
+        <div class="panel"><table class="table rules"><tbody>
+          <tr><td>Normal mode</td><td>Zero bytes added to prompt; exact existing composer delivery, history, and toolbar thresholds preserved.</td></tr>
+          <tr><td>Engine-side injection</td><td><code>QueueItem.prd_id</code> and <code>Post.prd_id</code> carry the target ID separately. <code>am-engine</code> calls <code>format_prd_prompt</code> only at <code>try_deliver</code> / <code>chat_post</code> routing time — so <code>prompt-history.json</code>, Queue preview, Queue Edit, Cancel/Restore (<code>ResendCancelled</code>), and <code>SteerFailed</code> stay completely clean and never double-wrap.</td></tr>
+          <tr><td>Send &amp; Steer</td><td>Both <code>Delivery::Idle</code> (Send) and <code>Delivery::Now</code> (Steer) inject the exact same PRD header and compose cleanly with attachments. <code>clear_after_send()</code> resets Steer → Send while preserving <code>PRD dev</code> mode &amp; selected PRD across turns.</td></tr>
+          <tr><td>Targetable statuses</td><td>Only <code>Draft</code> and <code>Active</code> PRDs can be targeted (OQ3). If a previously selected PRD becomes <code>Archived</code> or <code>Done</code>, the composer shows a warning badge and disables Send until you switch PRD or return to Normal.</td></tr>
+          <tr><td>Persistence &amp; M24b</td><td>Preferences persist per floor &amp; target (<code>&lt;agent_id&gt;</code> or <code>"chat"</code>) in <code>.agentmonitor\prds\index.json</code>. Multi-window isolation guarantees Window B's PRD selection never leaks into Window A or Main.</td></tr>
+        </tbody></table></div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script src="mock.js"></script>
+<script>
+(function () {
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  var PRDS = [
+    { id: 'PRD-1', title: 'User Authentication & SSO', status: 'active', file: 'D:\\Koding\\auth-platform\\.agentmonitor\\prds\\PRD-1.md' },
+    { id: 'PRD-2', title: 'Webhook Event Replay & DLQ', status: 'draft', file: 'D:\\Koding\\auth-platform\\.agentmonitor\\prds\\PRD-2.md' }
+  ];
+
+  var STATES = {
+    normal:   { label: '1 · Normal mode', note: 'Default Normal mode: compact Normal | PRD dev strip sits quietly above the editor; M23.4 bottom toolbar (attachments, Voice, Cancel, Send|Steer, Send) is untouched and zero bytes are injected.' },
+    prdDev:   { label: '2 · PRD dev active', note: 'PRD dev active targeting PRD-1 [Active]: shows picker + Open ↗ + accent cue + Send/Steer + collapsible preview of the exact engine-injected context block.' },
+    empty:    { label: '3 · Empty state (0 PRDs)', note: 'PRD dev toggled when the current folder has 0 Draft/Active PRDs: shows inline "No active or draft PRDs" + "+ Create PRD" button; Send/Steer is disabled with tooltip.' },
+    archived: { label: '4 · Archived/Done warning', note: 'Previously targeted PRD-3 was archived: composer keeps the warning visible instead of silently switching modes, disabling Send until you switch PRD or choose Normal.' },
+    narrow:   { label: '5 · Narrow 460 px (Moved & Pop-out)', note: '460 px Moved Floor Window & Pop-out showing clean wrapping of both the top PRD context strip and M23.4 bottom toolbar with zero clipping.' },
+    chatQ:    { label: '6 · Chat & Queue', note: 'Chat composer with Normal | PRD dev, sent Chat post tagged with PRD-1 pill, and Queue tab showing PRD-1 badge + clean user prompt preview.' }
+  };
+
+  var st = {
+    preset: 'prdDev',
+    injectMode: 'prd',   // 'normal' | 'prd'
+    prdId: 'PRD-1',
+    sendMode: 'send',    // 'send' | 'steer'
+    folderHasPrds: true,
+    archivedWarn: false,
+    previewOpen: true,
+    promptText: 'Implement PKCE S256 loopback callback handler on 127.0.0.1 and add unit tests for state mismatch.',
+    narrowWidth: 460,
+    sentToast: null,
+    chatMode: 'prd',
+    chatPrdId: 'PRD-1',
+    chatText: 'Break PRD-1 Phase 1 into backend and frontend cards on the Board and update board.md.'
+  };
+
+  function layoutClass(w, isChat) {
+    if (isChat) return w >= 580 ? 'w-wide' : (w >= 410 ? 'w-med' : 'w-narrow');
+    return w >= 760 ? 'w-wide' : (w >= 460 ? 'w-med' : 'w-narrow');
+  }
+
+  function currentPrd() {
+    return PRDS.find(function (p) { return p.id === st.prdId; }) || PRDS[0];
+  }
+
+  function buildInjectedPreviewHtml(prd, userText) {
+    var trimmed = (userText || '').trim();
+    return '<span class="hl-hdr">[' + esc(prd.id) + ' Development Mode] Title: ' + esc(prd.title) + ' | Status: ' + esc(prd.status) + '</span>\n' +
+      'PRD file: ' + esc(prd.file) + '\n' +
+      '<span class="hl-dir">Directive: Read the PRD file above first. Plan, implement, and verify your work strictly against this PRD. When creating or updating cards in tasks.json, set "prd": "' + esc(prd.id) + '" on every card belonging to this PRD, and reference ' + esc(prd.id) + ' in board.md milestones.</span>' +
+      (trimmed ? '\n\nUser request:\n<span class="hl-usr">' + esc(trimmed) + '</span>' : '');
+  }
+
+  function renderComposerBox(opts) {
+    var w = opts.width || 820;
+    var isChat = !!opts.isChat;
+    var injectMode = opts.injectMode;
+    var prdId = opts.prdId || 'PRD-1';
+    var sendMode = opts.sendMode || 'send';
+    var hasPrds = opts.hasPrds !== false;
+    var archivedWarn = !!opts.archivedWarn;
+    var text = opts.text != null ? opts.text : '';
+    var scope = opts.scope || 'live';
+    var secondary = !!opts.secondary;
+
+    var prd = PRDS.find(function (p) { return p.id === prdId; }) || PRDS[0];
+    var sendDisabled = false;
+    var sendTip = '';
+    if (injectMode === 'prd') {
+      if (!hasPrds) {
+        sendDisabled = true;
+        sendTip = 'Create a PRD or switch to Normal';
+      } else if (archivedWarn) {
+        sendDisabled = true;
+        sendTip = 'PRD-3 is archived — switch to an Active/Draft PRD or Normal';
+      }
+    }
+
+    var cmpCls = 'cmp' +
+      (injectMode === 'prd' && hasPrds && !archivedWarn ? ' prd-dev' : '') +
+      (injectMode === 'prd' && (!hasPrds || archivedWarn) ? ' prd-warn' : '') +
+      (!isChat && sendMode === 'steer' ? ' steer' : '');
+
+    // Top PRD context strip
+    var stripRight = '';
+    if (injectMode === 'normal') {
+      stripRight = '<span class="faint">Standard prompt · zero extra context</span>';
+    } else if (!hasPrds) {
+      stripRight = '<span class="cmp-prd-empty-msg"><span>⚠ No active or draft PRDs in this folder</span>' +
+        '<button class="btn sm primary" type="button" data-act="create-prd" data-sec="' + (secondary ? '1' : '0') + '">+ Create PRD</button></span>';
+    } else if (archivedWarn) {
+      stripRight = '<span class="cmp-prd-warn-pill">⚠ PRD-3 (archived)</span>' +
+        '<select class="select cmp-prd-pick" data-act="pick-prd" data-scope="' + scope + '" title="Switch to an active/draft PRD">' +
+          '<option value="" selected disabled>Switch PRD…</option>' +
+          PRDS.map(function (p) {
+            return '<option value="' + p.id + '">' + p.id + ' · ' + esc(p.title) + ' [' + (p.status === 'active' ? 'Active' : 'Draft') + ']</option>';
+          }).join('') +
+        '</select>' +
+        '<button class="btn sm ghost" type="button" data-act="set-mode" data-scope="' + scope + '" data-v="normal">Use Normal</button>';
+    } else {
+      stripRight = '<select class="select cmp-prd-pick" data-act="pick-prd" data-scope="' + scope + '">' +
+          PRDS.map(function (p) {
+            return '<option value="' + p.id + '"' + (p.id === prd.id ? ' selected' : '') + '>' + p.id + ' · ' + esc(p.title) + ' [' + (p.status === 'active' ? 'Active' : 'Draft') + ']</option>';
+          }).join('') +
+        '</select>' +
+        '<button class="btn sm ghost" type="button" data-act="open-prd" data-id="' + prd.id + '" data-sec="' + (secondary ? '1' : '0') + '" title="' + (secondary ? 'Opens Screen::Prds in Main window on auth-platform tab' : 'Open ' + prd.id + ' in PRD Editor') + '">Open ↗</button>' +
+        '<span class="cmp-prd-cue">● PRD context injected</span>';
+    }
+
+    var prdStrip = '<div class="cmp-prd-strip">' +
+      '<div class="cmp-prd-seg">' +
+        '<button type="button" class="' + (injectMode === 'normal' ? 'on' : '') + '" data-act="set-mode" data-scope="' + scope + '" data-v="normal">Normal</button>' +
+        '<button type="button" class="' + (injectMode === 'prd' ? 'on prd-on' : '') + '" data-act="set-mode" data-scope="' + scope + '" data-v="prd">◫ PRD dev</button>' +
+      '</div>' +
+      stripRight +
+    '</div>';
+
+    var barCls = layoutClass(w, isChat);
+    var tools = '<div class="m23-tools">' +
+      '<button class="cmp-add" type="button">+ Image</button>' +
+      '<button class="cmp-add" type="button">+ File</button>' +
+      '<button class="cmp-add" type="button">+ Folder</button>' +
+      '<button class="cmp-add" type="button">↺ History</button>' +
+      '<span class="m23-voice"><button class="mt-mic" type="button">🎤 Voice</button><span class="m23-ptt">Ctrl+Shift+V</span></span>' +
+    '</div>';
+
+    var sendBtnHtml = '<span class="tip-wrap' + (sendDisabled ? ' show-tip' : '') + '">' +
+      '<button class="btn primary cmp-send m23-send" type="button" data-act="do-send" data-scope="' + scope + '"' + (sendDisabled ? ' disabled' : '') + '>' +
+        (isChat ? 'Post' : (sendMode === 'steer' ? 'Steer now' : 'Send')) +
+      '</button>' +
+      (sendDisabled ? '<span class="tip-box">' + esc(sendTip) + '</span>' : '') +
+    '</span>';
+
+    var controls = isChat
+      ? '<div class="m23-controls">' + sendBtnHtml + '</div>'
+      : '<div class="m23-controls">' +
+          '<button class="m23-cancel" type="button" title="Stop running turn (Esc)">■ Cancel</button>' +
+          '<div class="cmp-mode">' +
+            '<button type="button" class="' + (sendMode === 'send' ? 'on' : '') + '" data-act="send-mode" data-scope="' + scope + '" data-v="send">Send</button>' +
+            '<button type="button" class="' + (sendMode === 'steer' ? 'on' : '') + '" data-act="send-mode" data-scope="' + scope + '" data-v="steer">Steer</button>' +
+          '</div>' +
+          sendBtnHtml +
+        '</div>';
+
+    var effectLine = isChat
+      ? '<span class="m23-effect">Posts to <b>lead</b>' + (injectMode === 'prd' && hasPrds && !archivedWarn ? ' with <span class="prd-key sm">' + esc(prd.id) + '</span> context' : '') + ' · Ctrl+Enter</span>'
+      : '<span class="m23-effect"><b>' + (sendMode === 'steer' ? 'Steer' : 'Send') + '</b> · ' +
+          (sendMode === 'steer' ? 'joins running turn now' : 'delivers when idle') +
+          (injectMode === 'prd' && hasPrds && !archivedWarn ? ' · wraps with <span class="prd-key sm">' + esc(prd.id) + '</span> directive' : '') +
+        '</span>';
+
+    return '<div class="cmp-wrap">' +
+      '<div class="cmp-grip" title="Drag to resize composer"></div>' +
+      (isChat ? '<div class="chat-to"><span>To:</span><span class="chat-chip">@lead (orchestrator) ✕</span><span class="faint">Top-level Chat post (card-question replies omit PRD dev strip)</span></div>' : '') +
+      '<div class="' + cmpCls + '">' +
+        prdStrip +
+        '<textarea class="cmp-text" rows="2" data-text-scope="' + scope + '" placeholder="' +
+          (injectMode === 'prd' && hasPrds && !archivedWarn ? 'Ask agent to plan, implement, or test against ' + prd.id + '…' : 'Message api-dev… (Ctrl+Enter to send)') +
+        '">' + esc(text) + '</textarea>' +
+        '<div class="m23-bar ' + barCls + '">' + tools + controls + '</div>' +
+        effectLine +
+      '</div>' +
+    '</div>';
+  }
+
+  function renderMainStage() {
+    var prd = currentPrd();
+    var showPreview = st.injectMode === 'prd' && st.folderHasPrds && !st.archivedWarn;
+
+    var previewHtml = '';
+    if (showPreview) {
+      previewHtml = '<div class="prd-inject-box">' +
+        '<div class="prd-inject-head" data-act="toggle-preview">' +
+          '<span>' + (st.previewOpen ? '▾' : '▸') + '</span>' +
+          '<b>Engine-injected context block preview</b>' +
+          '<span class="faint">wrapped inside <code>am-engine::queue::try_deliver</code> · not stored in prompt-history.json</span>' +
+          '<span class="grow"></span>' +
+          '<span class="prd-key sm">' + esc(prd.id) + '</span>' +
+        '</div>' +
+        (st.previewOpen ? '<pre class="prd-inject-pre">' + buildInjectedPreviewHtml(prd, st.promptText) + '</pre>' : '') +
+      '</div>';
+    }
+
+    var frameHtml = '<div class="cmp-frame" style="width:100%">' +
+      '<div class="term-bar">' +
+        '<span class="avatar" style="width:20px;height:20px">AD</span>' +
+        '<b>api-dev</b>' +
+        '<span class="badge state-active"><span class="dot"></span>active</span>' +
+        '<span class="faint mono xs ellipsis">Claude Code · opus-5.5 · auth-platform</span>' +
+        '<span class="grow"></span>' +
+        '<span class="tag">Floor terminal</span>' +
+      '</div>' +
+      '<div class="terminal">' +
+        '<span class="c8">❯</span> <span class="c6">claude</span> <span class="c8">--dangerously-skip-permissions</span>\n' +
+        '<span class="c2">●</span> Ready in <span class="c15">D:\\Koding\\auth-platform</span>\n' +
+        '<span class="c8">  Read .agentmonitor/PROTOCOL.md · watching tasks.json</span>\n' +
+        '<span class="c6">❯</span> <span class="cursor"></span>' +
+      '</div>' +
+      '<div class="term-foot"><span>● Keys typed in terminal go straight to CLI</span><span class="grow"></span><span>PTY pid 24910 · ConPTY</span></div>' +
+      renderComposerBox({
+        width: 820, isChat: false, scope: 'live',
+        injectMode: st.injectMode, prdId: st.prdId, sendMode: st.sendMode,
+        hasPrds: st.folderHasPrds, archivedWarn: st.archivedWarn,
+        text: st.promptText
+      }) +
+    '</div>';
+
+    var toastHtml = st.sentToast
+      ? '<div class="wf-toast" style="border:1px solid var(--ok);border-radius:var(--r-md)"><span class="ok-mk">✓</span><span class="grow">' + st.sentToast + '</span><button class="btn sm ghost" type="button" data-act="clear-toast">✕</button></div>'
+      : '';
+
+    var sidePanel = '<div class="panel">' +
+      '<div class="panel-head"><h3 class="grow">Live toggles &amp; invariants</h3></div>' +
+      '<div class="panel-body col gap-3 small">' +
+        '<div class="col gap-1"><span class="section-label">Folder PRD availability</span>' +
+          '<div class="seg sm">' +
+            '<button type="button" class="' + (st.folderHasPrds && !st.archivedWarn ? 'on' : '') + '" data-act="sim-prds" data-v="ok">2 targetable</button>' +
+            '<button type="button" class="' + (!st.folderHasPrds ? 'on' : '') + '" data-act="sim-prds" data-v="empty">0 PRDs</button>' +
+            '<button type="button" class="' + (st.archivedWarn ? 'on' : '') + '" data-act="sim-prds" data-v="arch">PRD-3 archived</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="col gap-1"><span class="section-label">Persisted preference</span>' +
+          '<code class="mono xs" style="padding:6px 8px;background:var(--bg-sunken);border:1px solid var(--border);border-radius:var(--r-sm);color:var(--term-fg)">' +
+            '"composerPrefs": { "api-dev": { "mode": "' + (st.injectMode === 'prd' ? 'prdDev' : 'normal') + '"' + (st.injectMode === 'prd' ? ', "prdId": "' + (st.archivedWarn ? 'PRD-3' : (st.folderHasPrds ? st.prdId : 'null')) + '"' : '') + ' } }' +
+          '</code>' +
+        '</div>' +
+        '<div class="callout info"><span>ⓘ</span><span><b>Clean history guarantee:</b> Sending stores only your clean text in <code>prompt-history.json</code> and <code>QueueItem.text</code>. <code>clear_after_send()</code> resets Steer → Send while keeping <b>PRD dev</b> active.</span></div>' +
+      '</div>' +
+    '</div>';
+
+    document.getElementById('cmp-stage').innerHTML =
+      '<div class="cmp-stage">' +
+        '<div class="col gap-3" style="min-width:0">' + frameHtml + toastHtml + previewHtml + '</div>' +
+        sidePanel +
+      '</div>';
+  }
+
+  function renderNarrowGrid() {
+    var w = st.narrowWidth;
+    document.getElementById('narrow-readout').textContent = w + ' px · M23.4 ' + (w >= 460 ? 'medium' : 'narrow') + ' wrap · zero clipping';
+
+    var movedWin = '<div class="col gap-1">' +
+      '<div class="row"><b class="small">Moved Floor Window (M24b)</b><span class="faint xs mono">' + w + ' px · folder B isolated</span></div>' +
+      '<div class="floor-win" style="width:' + w + 'px">' +
+        '<div class="floor-win-title">' +
+          '<span class="brand-mark" style="width:15px;height:15px;font-size:9px">AM</span>' +
+          '<b>auth-platform — Agent Monitor</b>' +
+          '<span class="tb work">● working</span>' +
+          '<span class="grow"></span>' +
+          '<button class="btn sm ghost" type="button" style="height:22px;font-size:11px" title="Return folder tab to Main window">↙ Rejoin</button>' +
+        '</div>' +
+        '<div class="floor-win-head">' +
+          '<span class="avatar" style="width:20px;height:20px">LD</span>' +
+          '<b class="small">lead</b>' +
+          '<span class="badge state-active"><span class="dot"></span>active</span>' +
+          '<span class="grow"></span>' +
+          '<span class="faint xs">ctx.prds → auth-platform</span>' +
+        '</div>' +
+        '<div class="terminal" style="height:96px">' +
+          '<span class="c2">●</span> Reading <span class="c6">.agentmonitor/prds/PRD-1.md</span>\n' +
+          '<span class="c8">  Creating AMN-112 ("prd": "PRD-1") in tasks.json…</span>\n' +
+          '<span class="c6">❯</span> <span class="cursor"></span>' +
+        '</div>' +
+        renderComposerBox({
+          width: w, isChat: false, scope: 'moved', secondary: true,
+          injectMode: 'prd', prdId: 'PRD-1', sendMode: 'send', hasPrds: true,
+          text: 'Verify PKCE token refresh edge cases from PRD-1.'
+        }) +
+      '</div>' +
+    '</div>';
+
+    var popoutWin = '<div class="col gap-1">' +
+      '<div class="row"><b class="small">Pop-out Terminal Window</b><span class="faint xs mono">' + w + ' px · Open ↗ focuses Main</span></div>' +
+      '<div class="popout-win" style="width:' + w + 'px">' +
+        '<div class="popout-title">' +
+          '<span class="avatar" style="width:16px;height:16px;font-size:8px">AD</span>' +
+          '<b>api-dev · auth-platform</b>' +
+          '<span class="badge state-idle" style="height:18px"><span class="dot"></span>idle</span>' +
+          '<span class="grow"></span>' +
+          '<span class="faint">Pop-out</span>' +
+        '</div>' +
+        '<div class="terminal" style="height:96px">' +
+          '<span class="c2">✓</span> cargo test -p auth-core (24 passed)\n' +
+          '<span class="c6">❯</span> <span class="cursor"></span>' +
+        '</div>' +
+        renderComposerBox({
+          width: w, isChat: false, scope: 'popout', secondary: true,
+          injectMode: 'prd', prdId: 'PRD-2', sendMode: 'steer', hasPrds: true,
+          text: 'Add dead-letter backoff test per PRD-2.'
+        }) +
+      '</div>' +
+    '</div>';
+
+    document.getElementById('narrow-grid').innerHTML = movedWin + popoutWin;
+  }
+
+  function renderChatAndQueue() {
+    var chatCol = '<div class="panel col" style="overflow:hidden">' +
+      '<div class="panel-head"><span class="glyph">✉</span><h3 class="grow">Chat · Shared Inbox</h3><span class="faint xs">Top-level composer + sent post pill</span></div>' +
+      '<div class="panel-body col gap-3" style="background:var(--bg-app)">' +
+        '<div class="m25-chat-post">' +
+          '<div class="hd">' +
+            '<span class="avatar lead" style="width:20px;height:20px;font-size:9px">YOU</span>' +
+            '<b>You</b>' +
+            '<span>→ @lead</span>' +
+            '<a class="prd-key sm btn-like" href="prd-editor-m25.html" title="Open PRD-1 in PRD Editor">◫ PRD-1</a>' +
+            '<span class="grow"></span>' +
+            '<span class="faint">14:12</span>' +
+          '</div>' +
+          '<div class="small">Break Phase 1 (OIDC PKCE loopback + Windows Credential Manager) into Board cards and align <code>board.md</code> under M26.</div>' +
+          '<div class="faint xs">Routed to <code>lead</code> inbox with <code>[PRD-1 Development Mode]</code> header · Post body stays clean.</div>' +
+        '</div>' +
+        '<div class="m25-chat-post">' +
+          '<div class="hd">' +
+            '<span class="avatar lead" style="width:20px;height:20px;font-size:9px">LD</span>' +
+            '<b>lead</b>' +
+            '<span class="act inform">inform</span>' +
+            '<span class="prd-key sm">PRD-1</span>' +
+            '<span class="grow"></span>' +
+            '<span class="faint">14:13</span>' +
+          '</div>' +
+          '<div class="small">Read <code>PRD-1.md</code>. Added 4 cards linked to <code>"prd": "PRD-1"</code> and referenced <code>PRD-1</code> under <code>## M26 | User Auth</code> in <code>board.md</code>.</div>' +
+        '</div>' +
+      '</div>' +
+      renderComposerBox({
+        width: 540, isChat: true, scope: 'chat',
+        injectMode: st.chatMode, prdId: st.chatPrdId, hasPrds: true,
+        text: st.chatText
+      }) +
+    '</div>';
+
+    var queueCol = '<div class="panel col" style="overflow:hidden">' +
+      '<div class="panel-head"><span class="glyph">≡</span><h3 class="grow">Agent Queue · api-dev</h3><span class="qcount">3</span><span class="faint xs">Clean previews · PRD badge</span></div>' +
+      '<div class="col">' +
+        '<div class="m25-q-item">' +
+          '<span class="mono xs faint">#1</span>' +
+          '<span class="qstate delivering">delivering</span>' +
+          '<span class="src user">you</span>' +
+          '<span class="prd-key sm" title="Wrapped with PRD-1 context at delivery time">PRD-1</span>' +
+          '<span class="grow ellipsis">Implement PKCE S256 loopback callback handler on 127.0.0.1…</span>' +
+          '<span class="faint xs">12 s</span>' +
+        '</div>' +
+        '<div class="m25-q-item">' +
+          '<span class="mono xs faint">#2</span>' +
+          '<span class="qstate queued">queued</span>' +
+          '<span class="src user">you</span>' +
+          '<span class="prd-key sm draft" title="Wrapped with PRD-2 context at delivery time">PRD-2</span>' +
+          '<span class="grow ellipsis">Add exponential backoff unit tests for dead-letter replay queue</span>' +
+          '<button class="btn sm ghost" type="button" title="Edits clean user text only; preserves PRD-2">Edit</button>' +
+          '<button class="btn sm ghost danger" type="button" title="Cancel &amp; restore clean text">✕</button>' +
+        '</div>' +
+        '<div class="m25-q-item">' +
+          '<span class="mono xs faint">#3</span>' +
+          '<span class="qstate queued">queued</span>' +
+          '<span class="src user">you</span>' +
+          '<span class="tag">Normal</span>' +
+          '<span class="grow ellipsis">Run cargo clippy --workspace --all-targets -- -D warnings</span>' +
+          '<button class="btn sm ghost" type="button">Edit</button>' +
+          '<button class="btn sm ghost danger" type="button">✕</button>' +
+        '</div>' +
+        '<div class="m25-q-item" style="background:var(--bg-app)">' +
+          '<span class="mono xs faint">✓</span>' +
+          '<span class="qstate delivered">delivered</span>' +
+          '<span class="src user">you</span>' +
+          '<span class="tag steer">steer</span>' +
+          '<span class="prd-key sm">PRD-1</span>' +
+          '<span class="grow ellipsis muted">Also check nonce verification on ID token decode</span>' +
+          '<span class="faint xs">4 m ago</span>' +
+        '</div>' +
+      '</div>' +
+      '<div class="panel-body" style="border-top:1px solid var(--border);background:var(--bg-raised)">' +
+        '<div class="col gap-1 small">' +
+          '<b>Why engine-side wrapping matters:</b>' +
+          '<span class="muted">• Queue previews show your exact sentence instead of repeating <code>[PRD-1 Development Mode]</code>.</span>' +
+          '<span class="muted">• Clicking <b>Edit</b> or <b>Cancel → Send again</b> restores only your clean user text (zero double-wrapping).</span>' +
+          '<span class="muted">• If a queued PRD is deleted before delivery, the item fails cleanly with <code>"target PRD PRD-1 was deleted"</code>.</span>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+    document.getElementById('chat-queue-grid').innerHTML = chatCol + queueCol;
+  }
+
+  function selectPreset(p) {
+    st.preset = p;
+    st.sentToast = null;
+    if (p === 'normal') {
+      st.injectMode = 'normal'; st.folderHasPrds = true; st.archivedWarn = false; st.sendMode = 'send';
+    } else if (p === 'prdDev') {
+      st.injectMode = 'prd'; st.prdId = 'PRD-1'; st.folderHasPrds = true; st.archivedWarn = false; st.previewOpen = true;
+    } else if (p === 'empty') {
+      st.injectMode = 'prd'; st.folderHasPrds = false; st.archivedWarn = false;
+    } else if (p === 'archived') {
+      st.injectMode = 'prd'; st.folderHasPrds = true; st.archivedWarn = true;
+    } else if (p === 'narrow') {
+      st.narrowWidth = 460;
+      document.getElementById('narrow-slider').value = '460';
+      document.getElementById('narrow').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (p === 'chatQ') {
+      document.getElementById('chat-queue').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    render();
+  }
+
+  function render() {
+    document.getElementById('cmp-switcher').innerHTML = Object.keys(STATES).map(function (k) {
+      return '<button type="button" class="btn sm' + (st.preset === k ? ' on' : '') + '" data-preset="' + k + '">' + STATES[k].label + '</button>';
+    }).join('');
+    document.getElementById('cmp-state-note').textContent = STATES[st.preset].note;
+    renderMainStage();
+    renderNarrowGrid();
+    renderChatAndQueue();
+  }
+
+  document.addEventListener('click', function (e) {
+    var pre = e.target.closest('[data-preset]');
+    if (pre) { selectPreset(pre.dataset.preset); return; }
+
+    var nw = e.target.closest('[data-narrow-w]');
+    if (nw) {
+      st.narrowWidth = +nw.dataset.narrowW;
+      document.getElementById('narrow-slider').value = String(st.narrowWidth);
+      document.querySelectorAll('[data-narrow-w]').forEach(function (b) { b.classList.toggle('on', b === nw); });
+      renderNarrowGrid(); return;
+    }
+
+    var el = e.target.closest('[data-act]');
+    if (!el) return;
+    var act = el.dataset.act, scope = el.dataset.scope;
+
+    if (act === 'set-mode') {
+      if (scope === 'chat') { st.chatMode = el.dataset.v; renderChatAndQueue(); return; }
+      st.injectMode = el.dataset.v;
+      if (st.injectMode === 'normal') st.archivedWarn = false;
+      render(); return;
+    }
+    if (act === 'send-mode') {
+      if (scope === 'live') { st.sendMode = el.dataset.v; renderMainStage(); }
+      return;
+    }
+    if (act === 'sim-prds') {
+      var v = el.dataset.v;
+      st.injectMode = 'prd';
+      st.folderHasPrds = v !== 'empty';
+      st.archivedWarn = v === 'arch';
+      render(); return;
+    }
+    if (act === 'toggle-preview') { st.previewOpen = !st.previewOpen; renderMainStage(); return; }
+    if (act === 'clear-toast') { st.sentToast = null; renderMainStage(); return; }
+    if (act === 'open-prd') {
+      st.sentToast = el.dataset.sec === '1'
+        ? 'Dispatched <code>OpenInMainTarget::Prd(Some("' + esc(el.dataset.id) + '"))</code> → focused Main window on <b>auth-platform</b> at <code>Screen::Prds</code>.'
+        : 'Opened <b>' + esc(el.dataset.id) + '</b> in <code>Screen::Prds</code> editor.';
+      renderMainStage(); return;
+    }
+    if (act === 'create-prd') {
+      st.sentToast = el.dataset.sec === '1'
+        ? 'Dispatched <code>OpenInMainTarget::Prd(None)</code> → Main window opens Create PRD modal on <b>auth-platform</b>.'
+        : 'Navigated to <code>Screen::Prds</code> with Create PRD modal open.';
+      renderMainStage(); return;
+    }
+    if (act === 'do-send') {
+      var prd = currentPrd();
+      var wasSteer = st.sendMode === 'steer';
+      if (st.injectMode === 'prd') {
+        st.sentToast = (wasSteer ? '<b>Steered</b>' : '<b>Queued</b>') + ' prompt with <code>prd_id: "' + esc(prd.id) + '"</code>. Engine wraps at delivery; <code>prompt-history.json</code> saved clean text; <b>PRD dev</b> mode stays active' + (wasSteer ? ' (Steer reset to Send).' : '.');
+      } else {
+        st.sentToast = (wasSteer ? '<b>Steered</b>' : '<b>Queued</b>') + ' Normal prompt (zero bytes added).';
+      }
+      st.sendMode = 'send';
+      renderMainStage(); return;
+    }
+  });
+
+  document.addEventListener('change', function (e) {
+    if (e.target.dataset.act === 'pick-prd') {
+      if (e.target.dataset.scope === 'chat') { st.chatPrdId = e.target.value; renderChatAndQueue(); return; }
+      st.prdId = e.target.value;
+      st.archivedWarn = false;
+      renderMainStage(); return;
+    }
+  });
+
+  document.addEventListener('input', function (e) {
+    if (e.target.id === 'narrow-slider') {
+      st.narrowWidth = +e.target.value;
+      document.querySelectorAll('[data-narrow-w]').forEach(function (b) { b.classList.toggle('on', +b.dataset.narrowW === st.narrowWidth); });
+      renderNarrowGrid(); return;
+    }
+    if (e.target.dataset.textScope === 'live') {
+      st.promptText = e.target.value;
+      var pre = document.querySelector('.prd-inject-pre');
+      if (pre) pre.innerHTML = buildInjectedPreviewHtml(currentPrd(), st.promptText);
+      return;
+    }
+  });
+
+  selectPreset('prdDev');
+})();
+</script>
+</body>
+</html>

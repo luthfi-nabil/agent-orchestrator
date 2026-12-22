@@ -132,46 +132,107 @@ pub fn window<'a>(app: &'a App, p: &'a PopOut) -> Element<'a, Message> {
     ]
     .spacing(SP_2)
     .align_y(Alignment::Center);
-    let bar = container(
-        row![
-            container(who).width(Length::Fill).clip(true),
-            label(format!("{cols}×{rows}"), TS_XS, t.text_faint),
-            btn_sm(&t, "⇲ Dock back", Btn::Primary, Some(Message::TermDockBack)),
-        ]
-        .spacing(SP_2)
-        .align_y(Alignment::Center),
-    )
-    .padding(Padding::from([0.0, SP_3]))
-    .height(Length::Fixed(36.0))
-    .align_y(Alignment::Center)
-    .style(move |_| fill(t.bg_surface));
+    let mut bar_row = row![
+        container(who).width(Length::Fill).clip(true),
+        label(format!("{cols}×{rows}"), TS_XS, t.text_faint),
+    ]
+    .spacing(SP_2)
+    .align_y(Alignment::Center);
+    if a.is_handed_off() {
+        bar_row = bar_row.push(btn_sm(
+            &t,
+            "▶ Start…",
+            Btn::Default,
+            Some(Message::PopStartHandedOffAsk(a.id.clone())),
+        ));
+    } else if a.is_sleeping() || a.is_stopped_permanent() {
+        let lbl = if a.wake_failed.is_some() {
+            "▶ Retry start"
+        } else {
+            "▶ Start"
+        };
+        bar_row = bar_row.push(btn_sm(
+            &t,
+            lbl,
+            Btn::Primary,
+            Some(Message::PopWakeAgent(a.id.clone())),
+        ));
+    } else if a.can_sleep_manual() {
+        bar_row = bar_row.push(btn_sm(
+            &t,
+            "☽ Sleep",
+            Btn::Default,
+            Some(Message::PopSleepAgent(a.id.clone())),
+        ));
+    }
+    if a.can_handoff_lead() {
+        bar_row = bar_row.push(btn_sm(
+            &t,
+            "↗ Continue on another model",
+            Btn::Default,
+            Some(Message::PopOpenHandoffLead),
+        ));
+    } else if a.can_handoff_worker() {
+        bar_row = bar_row.push(btn_sm(
+            &t,
+            "↗ Hand off job",
+            Btn::Default,
+            Some(Message::PopOpenHandoffWorker(a.id.clone())),
+        ));
+    }
+    bar_row = bar_row.push(btn_sm(
+        &t,
+        "⇲ Dock back",
+        Btn::Primary,
+        Some(Message::TermDockBack),
+    ));
+    let bar = container(bar_row)
+        .padding(Padding::from([0.0, SP_3]))
+        .height(Length::Fixed(36.0))
+        .align_y(Alignment::Center)
+        .style(move |_| fill(t.bg_surface));
 
-    let placeholder = if a.is_archived() {
-        "Process ended. Agent archived; folder and memory kept."
+    let screen: Element<'a, Message> = if a.is_handed_off() {
+        super::floor::handed_off_terminal_placeholder(t, a).map(|m| match m {
+            Message::StartHandedOffAsk(id) => Message::PopStartHandedOffAsk(id),
+            Message::OpenDetail(id) => Message::PopOpenDetail(id),
+            other => other,
+        })
+    } else if a.is_sleeping() || (a.wake_failed.is_some() && a.is_stopped_permanent()) {
+        super::floor::sleeping_terminal_placeholder(t, a).map(|m| match m {
+            Message::WakeAgent(id) => Message::PopWakeAgent(id),
+            Message::StartFresh(id) => Message::PopStartFresh(id),
+            Message::Nav(crate::app::Screen::Providers) => Message::PopOpenProviders,
+            other => other,
+        })
     } else {
-        "Waiting for the terminal…"
+        let placeholder = if a.is_archived() {
+            "Process ended. Agent archived; folder and memory kept."
+        } else {
+            "Waiting for the terminal…"
+        };
+        let canvas_el: Element<'a, Message> = canvas(TermCanvas {
+            snapshot: app
+                .term_snapshot(p.floor, &a.id)
+                .filter(|_| !a.is_archived()),
+            tokens: t,
+            focused: p.focused,
+            placeholder,
+            find: None,
+        })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into();
+        // Keys, size, focus and paste of this canvas belong to the popped-out agent only.
+        canvas_el.map(|m| match m {
+            Message::TermKey(b) => Message::PopKey(b),
+            Message::TermFocus(f) => Message::PopFocus(f),
+            Message::TermResized { cols, rows } => Message::PopResized { cols, rows },
+            Message::TermPaste => Message::PopPaste,
+            Message::TermFindOpen => Message::MainOpened,
+            other => other,
+        })
     };
-    let screen: Element<'a, Message> = canvas(TermCanvas {
-        snapshot: app
-            .term_snapshot(p.floor, &a.id)
-            .filter(|_| !a.is_archived()),
-        tokens: t,
-        focused: p.focused,
-        placeholder,
-        find: None,
-    })
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into();
-    // Keys, size, focus and paste of this canvas belong to the popped-out agent only.
-    let screen = screen.map(|m| match m {
-        Message::TermKey(b) => Message::PopKey(b),
-        Message::TermFocus(f) => Message::PopFocus(f),
-        Message::TermResized { cols, rows } => Message::PopResized { cols, rows },
-        Message::TermPaste => Message::PopPaste,
-        Message::TermFindOpen => Message::MainOpened,
-        other => other,
-    });
     let foot = container(
         row![
             label(
@@ -200,9 +261,9 @@ pub fn window<'a>(app: &'a App, p: &'a PopOut) -> Element<'a, Message> {
     let tab_key = app
         .tab_key_of_floor(p.floor)
         .unwrap_or_else(|| app.tab_key());
-    let queue = app
-        .floor_snapshot_by_id(p.floor)
-        .and_then(|f| f.queues.get(&a.id));
+    let snap = app.floor_snapshot_by_id(p.floor);
+    let queue = snap.and_then(|f| f.queues.get(&a.id));
+    let prds = snap.map(|f| &f.prds).unwrap_or(&app.composer.empty_prds);
     let body = container(column![
         bar,
         hline(&t),
@@ -223,6 +284,7 @@ pub fn window<'a>(app: &'a App, p: &'a PopOut) -> Element<'a, Message> {
                 floor: p.floor,
                 agent: a,
                 queue,
+                prds,
                 win_h: app.win_size.height,
                 composer_drag: app.composer_drag.is_some(),
                 editor_id: iced::widget::Id::from(format!("composer-box-pop-{}", p.floor)),
@@ -233,6 +295,11 @@ pub fn window<'a>(app: &'a App, p: &'a PopOut) -> Element<'a, Message> {
             Message::Restart(id) => Message::PopRestart(id),
             Message::StartFresh(id) => Message::PopStartFresh(id),
             Message::QueuePauseToggle(id) => Message::PopQueuePauseToggle(id),
+            Message::WakeAgent(id) => Message::PopWakeAgent(id),
+            Message::OpenHandoffLead => Message::PopOpenHandoffLead,
+            Message::OpenHandoffWorker(id) => Message::PopOpenHandoffWorker(id),
+            Message::StartHandedOffAsk(id) => Message::PopStartHandedOffAsk(id),
+            Message::OpenDetail(id) => Message::PopOpenDetail(id),
             other => other,
         })
     ])

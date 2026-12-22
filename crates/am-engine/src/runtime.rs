@@ -148,6 +148,8 @@ pub(crate) struct Runtime {
     /// How many turns started on this process (a prompt hook, or a busy screen). The meeting
     /// assistant reads it to see that a turn followed a failed delivery.
     pub turn_starts: u32,
+    /// Background tasks / session crons state from the last Claude `Stop` hook (M23c-B02).
+    pub bg_work: am_core::sleep::BgWorkState,
 }
 
 fn is_question_tool(name: &str) -> bool {
@@ -282,6 +284,10 @@ pub(crate) struct StartupDialogs {
 }
 
 impl StartupDialogs {
+    pub(crate) fn is_waiting(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub(crate) fn reset(&mut self) {
         *self = Self::default();
     }
@@ -473,6 +479,7 @@ impl Runtime {
             quiet_turn_open: false,
             open_questions: OpenQuestions::default(),
             turn_starts: 0,
+            bg_work: am_core::sleep::BgWorkState::None,
         }
     }
 
@@ -737,6 +744,7 @@ impl Floor {
     /// messages a finished turn printed.
     fn finish_turn_effects(&mut self, id: &str, rec: &am_core::AgentRecord, out: TurnOutcome) {
         self.apply_guard_turn_outcome(id, rec, &out);
+        self.sleep_observe_outcome(id, &out);
         self.activity_observe(id, &out);
         if out.qchanged {
             self.qdirty.insert(id.to_owned());
@@ -779,6 +787,14 @@ impl Floor {
             self.log(EventKind::Submit, Some(id), data);
         }
         for ev in out.brief_events {
+            if ev["event"] == "resume-full" {
+                self.log(
+                    EventKind::Wake,
+                    Some(id),
+                    json!({ "dialog": "resume-full", "provider": rec.provider }),
+                );
+                continue;
+            }
             if ev["event"] == "trust-accepted" {
                 self.log(
                     EventKind::TrustAccepted,
@@ -929,7 +945,7 @@ impl Runtime {
             let Some(timed) = provider.parse_telemetry_timed(l) else {
                 continue;
             };
-            if !(cancelling && matches!(timed.item, Some(Telemetry::Stop))) {
+            if !(cancelling && matches!(timed.item, Some(Telemetry::Stop { .. }))) {
                 out.tele.push(TeleRec {
                     timed: timed.clone(),
                     flight: self.in_flight.as_ref().map(InFlight::info),
@@ -956,6 +972,9 @@ impl Runtime {
                 } => {
                     self.open_questions.clear();
                     self.ready = true;
+                    if matches!(source.as_str(), "startup" | "resume" | "clear") {
+                        self.bg_work = am_core::sleep::BgWorkState::None;
+                    }
                     // The agent is up: a dialog is not on screen any more.
                     self.startup.finish();
                     if let Some(m) = &model {
@@ -1009,6 +1028,7 @@ impl Runtime {
                 }
                 Telemetry::Prompt { text } => {
                     self.open_questions.clear();
+                    self.bg_work = am_core::sleep::BgWorkState::Unknown;
                     self.keep_session_id(out);
                     self.turn_starts += 1;
                     self.state = AgentState::Active;
@@ -1033,6 +1053,7 @@ impl Runtime {
                 Telemetry::Tool { name, input } => {
                     self.open_questions
                         .on_pre_tool(timed.extra.call_id.as_deref(), &name);
+                    self.bg_work = am_core::sleep::BgWorkState::Unknown;
                     self.keep_session_id(out);
                     if self.state != AgentState::Active {
                         self.turn_starts += 1;
@@ -1048,13 +1069,15 @@ impl Runtime {
                         out.tool_errors += 1;
                     }
                 }
-                Telemetry::Stop if cancelling => {
+                Telemetry::Stop { bg_work } if cancelling => {
                     self.open_questions.clear();
+                    self.bg_work = bg_work;
                     self.keep_session_id(out);
                     out.cancel_stop_seen = true;
                 }
-                Telemetry::Stop => {
+                Telemetry::Stop { bg_work } => {
                     self.open_questions.clear();
+                    self.bg_work = bg_work;
                     self.keep_session_id(out);
                     if self.state != AgentState::Active {
                         self.turn_starts += 1;
@@ -1224,9 +1247,12 @@ impl Runtime {
             );
         }
         if let Some(kind) = step.answered {
-            out.brief_events.push(
-                json!({ "event": "trust-accepted", "provider": provider_name, "prompt": kind }),
-            );
+            let ev = if kind == "resume-full" {
+                json!({ "event": "resume-full", "provider": provider_name })
+            } else {
+                json!({ "event": "trust-accepted", "provider": provider_name, "prompt": kind })
+            };
+            out.brief_events.push(ev);
         }
     }
 
@@ -1486,6 +1512,7 @@ impl Runtime {
         }
         self.state = AgentState::Idle;
         self.quiet_turn_open = false;
+        self.bg_work = am_core::sleep::BgWorkState::Unknown;
         self.last_active = Some(now_iso());
         out.edges.push(TurnEdge::End {
             at: now_iso(),

@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) const SCROLLBACK: usize = 2000;
 
-pub(super) struct FakeTerm {
+pub(crate) struct FakeTerm {
     pub(super) lines: Vec<Vec<Cell>>,
     pub(super) input: String,
     pub(super) cols: u16,
@@ -23,7 +23,7 @@ pub(super) fn span(out: &mut Vec<Cell>, s: &str, color: Option<u8>, bold: bool) 
 }
 
 /// `[("text", Some(color))...]` to a line of cells.
-pub(super) fn line(parts: &[(&str, Option<u8>)]) -> Vec<Cell> {
+pub(crate) fn line(parts: &[(&str, Option<u8>)]) -> Vec<Cell> {
     let mut out = Vec::new();
     for (s, c) in parts {
         span(&mut out, s, *c, false);
@@ -32,7 +32,7 @@ pub(super) fn line(parts: &[(&str, Option<u8>)]) -> Vec<Cell> {
 }
 
 impl FakeTerm {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             lines: Vec::new(),
             input: String::new(),
@@ -41,14 +41,14 @@ impl FakeTerm {
         }
     }
 
-    pub(super) fn push(&mut self, l: Vec<Cell>) {
+    pub(crate) fn push(&mut self, l: Vec<Cell>) {
         self.lines.push(l);
         if self.lines.len() > SCROLLBACK {
             self.lines.remove(0);
         }
     }
 
-    pub(super) fn banner(&mut self, a: &AgentInfo) {
+    pub(crate) fn banner(&mut self, a: &AgentInfo) {
         self.push(line(&[(
             &format!(
                 "╭─ {} · {} · {} ─────────────────────────╮",

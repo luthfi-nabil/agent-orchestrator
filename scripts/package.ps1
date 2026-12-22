@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   Checks `cargo fmt` and `cargo clippy`, builds the release binaries, assembles
-  `dist\AgentMonitor-<version>-win-x64\` (agent-monitor.exe, am-helper.exe, README.txt,
+  `dist\AgentMonitor-<version>-win-x64\` (agent-monitor.exe, am-helper.exe, LICENSE.txt, README.txt,
   VERSION.txt, THIRD-PARTY.txt, docs\), zips it, builds the Windows installer
   `dist\AgentMonitor-<version>-win-x64-setup.exe` (via Inno Setup 6 `ISCC.exe`), writes
   SHA-256 checksums and lists the DLLs each program needs. It never commits, tags or pushes.
@@ -112,6 +112,7 @@ if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 Copy-Item (Join-Path $rel 'agent-monitor.exe') $out
 Copy-Item (Join-Path $rel 'am-helper.exe') $out
+Copy-Item (Join-Path $app 'LICENSE') (Join-Path $out 'LICENSE.txt')
 
 @"
 Agent Monitor $version
@@ -133,6 +134,7 @@ Where your data lives (nothing is stored in this folder):
 Update: unzip the new folder and delete this one. Your data stays.
 Remove completely: delete this folder, then the three places above if you want them gone.
 The guide is in the docs\ folder (start with getting-started.md).
+License: MIT (see LICENSE.txt). Third-party crate licenses: THIRD-PARTY.txt.
 "@ | Set-Content -Encoding UTF8 (Join-Path $out 'README.txt')
 
 @"
@@ -155,6 +157,14 @@ if (-not $NoSpeech) { $lines = @($lines) + 'whisper.cpp and ggml (built by whisp
 $userDocs = Join-Path $app 'docs\user'
 if (Test-Path $userDocs) { Copy-Item $userDocs (Join-Path $out 'docs') -Recurse }
 else { New-Item -ItemType Directory -Force -Path (Join-Path $out 'docs') | Out-Null }
+
+# Record the shipped documentation for safe obsolete-file cleanup during updates.
+$docsRoot = Join-Path $out 'docs'
+$manifest = @(Get-ChildItem -LiteralPath $docsRoot -File -Recurse | Sort-Object FullName | ForEach-Object {
+    $relative = $_.FullName.Substring($docsRoot.Length + 1)
+    '{0} {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash, $relative
+})
+[IO.File]::WriteAllLines((Join-Path $out 'docs-manifest.txt'), [string[]]$manifest, [Text.UTF8Encoding]::new($true))
 
 # --- zip and checksum --------------------------------------------------------------------
 Step 'zip and SHA-256'

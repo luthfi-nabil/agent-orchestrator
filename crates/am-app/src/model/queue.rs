@@ -65,6 +65,8 @@ pub struct QueueItem {
     pub attachments: Vec<AttachDraft>,
     /// A Steer: typed now, ahead of the queue.
     pub steer: bool,
+    /// Optional PRD target for PRD Development Mode (M25).
+    pub prd_id: Option<String>,
 }
 
 impl QueueItem {

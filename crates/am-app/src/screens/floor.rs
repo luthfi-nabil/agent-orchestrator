@@ -5,7 +5,7 @@ use iced::widget::{
     button, canvas, column, container, mouse_area, pane_grid, row, scrollable, stack, text_input,
     Space,
 };
-use iced::{Alignment, Element, Length, Padding};
+use iced::{Alignment, Color, Element, Length, Padding};
 
 use crate::app::{App, Filter, Message, PaneKind, TermFindState};
 use crate::model::*;
@@ -17,7 +17,7 @@ use crate::workflow::{WorkflowMsg, WorkflowSummary, WorkflowTarget};
 // column widths shared by header and rows
 const W_AGENT: Length = Length::FillPortion(28);
 const W_PROV: Length = Length::FillPortion(30);
-const W_STATE: Length = Length::Fixed(124.0);
+const W_STATE: Length = Length::Fixed(196.0);
 const W_TOOL: Length = Length::FillPortion(20);
 const W_TOK: Length = Length::Fixed(66.0);
 const W_COST: Length = Length::Fixed(80.0);
@@ -25,7 +25,7 @@ const W_Q: Length = Length::Fixed(72.0);
 const W_CTX: Length = Length::Fixed(112.0);
 const W_ACT: Length = Length::Fixed(ACT_W);
 /// Width of the action column at the right end of a row.
-const ACT_W: f32 = 150.0;
+const ACT_W: f32 = 276.0;
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let panes = pane_grid::PaneGrid::new(&app.panes, move |_, kind, _| {
@@ -217,8 +217,17 @@ fn list_pane(app: &App) -> Element<'_, Message> {
     if let Some(chip) = quiet_wf {
         head_row = head_row.push(chip);
     }
+    let start_all_n = floor.start_all_eligible_count();
+    head_row = head_row.push(grow());
+    if start_all_n > 0 {
+        head_row = head_row.push(btn(
+            &t,
+            format!("▶ Start all ({start_all_n})"),
+            Btn::Default,
+            Some(Message::StartAllAgents),
+        ));
+    }
     head_row = head_row
-        .push(grow())
         .push(
             text_input("Filter by name or role", &app.filter_text)
                 .on_input(Message::FilterText)
@@ -436,13 +445,32 @@ pub fn assist_badge<'a>(t: &Tokens, a: &AgentInfo) -> Option<Element<'a, Message
         .then(|| badge(crate::assist::DUTY_WORDS, t.accent, t.accent_weak))
 }
 
-/// Red badge for a start problem (brief unconfirmed, not logged in), else the state badge.
-/// The state badge, or `paused · <reason>` when a guardrail or the user holds the agent.
-pub fn state_cell_with<'a>(
+/// Text, colors, and extra-pause count `(label, fg, bg, extra_pauses)` for an agent row's
+/// state cell (shared by main floor, moved floor window, and unit tests, M23b).
+pub fn state_cell_parts(
     t: Tokens,
-    guard: Option<&'a GuardData>,
-    a: &'a AgentInfo,
-) -> Element<'a, Message> {
+    guard: Option<&GuardData>,
+    a: &AgentInfo,
+) -> (String, Color, Color, usize) {
+    if a.stopping {
+        return ("stopping…".to_string(), t.warn, t.state_paused_weak, 0);
+    }
+    if a.is_handed_off() {
+        return (
+            "↗ handed off".to_string(),
+            t.state_handoff,
+            t.state_handoff_weak,
+            0,
+        );
+    }
+    if a.is_sleeping() {
+        return (
+            "☽ sleeping".to_string(),
+            t.state_sleep,
+            t.state_sleep_weak,
+            0,
+        );
+    }
     let reasons = guard
         .and_then(|g| g.agent(&a.id))
         .map(|g| g.pause.clone())
@@ -453,17 +481,72 @@ pub fn state_cell_with<'a>(
                 PauseReason::BreakerStop | PauseReason::Constrain => (t.danger, t.danger_weak),
                 _ => (t.warn, t.state_paused_weak),
             };
-            let main = badge(r.chip_text(), fg, bg);
-            if reasons.len() > 1 {
-                row![main, tag(format!("+{}", reasons.len() - 1), t.text_muted)]
-                    .spacing(4)
-                    .align_y(Alignment::Center)
-                    .into()
-            } else {
-                main
-            }
+            (
+                r.chip_text().to_string(),
+                fg,
+                bg,
+                reasons.len().saturating_sub(1),
+            )
         }
-        _ => status_badge(&t, a),
+        _ => match a.health.label() {
+            Some(s) => {
+                let (fg, bg) = if a.health == Health::LoginChecking {
+                    (t.accent, t.accent_weak)
+                } else {
+                    (t.danger, t.danger_weak)
+                };
+                (s.to_string(), fg, bg, 0)
+            }
+            None => {
+                let (s, fg, bg) = state_badge_parts(&t, a);
+                (s, fg, bg, 0)
+            }
+        },
+    }
+}
+
+/// Red badge for a start problem (brief unconfirmed, not logged in), else the state badge.
+/// The state badge, or `paused · <reason>` when a guardrail or the user holds the agent.
+pub fn state_cell_with<'a>(
+    t: Tokens,
+    guard: Option<&'a GuardData>,
+    a: &'a AgentInfo,
+) -> Element<'a, Message> {
+    if !a.stopping && a.is_handed_off() {
+        let mut r = row![handoff_badge(&t)]
+            .spacing(4)
+            .align_y(Alignment::Center);
+        if let Some(target) = &a.handed_off_to {
+            r = r.push(label("to", TS_XS, t.text_muted)).push(
+                button(label(target.clone(), TS_XS, t.accent).font(MONO_BOLD))
+                    .padding(0)
+                    .style(move |_, _| button::Style {
+                        text_color: t.accent,
+                        ..Default::default()
+                    })
+                    .on_press(Message::OpenDetail(target.clone())),
+            );
+        }
+        return r.into();
+    }
+    if !a.stopping && a.is_sleeping() {
+        let mut r = row![sleep_badge(&t)].spacing(4).align_y(Alignment::Center);
+        if a.wake_failed.is_some() {
+            r = r.push(label("wake failed", TS_XS, t.danger));
+        } else if let Some(sub) = a.sleep_sub_label() {
+            r = r.push(label(sub, TS_XS, t.text_faint));
+        }
+        return r.into();
+    }
+    let (txt, fg, bg, extra) = state_cell_parts(t, guard, a);
+    let main = badge(txt, fg, bg);
+    if extra > 0 {
+        row![main, tag(format!("+{extra}"), t.text_muted)]
+            .spacing(4)
+            .align_y(Alignment::Center)
+            .into()
+    } else {
+        main
     }
 }
 
@@ -471,23 +554,43 @@ fn state_cell<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
     state_cell_with(app.t, app.floor.as_ref().map(|f| &f.guard), a)
 }
 
-pub fn status_badge<'a>(t: &Tokens, a: &AgentInfo) -> Element<'a, Message> {
-    match a.health.label() {
-        Some(s) => {
-            let tip = match a.health {
-                Health::BriefUnconfirmed => "No proof the brief arrived after 60 s and one retry. Reported to the orchestrator.",
-                Health::LimitReached => "The model's usage limit is reached. The agent was not started. Turn on Ignore limit in Providers to start it anyway.",
-                _ => "The provider's login check failed. The agent was not started.",
-            };
-            let _ = tip;
-            if a.health == Health::LoginChecking {
-                badge(s, t.accent, t.accent_weak)
-            } else {
-                badge(s, t.danger, t.danger_weak)
-            }
-        }
-        None => state_badge(t, a),
+pub fn status_badge_parts(t: &Tokens, a: &AgentInfo) -> (String, Color, Color) {
+    if a.stopping {
+        return ("stopping…".to_string(), t.warn, t.state_paused_weak);
     }
+    if a.is_handed_off() {
+        return (
+            "↗ handed off".to_string(),
+            t.state_handoff,
+            t.state_handoff_weak,
+        );
+    }
+    if a.is_sleeping() {
+        return ("☽ sleeping".to_string(), t.state_sleep, t.state_sleep_weak);
+    }
+    if let Some(s) = a.health.label() {
+        let (fg, bg) = if a.health == Health::LoginChecking {
+            (t.accent, t.accent_weak)
+        } else {
+            (t.danger, t.danger_weak)
+        };
+        return (s.to_string(), fg, bg);
+    }
+    state_badge_parts(t, a)
+}
+
+pub fn status_badge<'a>(t: &Tokens, a: &AgentInfo) -> Element<'a, Message> {
+    if a.stopping {
+        return badge("stopping…", t.warn, t.state_paused_weak);
+    }
+    if a.is_handed_off() {
+        return handoff_badge(t);
+    }
+    if a.is_sleeping() {
+        return sleep_badge(t);
+    }
+    let (s, fg, bg) = status_badge_parts(t, a);
+    badge(s, fg, bg)
 }
 
 /// Queue count on the agent row: ☰ waiting, ⏸ paused, ! failed · waiting. Opens the Queue tab.
@@ -543,6 +646,9 @@ fn agent_row<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
         .align_y(Alignment::Center);
     if let Some(b) = assist_badge(&t, a) {
         name_line = name_line.push(b);
+    }
+    if let Some(from) = &a.handed_off_from {
+        name_line = name_line.push(tag(format!("from {from}"), t.state_handoff));
     }
     let who = row![
         avatar(&t, a, 26.0),
@@ -710,6 +816,43 @@ fn agent_row<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
             Btn::Default,
             Some(Message::OpenDetail(a.id.clone())),
         ));
+        if a.stopping && a.kind != AgentKind::Temp && !a.assist {
+            actions = actions.push(btn_sm(&t, "Stopping…", Btn::Default, None));
+        } else if a.is_handed_off() {
+            actions = actions.push(btn_sm(
+                &t,
+                "▶ Start…",
+                Btn::Default,
+                Some(Message::StartHandedOffAsk(a.id.clone())),
+            ));
+        } else if a.is_sleeping() || a.is_stopped_permanent() {
+            let lbl = if a.wake_failed.is_some() {
+                "▶ Retry start"
+            } else {
+                "▶ Start"
+            };
+            actions = actions.push(btn_sm(
+                &t,
+                lbl,
+                Btn::Primary,
+                Some(Message::WakeAgent(a.id.clone())),
+            ));
+        } else if a.can_sleep_manual() {
+            actions = actions.push(btn_sm(
+                &t,
+                "☽ Sleep",
+                Btn::Default,
+                Some(Message::SleepAgent(a.id.clone())),
+            ));
+        }
+        if a.can_handoff_worker() {
+            actions = actions.push(btn_sm(
+                &t,
+                "↗ Hand off",
+                Btn::Default,
+                Some(Message::OpenHandoffWorker(a.id.clone())),
+            ));
+        }
         match a.kind {
             AgentKind::Agent => {
                 actions = actions.push(btn_sm(
@@ -793,24 +936,69 @@ fn terminal_pane(app: &App) -> Element<'_, Message> {
     ]
     .spacing(SP_2)
     .align_y(Alignment::Center);
-    let actions = super::popout::bar_actions(row![
+    let mut act_row = row![
         label(format!("{cols}×{rows}"), TS_XS, t.text_faint),
         super::popout::dock_switch(app),
         super::popout::pop_button(app, &a.id),
         btn_sm(&t, "Find", Btn::Ghost, Some(Message::TermFindOpen)),
-        btn_sm(
+    ];
+    if a.is_handed_off() {
+        act_row = act_row.push(btn_sm(
             &t,
-            "Clear",
-            Btn::Ghost,
-            (!a.is_archived()).then(|| Message::Clear(a.id.clone()))
-        ),
-        btn_sm(
-            &t,
-            "Open detail ↗",
+            "▶ Start…",
             Btn::Default,
-            Some(Message::OpenDetail(a.id.clone()))
-        ),
-    ]);
+            Some(Message::StartHandedOffAsk(a.id.clone())),
+        ));
+    } else if a.is_sleeping() || a.is_stopped_permanent() {
+        let lbl = if a.wake_failed.is_some() {
+            "▶ Retry start"
+        } else {
+            "▶ Start"
+        };
+        act_row = act_row.push(btn_sm(
+            &t,
+            lbl,
+            Btn::Primary,
+            Some(Message::WakeAgent(a.id.clone())),
+        ));
+    } else if a.can_sleep_manual() {
+        act_row = act_row.push(btn_sm(
+            &t,
+            "☽ Sleep",
+            Btn::Default,
+            Some(Message::SleepAgent(a.id.clone())),
+        ));
+    }
+    if a.can_handoff_lead() {
+        act_row = act_row.push(btn_sm(
+            &t,
+            "↗ Continue on another model",
+            Btn::Default,
+            Some(Message::OpenHandoffLead),
+        ));
+    } else if a.can_handoff_worker() {
+        act_row = act_row.push(btn_sm(
+            &t,
+            "↗ Hand off job",
+            Btn::Default,
+            Some(Message::OpenHandoffWorker(a.id.clone())),
+        ));
+    }
+    let actions = super::popout::bar_actions(
+        act_row
+            .push(btn_sm(
+                &t,
+                "Clear",
+                Btn::Ghost,
+                (!a.is_archived()).then(|| Message::Clear(a.id.clone())),
+            ))
+            .push(btn_sm(
+                &t,
+                "Open detail ↗",
+                Btn::Default,
+                Some(Message::OpenDetail(a.id.clone())),
+            )),
+    );
     let bar = container(
         row![container(who).width(Length::Fill).clip(true), actions]
             .spacing(SP_2)
@@ -879,6 +1067,161 @@ pub fn recovery_banner<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Messag
 /// Id of the terminal search box (Ctrl+Shift+F focuses it).
 pub const TERM_FIND_ID: &str = "term-find";
 
+/// Handed-off terminal placeholder shown when a source agent was handed off (`M23d`).
+pub fn handed_off_terminal_placeholder<'a>(t: Tokens, a: &AgentInfo) -> Element<'a, Message> {
+    let target = a.handed_off_to.as_deref().unwrap_or("another agent");
+    let title = format!("{} was handed off to {target}", a.name);
+    let mut acts = row![].spacing(SP_2);
+    if let Some(tid) = &a.handed_off_to {
+        acts = acts.push(btn_sm(
+            &t,
+            format!("Open {tid} →"),
+            Btn::Primary,
+            Some(Message::OpenDetail(tid.clone())),
+        ));
+    }
+    acts = acts.push(btn_sm(
+        &t,
+        format!("▶ Start {}…", a.name),
+        Btn::Default,
+        Some(Message::StartHandedOffAsk(a.id.clone())),
+    ));
+    let card = column![
+        container(label("↗", TS_LG, t.state_handoff))
+            .width(Length::Fixed(34.0))
+            .height(Length::Fixed(34.0))
+            .center_x(Length::Fixed(34.0))
+            .center_y(Length::Fixed(34.0))
+            .style(move |_| boxed(t.state_handoff_weak, t.state_handoff_border, R_PILL)),
+        bold(title, TS_MD, t.text),
+        label(
+            "This agent is stopped and kept on the Floor for history (not archived). It will not auto-start on app restart, limit reset, or Start all.",
+            TS_SM,
+            t.text_muted,
+        ),
+        acts,
+    ]
+    .spacing(SP_2)
+    .align_x(Alignment::Center);
+
+    container(
+        container(card)
+            .padding(Padding::from([SP_4, SP_5]))
+            .max_width(480.0)
+            .style(move |_| boxed(t.bg_surface, t.state_handoff_border, R_LG)),
+    )
+    .center(Length::Fill)
+    .padding(SP_5)
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(move |_| fill(t.bg_sunken))
+    .into()
+}
+
+/// Sleeping (or wake-failed permanent stopped, S1) terminal placeholder shown in place of the PTY canvas (`M23c`).
+pub fn sleeping_terminal_placeholder<'a>(t: Tokens, a: &AgentInfo) -> Element<'a, Message> {
+    let sleeping = a.is_sleeping();
+    let sub = a
+        .sleep_sub_label()
+        .map(|s| format!(" · {s}"))
+        .unwrap_or_default();
+    let title = if sleeping {
+        format!("{} is sleeping{sub}", a.name)
+    } else {
+        format!("{} failed to start", a.name)
+    };
+    let (glyph, g_fg, g_bg, g_border) = if sleeping {
+        ("☽", t.state_sleep, t.state_sleep_weak, t.state_sleep_border)
+    } else {
+        ("✕", t.danger, t.danger_weak, t.danger)
+    };
+    let mut card = column![
+        container(label(glyph, TS_LG, g_fg))
+            .width(Length::Fixed(34.0))
+            .height(Length::Fixed(34.0))
+            .center_x(Length::Fixed(34.0))
+            .center_y(Length::Fixed(34.0))
+            .style(move |_| boxed(g_bg, g_border, R_PILL)),
+        bold(title, TS_MD, t.text),
+    ]
+    .spacing(SP_2)
+    .align_x(Alignment::Center);
+
+    if let Some(reason) = &a.wake_failed {
+        card = card.push(label(
+            format!(
+                "Last wake attempt failed: {reason}. Auto-wake is paused to avoid retry loops."
+            ),
+            TS_SM,
+            t.danger,
+        ));
+        let mut acts = row![btn_sm(
+            &t,
+            "▶ Retry start",
+            Btn::Primary,
+            Some(Message::WakeAgent(a.id.clone()))
+        )]
+        .spacing(SP_2);
+        if a.session_missing {
+            acts = acts.push(btn_sm(
+                &t,
+                "Start fresh",
+                Btn::Default,
+                Some(Message::StartFresh(a.id.clone())),
+            ));
+        }
+        acts = acts.push(btn_sm(
+            &t,
+            "Providers →",
+            Btn::Default,
+            Some(Message::Nav(crate::app::Screen::Providers)),
+        ));
+        card = card.push(acts);
+    } else {
+        let desc = if a.session_missing {
+            format!(
+                "{} is sleeping. Saved CLI session was not found; click Start to wake or Start fresh to begin a clean session.",
+                a.name
+            )
+        } else {
+            format!(
+                "{} is sleeping. Send a message or click Start to wake it.",
+                a.name
+            )
+        };
+        card = card.push(label(desc, TS_SM, t.text_muted));
+        let mut acts = row![btn_sm(
+            &t,
+            "▶ Start",
+            Btn::Primary,
+            Some(Message::WakeAgent(a.id.clone()))
+        )]
+        .spacing(SP_2);
+        if a.session_missing {
+            acts = acts.push(btn_sm(
+                &t,
+                "Start fresh",
+                Btn::Default,
+                Some(Message::StartFresh(a.id.clone())),
+            ));
+        }
+        card = card.push(acts);
+    }
+
+    container(
+        container(card)
+            .padding(Padding::from([SP_4, SP_5]))
+            .max_width(480.0)
+            .style(move |_| boxed(t.bg_surface, g_border, R_LG)),
+    )
+    .center(Length::Fill)
+    .padding(SP_5)
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(move |_| fill(t.bg_sunken))
+    .into()
+}
+
 /// Context-driven terminal canvas with optional search bar (shared by main & moved windows, M24b).
 pub fn terminal_canvas_ctx<'a>(
     t: Tokens,
@@ -888,8 +1231,16 @@ pub fn terminal_canvas_ctx<'a>(
     find_id: iced::widget::Id,
     a: &AgentInfo,
 ) -> Element<'a, Message> {
+    if a.is_handed_off() {
+        return handed_off_terminal_placeholder(t, a);
+    }
+    if a.is_sleeping() || (a.wake_failed.is_some() && a.is_stopped_permanent()) {
+        return sleeping_terminal_placeholder(t, a);
+    }
     let placeholder = if a.is_archived() {
         "Process ended. Agent archived; folder and memory kept.\nRestore to start it again."
+    } else if a.stopping {
+        "Stopping process tree off-thread…"
     } else {
         "Waiting for the terminal…"
     };
@@ -1103,14 +1454,30 @@ pub fn remove_dialog<'a>(app: &'a App, _id: &'a str, name: &'a str) -> Element<'
 
 fn workflow_banner<'a>(t: &Tokens, wf: &WorkflowSummary) -> Option<Element<'a, Message>> {
     let t = *t;
-    if !(wf.flagged || (wf.half_covered && wf.has_any_file && !wf.dismissed)) {
+    if !(wf.flagged || wf.drift_count > 0 || (wf.half_covered && wf.has_any_file && !wf.dismissed))
+    {
         return None;
     }
 
     let mut copy = column![].spacing(2);
     let mut acts = row![].spacing(SP_2).align_y(Alignment::Center);
 
-    if wf.flagged {
+    if wf.drift_count > 0 {
+        copy = copy.push(bold(
+            format!(
+                "{} newer workflow file(s) differ from the saved master",
+                wf.drift_count
+            ),
+            TS_SM,
+            t.warn,
+        ));
+        acts = acts.push(btn_sm(
+            &t,
+            "Compare workflows",
+            Btn::Primary,
+            Some(Message::Workflow(WorkflowMsg::OpenScreen)),
+        ));
+    } else if wf.flagged {
         copy = copy.push(
             bold(
                 "No CLAUDE.md or AGENTS.md in this folder. Agents start without project rules.",
@@ -1208,4 +1575,127 @@ fn workflow_banner<'a>(t: &Tokens, wf: &WorkflowSummary) -> Option<Element<'a, M
         ]
         .into(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::FakeBackend;
+
+    #[test]
+    fn m23b_stopping_pill_helpers_override_state_pause_and_health_consistently() {
+        use crate::bridge::Backend;
+
+        let mut fake = FakeBackend::new();
+        let dir = std::env::temp_dir();
+        let fid = fake.open_floor(dir.clone()).unwrap();
+        let (mut app, _) = App::new(Box::new(fake));
+        let mut t0 = crate::app::Tab::new(1, dir);
+        t0.id = Some(fid);
+        t0.ready = true;
+        app.tabs = vec![t0];
+        app.active = 0;
+        let _ = app.update(Message::Tick);
+
+        let t = app.t;
+        let mut a = app.floor.as_ref().unwrap().agents[0].clone();
+        a.state = AgentState::Active;
+        a.health = Health::NotLoggedIn;
+        a.stopping = true;
+
+        let mut guard = GuardData::default();
+        guard.agents.insert(
+            a.id.clone(),
+            AgentGuard {
+                pause: vec![PauseReason::BreakerStop, PauseReason::User],
+                ..Default::default()
+            },
+        );
+
+        let (lbl, fg, bg) = state_badge_parts(&t, &a);
+        assert_eq!(lbl, "stopping…");
+        assert_eq!(fg, t.warn);
+        assert_eq!(bg, t.state_paused_weak);
+
+        let (cell_lbl, cell_fg, cell_bg, extra) = state_cell_parts(t, Some(&guard), &a);
+        assert_eq!(cell_lbl, "stopping…");
+        assert_eq!(cell_fg, t.warn);
+        assert_eq!(cell_bg, t.state_paused_weak);
+        assert_eq!(extra, 0);
+
+        assert_eq!(
+            crate::screens::fleet::state_text(&a, guard.agent(&a.id)),
+            "stopping…"
+        );
+
+        // Render widgets across floor, detail, popout, and fleet without panic.
+        let _ = state_badge(&t, &a);
+        let _ = status_badge(&t, &a);
+        let _ = state_cell_with(t, Some(&guard), &a);
+        let _ = crate::screens::fleet::pause_chip(&t, &a, guard.agent(&a.id));
+
+        let agent_id = if let Some(floor) = app.floor.as_mut() {
+            floor.agents[0].stopping = true;
+            let id = floor.agents[0].id.clone();
+            app.selected = Some(id.clone());
+            id
+        } else {
+            unreachable!("floor loaded");
+        };
+        let _ = view(&app);
+        let _ = crate::screens::detail::view(&app, &agent_id);
+        let pop = crate::app::PopOut {
+            win: iced::window::Id::unique(),
+            floor: fid,
+            agent: agent_id,
+            grid: (80, 24),
+            focused: false,
+            shown: true,
+        };
+        let _ = crate::screens::popout::window(&app, &pop);
+
+        // Clearing stopping falls back to pause / health / state.
+        a.stopping = false;
+        let (cell_lbl2, _, _, extra2) = state_cell_parts(t, Some(&guard), &a);
+        assert_eq!(cell_lbl2, "not logged in");
+        assert_eq!(extra2, 0);
+
+        a.health = Health::Ok;
+        let (cell_lbl3, _, _, extra3) = state_cell_parts(t, Some(&guard), &a);
+        assert_eq!(cell_lbl3, PauseReason::BreakerStop.chip_text());
+        assert_eq!(extra3, 1);
+    }
+
+    #[test]
+    fn status_badge_prefers_handed_off_over_limit_reached_and_not_logged_in() {
+        use crate::bridge::Backend;
+
+        let t = Tokens::dark();
+        let mut fake = FakeBackend::new();
+        let dir = std::env::temp_dir().join(format!("am-floor-s5-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let fid = fake.open_floor(dir.clone()).unwrap();
+        let (mut app, _) = App::new(Box::new(fake));
+        let mut t0 = crate::app::Tab::new(1, dir.clone());
+        t0.id = Some(fid);
+        t0.ready = true;
+        app.tabs = vec![t0];
+        for _ in 0..3 {
+            let _ = app.update(Message::Tick);
+        }
+        let mut a = app.floor.as_ref().unwrap().agents[0].clone();
+        a.stopping = false;
+        a.stop_reason = Some(StopReason::HandedOff);
+        a.handed_off_to = Some("bob".into());
+
+        for health in [Health::LimitReached, Health::NotLoggedIn] {
+            a.health = health;
+            let (lbl, fg, bg) = status_badge_parts(&t, &a);
+            assert_eq!(lbl, "↗ handed off");
+            assert_eq!(fg, t.state_handoff);
+            assert_eq!(bg, t.state_handoff_weak);
+            let _ = status_badge(&t, &a);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

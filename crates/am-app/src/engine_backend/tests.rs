@@ -74,6 +74,7 @@ b"
             attachments: vec![],
             in_reply_to: None,
             chosen: vec![],
+            prd_id: None,
         },
     );
     let s = wait_floor(&mut b, id, |s| {
@@ -187,6 +188,7 @@ b"
             attachments: vec![],
             in_reply_to: None,
             chosen: vec![],
+            prd_id: None,
         },
     );
     wait_floor(&mut b, a, |s| {
@@ -593,7 +595,7 @@ fn apply_check_updates_opencode_models_and_keeps_custom_or_fallback() {
         .skip_settings()
         .get(Provider::OpenCodeGo, "opencode-go/claude-haiku-5-5"));
 
-    // A failed check falls back to 'provider default' for both.
+    // A failed check retains the last catalog for both.
     for prov in [Provider::OpenCode, Provider::OpenCodeGo] {
         b.apply_check(CheckResult {
             provider: prov,
@@ -609,7 +611,14 @@ fn apply_check_updates_opencode_models_and_keeps_custom_or_fallback() {
             .into_iter()
             .find(|p| p.cfg.provider == prov)
             .unwrap();
-        assert_eq!(found.models, vec!["provider default".to_owned()]);
+        assert_eq!(
+            found.models,
+            if prov == Provider::OpenCode {
+                oc.models.clone()
+            } else {
+                og.models.clone()
+            }
+        );
     }
 
     // User's custom models are preserved unfiltered even when live models arrive.
@@ -644,7 +653,14 @@ fn provider_m15_fields_round_trip_and_defaults_stay_empty_in_app_json() {
     for p in Provider::ALL {
         let cfg = ProviderConfig::defaults(p);
         assert!(
-            super::providers::setting_of(&cfg, false).is_none(),
+            // Codex resolves its default from the machine's CLI cache and config, which a test
+            // must not read: pass the default itself as the resolved one.
+            super::providers::setting_of_with_codex_default(
+                &cfg,
+                false,
+                (p == Provider::Codex).then_some(cfg.default_model.as_str())
+            )
+            .is_none(),
             "{:?} default should serialize to None",
             p
         );
@@ -940,4 +956,754 @@ fn agent_info_carries_the_meeting_assistant_duty() {
     assert!(map::agent_info(&v).assist, "the assistant is marked");
     v.record.duty = "something-else".into();
     assert!(!map::agent_info(&v).assist, "another duty is not the mark");
+}
+
+#[test]
+fn apply_check_updates_codex_models_skip_and_default_and_keeps_app_json_clean() {
+    let tmp = std::env::temp_dir().join(format!(
+        "am-hf-codex-appjson-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let app_json = tmp.join("app.json");
+
+    let (engine, rx) = Engine::start_with_state(EngineConfig::default(), app_json.clone()).unwrap();
+    let mut b = EngineBackend::with_engine_isolated(engine, rx, &[], None);
+    let _ = b.poll();
+
+    // Simulate stale pre-check Codex state before CheckAll / TestLogin arrives.
+    if let Some(p) = b
+        .providers
+        .iter_mut()
+        .find(|p| p.cfg.provider == Provider::Codex)
+    {
+        p.models = vec!["gpt-5.1-codex".into()];
+        p.cfg.default_model = "gpt-5.1-codex".into();
+    }
+    b.codex_default_overridden = false;
+
+    let live = vec!["gpt-6.3-astra".into(), "gpt-6.2-sol".into()];
+    b.apply_check_with(
+        CheckResult {
+            provider: Provider::Codex,
+            version: Some("0.179.0".into()),
+            path: Some("codex".into()),
+            login: LoginState::LoggedIn,
+            detail: "ok".into(),
+            login_ran: true,
+            live_models: Some(live.clone()),
+        },
+        Some("gpt-6.3-astra"),
+    );
+
+    let codex = b
+        .providers()
+        .into_iter()
+        .find(|p| p.cfg.provider == Provider::Codex)
+        .unwrap();
+    assert_eq!(codex.models, live);
+    assert_eq!(codex.cfg.default_model, "gpt-6.3-astra");
+    assert!(b.skip_settings().get(Provider::Codex, "gpt-6.3-astra"));
+    assert!(b.skip_settings().get(Provider::Codex, "gpt-6.2-sol"));
+
+    // Saving Codex extra_args without touching default_model keeps defaultModel out of app.json.
+    let mut with_extra = codex.cfg.clone();
+    with_extra.extra_args = "--search".into();
+    b.save_provider_with(with_extra, &live, Some("gpt-6.3-astra"), false);
+    let saved_map = b.engine.provider_settings();
+    let saved_codex = saved_map.get("codex").expect("codex extraArgs saved");
+    assert_eq!(saved_codex.extra_args, "--search");
+    assert!(
+        saved_codex.default_model.is_empty(),
+        "dynamic default must not be written as user override: {saved_codex:?}"
+    );
+
+    // Explicit user default_model override is preserved across apply_check refreshes.
+    let mut custom_def = codex.cfg.clone();
+    custom_def.default_model = "gpt-6.2-sol".into();
+    b.save_provider_with(custom_def, &live, Some("gpt-6.3-astra"), false);
+    assert!(b.codex_default_overridden);
+    b.apply_check_with(
+        CheckResult {
+            provider: Provider::Codex,
+            version: Some("0.180.0".into()),
+            path: Some("codex".into()),
+            login: LoginState::LoggedIn,
+            detail: "ok".into(),
+            login_ran: true,
+            live_models: Some(vec!["gpt-6.4-nova".into(), "gpt-6.2-sol".into()]),
+        },
+        Some("gpt-6.4-nova"),
+    );
+    let codex2 = b
+        .providers()
+        .into_iter()
+        .find(|p| p.cfg.provider == Provider::Codex)
+        .unwrap();
+    assert_eq!(codex2.cfg.default_model, "gpt-6.2-sol");
+    assert_eq!(
+        codex2.models,
+        vec!["gpt-6.4-nova".to_owned(), "gpt-6.2-sol".to_owned()]
+    );
+
+    // Reset clears custom default override back to dynamic resolution.
+    b.reset_provider_with(Provider::Codex, &live, Some("gpt-6.3-astra"), false);
+    assert!(!b.codex_default_overridden);
+    assert!(b
+        .engine
+        .provider_settings()
+        .get("codex")
+        .is_none_or(|s| s.default_model.is_empty()));
+
+    // User's custom models list is kept unfiltered across apply_check.
+    if let Some(p) = b
+        .providers
+        .iter_mut()
+        .find(|p| p.cfg.provider == Provider::Codex)
+    {
+        p.cfg.models = vec!["my-codex-custom".into()];
+    }
+    b.apply_check_with(
+        CheckResult {
+            provider: Provider::Codex,
+            version: Some("0.180.0".into()),
+            path: Some("codex".into()),
+            login: LoginState::LoggedIn,
+            detail: "ok".into(),
+            login_ran: true,
+            live_models: Some(vec!["gpt-6.4-nova".into()]),
+        },
+        Some("gpt-6.4-nova"),
+    );
+    let codex3 = b
+        .providers()
+        .into_iter()
+        .find(|p| p.cfg.provider == Provider::Codex)
+        .unwrap();
+    assert_eq!(codex3.models, vec!["my-codex-custom".to_owned()]);
+
+    // A failed check retains the last shown list.
+    if let Some(p) = b
+        .providers
+        .iter_mut()
+        .find(|p| p.cfg.provider == Provider::Codex)
+    {
+        p.cfg.models.clear();
+    }
+    b.apply_check_with(
+        CheckResult {
+            provider: Provider::Codex,
+            version: None,
+            path: None,
+            login: LoginState::NotInstalled,
+            detail: "missing".into(),
+            login_ran: true,
+            live_models: None,
+        },
+        None,
+    );
+    let codex4 = b
+        .providers()
+        .into_iter()
+        .find(|p| p.cfg.provider == Provider::Codex)
+        .unwrap();
+    assert_eq!(codex4.models, vec!["my-codex-custom".to_owned()]);
+
+    drop(b);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn push_settings_preserves_explicit_codex_default_override_with_cold_cache() {
+    let tmp = std::env::temp_dir().join(format!(
+        "am-hf-codex-push-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let app_json = tmp.join("app.json");
+
+    let live = vec!["gpt-6.3-astra".into(), "gpt-6.2-sol".into()];
+    let (engine, rx) = Engine::start_with_state(EngineConfig::default(), app_json.clone()).unwrap();
+    let mut b = EngineBackend::with_engine_isolated(engine, rx, &live, Some("gpt-6.3-astra"));
+
+    let mut codex_cfg = b
+        .providers()
+        .into_iter()
+        .find(|p| p.cfg.provider == Provider::Codex)
+        .unwrap()
+        .cfg;
+    assert_eq!(codex_cfg.default_model, "gpt-6.3-astra");
+
+    // Save an explicit override while codex_live is cold/empty (i.models provides live_or_shown).
+    codex_cfg.default_model = "gpt-6.2-sol".into();
+    b.save_provider_with(codex_cfg.clone(), &[], Some("gpt-6.3-astra"), false);
+    assert!(b.codex_default_overridden);
+
+    // push_settings must keep defaultModel persisted in app.json even if cache is cold or another
+    // provider is saved later.
+    let saved_before = b.engine.provider_settings();
+    assert_eq!(
+        saved_before.get("codex").map(|s| s.default_model.as_str()),
+        Some("gpt-6.2-sol")
+    );
+    b.push_settings();
+    let saved_after = b.engine.provider_settings();
+    assert_eq!(
+        saved_after.get("codex").map(|s| s.default_model.as_str()),
+        Some("gpt-6.2-sol")
+    );
+    let on_disk: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&app_json).unwrap()).unwrap();
+    assert_eq!(on_disk["providers"]["codex"]["defaultModel"], "gpt-6.2-sol");
+
+    // Reset restores dynamic resolution and clears the saved override.
+    b.reset_provider_with(Provider::Codex, &live, Some("gpt-6.3-astra"), false);
+    assert!(!b.codex_default_overridden);
+    assert!(b
+        .engine
+        .provider_settings()
+        .get("codex")
+        .is_none_or(|s| s.default_model.is_empty()));
+
+    drop(b);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn codex_not_installed_does_not_seed_builtin_model_into_skip_permissions() {
+    let tmp = std::env::temp_dir().join(format!(
+        "am-hf-codex-s1-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let app_json = tmp.join("app.json");
+
+    let live = vec!["gpt-6.3-astra".into()];
+    let (engine, rx) = Engine::start_with_state(EngineConfig::default(), app_json.clone()).unwrap();
+    let mut b = EngineBackend::with_engine_isolated(engine, rx, &live, None);
+
+    assert!(b
+        .engine
+        .skip_permissions()
+        .providers
+        .get("codex")
+        .is_some_and(|m| m.contains_key("gpt-6.3-astra") && !m.contains_key("gpt-5.1-codex")));
+
+    // NotInstalled / None live_models keeps the last good catalog, and must not seed
+    // dead "gpt-5.1-codex" into skipPermissions.
+    b.apply_check_with(
+        CheckResult {
+            provider: Provider::Codex,
+            version: None,
+            path: None,
+            login: LoginState::NotInstalled,
+            detail: "missing".into(),
+            login_ran: true,
+            live_models: None,
+        },
+        None,
+    );
+    let codex = b
+        .providers()
+        .into_iter()
+        .find(|p| p.cfg.provider == Provider::Codex)
+        .unwrap();
+    assert_eq!(codex.models, live);
+    assert!(b
+        .engine
+        .skip_permissions()
+        .providers
+        .get("codex")
+        .is_none_or(|m| !m.contains_key("gpt-5.1-codex")));
+
+    // Custom user models still seed skipPermissions even when live_models is None.
+    if let Some(p) = b
+        .providers
+        .iter_mut()
+        .find(|p| p.cfg.provider == Provider::Codex)
+    {
+        p.cfg.models = vec!["my-custom-codex".into()];
+    }
+    b.apply_check_with(
+        CheckResult {
+            provider: Provider::Codex,
+            version: None,
+            path: None,
+            login: LoginState::NotInstalled,
+            detail: "missing".into(),
+            login_ran: true,
+            live_models: None,
+        },
+        None,
+    );
+    assert!(b
+        .engine
+        .skip_permissions()
+        .providers
+        .get("codex")
+        .is_some_and(|m| m.contains_key("my-custom-codex")));
+
+    drop(b);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+fn hfm_backend(name: &str) -> (EngineBackend, PathBuf) {
+    let tmp = std::env::temp_dir().join(format!(
+        "am-hfm-{name}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let (engine, rx) =
+        Engine::start_with_state(EngineConfig::default(), tmp.join("app.json")).unwrap();
+    let mut b = EngineBackend::with_engine_isolated(engine, rx, &[], None);
+    let _ = b.poll();
+    (b, tmp)
+}
+
+fn hfm_provider(b: &EngineBackend, p: Provider) -> ProviderInfo {
+    b.providers()
+        .into_iter()
+        .find(|i| i.cfg.provider == p)
+        .unwrap()
+}
+
+#[test]
+fn hfm4_hfm5_hfm6_refresh_result_updates_list_seeds_skip_and_keeps_default() {
+    use am_engine::model_refresh::RefreshOutcome;
+    let (mut b, tmp) = hfm_backend("apply");
+
+    // HFM-6: the user's own default; HFM-5: a new model appears and starts as skip (true).
+    {
+        let p = b
+            .providers
+            .iter_mut()
+            .find(|p| p.cfg.provider == Provider::Antigravity)
+            .unwrap();
+        p.cfg.default_model = "my-pinned-model".into();
+        p.models_refresh.running = true;
+    }
+    b.skip_settings(); // reads only
+    b.apply_models_result(ModelsResult {
+        provider: Provider::Antigravity,
+        outcome: RefreshOutcome::Ok {
+            models: vec!["gemini-5-new-high".into(), "claude-opus-5-5-low".into()],
+            new_count: 2,
+        },
+    });
+    let agy = hfm_provider(&b, Provider::Antigravity);
+    assert_eq!(agy.models, vec!["gemini-5-new-high", "claude-opus-5-5-low"]);
+    assert_eq!(agy.cfg.default_model, "my-pinned-model", "HFM-6");
+    assert!(agy.default_not_in_list());
+    assert!(!agy.models_refresh.running);
+    assert!(agy
+        .models_refresh
+        .note
+        .starts_with("2 models · 2 new · refreshed "));
+    assert!(!agy.models_refresh.failed);
+    assert!(
+        b.skip_settings()
+            .get(Provider::Antigravity, "gemini-5-new-high"),
+        "HFM-5"
+    );
+
+    // HFM-4: a failure keeps the list and says why.
+    b.apply_models_result(ModelsResult {
+        provider: Provider::Antigravity,
+        outcome: RefreshOutcome::Failed("timed out after 20s".into()),
+    });
+    let agy = hfm_provider(&b, Provider::Antigravity);
+    assert_eq!(agy.models, vec!["gemini-5-new-high", "claude-opus-5-5-low"]);
+    assert_eq!(
+        agy.models_refresh.note,
+        "Command failed: timed out after 20s (kept cached list)"
+    );
+    assert!(agy.models_refresh.failed);
+
+    // The user's custom list always wins over the live one.
+    {
+        let p = b
+            .providers
+            .iter_mut()
+            .find(|p| p.cfg.provider == Provider::Gemini)
+            .unwrap();
+        p.cfg.models = vec!["my-gemini".into()];
+        p.models = vec!["my-gemini".into()];
+    }
+    b.apply_models_result(ModelsResult {
+        provider: Provider::Gemini,
+        outcome: RefreshOutcome::Ok {
+            models: vec!["auto".into()],
+            new_count: 1,
+        },
+    });
+    assert_eq!(hfm_provider(&b, Provider::Gemini).models, vec!["my-gemini"]);
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[test]
+fn hfm1_hfm7_only_providers_with_a_list_command_refresh() {
+    let (mut b, tmp) = hfm_backend("start");
+    for p in &mut b.providers {
+        p.cfg.command = "am-hfm-no-such-cli".into(); // every run fails fast: no real CLI is called
+    }
+    let fetch = |provider, _: &str, _: &[String]| {
+        if provider == Provider::ClaudeCode {
+            am_engine::model_refresh::RefreshOutcome::Ok {
+                models: vec!["opus-5.6".into(), "sonnet-5.6".into()],
+                new_count: 2,
+            }
+        } else {
+            am_engine::model_refresh::RefreshOutcome::Failed("fixture failure".into())
+        }
+    };
+    b.start_model_refresh_with(Some(Provider::ClaudeCode), fetch);
+    assert!(
+        hfm_provider(&b, Provider::ClaudeCode)
+            .models_refresh
+            .running
+    );
+    b.start_model_refresh_with(Some(Provider::Cursor), fetch);
+    assert!(!hfm_provider(&b, Provider::Cursor).models_refresh.running);
+
+    b.start_model_refresh_with(None, fetch);
+    for p in b.providers() {
+        assert_eq!(
+            p.models_refresh.running,
+            p.can_refresh_models(),
+            "{:?}",
+            p.cfg.provider
+        );
+    }
+    // A second press while running does not start another run (button is disabled).
+    b.start_model_refresh_with(Some(Provider::Gemini), fetch);
+    // Wait for every thread: the missing command is a failure with a reason, the list is kept.
+    let started = std::time::Instant::now();
+    while b.providers().iter().any(|p| p.models_refresh.running)
+        && started.elapsed() < Duration::from_secs(20)
+    {
+        let _ = b.poll();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for p in b.providers() {
+        if p.cfg.provider == Provider::ClaudeCode {
+            assert!(!p.models_refresh.failed);
+            assert!(p.models_refresh.note.ends_with("from Claude Code cache"));
+        } else if p.can_refresh_models() {
+            assert!(
+                p.models_refresh.failed,
+                "{:?}: {:?}",
+                p.cfg.provider, p.models_refresh
+            );
+            assert!(p.models_refresh.note.starts_with("Command failed: "));
+            assert!(p.models_refresh.note.ends_with("(kept cached list)"));
+        } else {
+            assert!(p.models_refresh.note.is_empty());
+        }
+    }
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+// ---- Tester additions for HF-Model-Refresh (AMN-159) ------------------------------------------
+
+#[test]
+fn hfm6_codex_user_default_survives_a_refresh_that_drops_it() {
+    use am_engine::model_refresh::RefreshOutcome;
+    let (mut b, tmp) = hfm_backend("codex-default");
+    {
+        let p = b
+            .providers
+            .iter_mut()
+            .find(|p| p.cfg.provider == Provider::Codex)
+            .unwrap();
+        p.cfg.default_model = "gpt-user-pick".into();
+    }
+    b.codex_default_overridden = true;
+    b.apply_models_result(ModelsResult {
+        provider: Provider::Codex,
+        outcome: RefreshOutcome::Ok {
+            models: vec!["gpt-new-a".into(), "gpt-new-b".into()],
+            new_count: 2,
+        },
+    });
+    let c = hfm_provider(&b, Provider::Codex);
+    assert_eq!(c.cfg.default_model, "gpt-user-pick");
+    assert!(c.default_not_in_list(), "marked (not in latest list)");
+    assert_eq!(c.models, vec!["gpt-new-a", "gpt-new-b"]);
+    // HFM-5 for Codex: new models start as skip=true.
+    assert!(b.skip_settings().get(Provider::Codex, "gpt-new-a"));
+    assert!(b.skip_settings().get(Provider::Codex, "gpt-new-b"));
+    // A same-list refresh changes nothing and keeps the note fresh.
+    b.apply_models_result(ModelsResult {
+        provider: Provider::Codex,
+        outcome: RefreshOutcome::Ok {
+            models: vec!["gpt-new-a".into(), "gpt-new-b".into()],
+            new_count: 0,
+        },
+    });
+    assert!(hfm_provider(&b, Provider::Codex)
+        .models_refresh
+        .note
+        .starts_with("2 models · 0 new"));
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[test]
+fn hfm5_new_model_does_not_flip_existing_skip_choice() {
+    use am_engine::model_refresh::RefreshOutcome;
+    let (mut b, tmp) = hfm_backend("skip-keep");
+    b.apply_models_result(ModelsResult {
+        provider: Provider::Gemini,
+        outcome: RefreshOutcome::Ok {
+            models: vec!["m-old".into()],
+            new_count: 1,
+        },
+    });
+    assert!(b.skip_settings().get(Provider::Gemini, "m-old"));
+    // user turns it off
+    b.engine.set_skip_permission("gemini", "m-old", false);
+    b.apply_models_result(ModelsResult {
+        provider: Provider::Gemini,
+        outcome: RefreshOutcome::Ok {
+            models: vec!["m-old".into(), "m-new".into()],
+            new_count: 1,
+        },
+    });
+    assert!(
+        !b.skip_settings().get(Provider::Gemini, "m-old"),
+        "user choice kept"
+    );
+    assert!(b.skip_settings().get(Provider::Gemini, "m-new"));
+    // BuiltIn outcome for Claude: note, not failed, list untouched.
+    let before = hfm_provider(&b, Provider::ClaudeCode).models;
+    b.apply_models_result(ModelsResult {
+        provider: Provider::ClaudeCode,
+        outcome: RefreshOutcome::BuiltIn,
+    });
+    let c = hfm_provider(&b, Provider::ClaudeCode);
+    assert_eq!(c.models, before);
+    assert!(!c.models_refresh.failed && !c.models_refresh.running);
+    assert_eq!(c.models_refresh.note, ModelsRefresh::BUILT_IN_NOTE);
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[test]
+fn hfc_claude_refresh_keeps_default_and_reports_cache_source() {
+    use am_engine::model_refresh::RefreshOutcome;
+    let (mut b, tmp) = hfm_backend("claude-refresh");
+    let p = b
+        .providers
+        .iter_mut()
+        .find(|p| p.cfg.provider == Provider::ClaudeCode)
+        .unwrap();
+    p.cfg.default_model = "opus-5.5".into();
+    assert!(p.can_refresh_models());
+    b.apply_models_result(ModelsResult {
+        provider: Provider::ClaudeCode,
+        outcome: RefreshOutcome::Ok {
+            models: vec!["opus-5.6".into(), "sonnet-5.6".into()],
+            new_count: 2,
+        },
+    });
+    let p = hfm_provider(&b, Provider::ClaudeCode);
+    assert_eq!(p.cfg.default_model, "opus-5.5");
+    assert!(p.default_not_in_list());
+    assert_eq!(p.models, ["opus-5.6", "sonnet-5.6"]);
+    assert!(p.models_refresh.note.ends_with("from Claude Code cache"));
+    assert!(b.skip_settings().get(Provider::ClaudeCode, "opus-5.6"));
+    assert!(b.skip_settings().get(Provider::ClaudeCode, "sonnet-5.6"));
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[test]
+fn hfc_missing_cache_keeps_offline_list_and_explains_failure() {
+    use am_engine::model_refresh::RefreshOutcome;
+    let (mut b, tmp) = hfm_backend("claude-missing");
+    let provider = Provider::ClaudeCode;
+    let p = b
+        .providers
+        .iter_mut()
+        .find(|p| p.cfg.provider == provider)
+        .unwrap();
+    p.models = am_core::models::builtin_models("claude");
+    let previous = p.models.clone();
+    assert!(previous.contains(&"opus-5.6".into()));
+    assert!(previous.contains(&"sonnet-5.6".into()));
+    assert!(p.can_refresh_models());
+    p.models_refresh.running = true;
+    b.apply_models_result(ModelsResult {
+        provider,
+        outcome: RefreshOutcome::Failed(
+            "cannot read Claude Code cache: fixture missing file".into(),
+        ),
+    });
+    let p = hfm_provider(&b, provider);
+    assert_eq!(p.models, previous);
+    assert!(!p.models_refresh.running);
+    assert!(p.models_refresh.failed);
+    assert!(p.models_refresh.note.contains("fixture missing file"));
+    assert!(p.models_refresh.note.ends_with("(kept previous list)"));
+    assert!(p.can_refresh_models());
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[test]
+fn model_refresh_panic_releases_row_and_allows_retry() {
+    let (mut b, tmp) = hfm_backend("panic");
+    let provider = Provider::Gemini;
+    b.start_model_refresh_with(Some(provider), |_, _, _| panic!("fixture"));
+    let result = b
+        .models_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    b.models_tx.send(result).unwrap();
+    b.poll();
+    assert!(hfm_provider(&b, provider).models_refresh.failed);
+    assert!(!hfm_provider(&b, provider).models_refresh.running);
+    b.start_model_refresh_with(Some(provider), |_, _, _| {
+        am_engine::model_refresh::RefreshOutcome::Ok {
+            models: vec!["gemini-retry".into()],
+            new_count: 1,
+        }
+    });
+    let result = b
+        .models_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    b.models_tx.send(result).unwrap();
+    b.poll();
+    assert_eq!(hfm_provider(&b, provider).models, vec!["gemini-retry"]);
+    drop(b);
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[test]
+fn superseded_refresh_does_not_replace_models_or_seed_skip() {
+    let (mut b, tmp) = hfm_backend("generation");
+    let provider = Provider::Codex;
+    b.start_model_refresh_with(Some(provider), |_, _, _| {
+        am_engine::model_refresh::RefreshOutcome::Ok {
+            models: vec!["old-command-model".into()],
+            new_count: 1,
+        }
+    });
+    let mut cfg = hfm_provider(&b, provider).cfg;
+    cfg.command = "new-command".into();
+    cfg.default_model = "gpt-5.1-codex".into();
+    b.save_provider_with(cfg, &["new-command-model".into()], None, false);
+    let result = b
+        .models_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    b.models_tx.send(result).unwrap();
+    b.poll();
+    assert_eq!(hfm_provider(&b, provider).models, vec!["new-command-model"]);
+    assert!(!hfm_provider(&b, provider).models_refresh.running);
+    assert!(!b
+        .engine
+        .skip_permissions()
+        .providers
+        .get("codex")
+        .is_some_and(|m| m.contains_key("old-command-model")));
+    drop(b);
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[test]
+fn explicit_legacy_codex_model_survives_check_and_is_saved() {
+    let (mut b, tmp) = hfm_backend("explicit-fallback");
+    let mut cfg = hfm_provider(&b, Provider::Codex).cfg;
+    cfg.default_model = "gpt-5.1-codex".into();
+    cfg.default_model_explicit = true;
+    b.save_provider_with(cfg, &[], None, false);
+    assert_eq!(
+        b.engine.provider_settings()["codex"].default_model,
+        "gpt-5.1-codex"
+    );
+    b.apply_check_with(
+        CheckResult {
+            provider: Provider::Codex,
+            version: None,
+            path: None,
+            login: LoginState::LoggedIn,
+            detail: "ok".into(),
+            login_ran: true,
+            live_models: Some(vec!["gpt-new".into()]),
+        },
+        None,
+    );
+    assert_eq!(
+        hfm_provider(&b, Provider::Codex).cfg.default_model,
+        "gpt-5.1-codex"
+    );
+    drop(b);
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[test]
+fn offline_custom_catalogs_keep_saved_default_and_skip_choice() {
+    let (mut b, tmp) = hfm_backend("offline-custom");
+    let store = tmp.join("model-lists.json");
+    let codex_command = "missing-codex-offline-fixture";
+    let oc_command = "missing-opencode-offline-fixture";
+    use am_engine::model_refresh::{prime_for_commands, refresh_with};
+    refresh_with(
+        "codex",
+        codex_command,
+        &[],
+        &|_, _| Ok(r#"{"models":[{"slug":"gpt-offline-model","priority":1}]}"#.into()),
+        Some(&store),
+        false,
+    );
+    refresh_with(
+        "opencode",
+        oc_command,
+        &[],
+        &|_, _| Ok("ollama/offline-model\nopencode-go/offline-model".into()),
+        Some(&store),
+        false,
+    );
+    am_engine::codex_models::invalidate(codex_command);
+    am_engine::opencode_models::invalidate(oc_command);
+    prime_for_commands(
+        &store,
+        &[("codex", codex_command), ("opencode", oc_command)],
+    );
+    for (provider, command, model) in [
+        (Provider::Codex, codex_command, "gpt-offline-model"),
+        (Provider::OpenCode, oc_command, "ollama/offline-model"),
+    ] {
+        let mut cfg = hfm_provider(&b, provider).cfg;
+        cfg.command = command.into();
+        cfg.default_model = model.into();
+        let live = if provider == Provider::Codex {
+            am_engine::codex_models::live_models(command)
+        } else {
+            vec![]
+        };
+        b.save_provider_with(cfg.clone(), &live, None, false);
+        b.engine.set_skip_permission(provider.id(), model, false);
+        b.apply_check(check_provider_refresh(&cfg, true, true));
+        let row = hfm_provider(&b, provider);
+        assert_eq!(row.models, vec![model]);
+        assert_eq!(row.cfg.default_model, model);
+        assert!(!b.skip_settings().get(provider, model));
+    }
+    drop(b);
+    let _ = std::fs::remove_dir_all(tmp);
 }

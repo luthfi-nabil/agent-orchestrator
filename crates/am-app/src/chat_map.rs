@@ -51,6 +51,7 @@ pub fn row(v: &PostView, today: &str, live: &dyn Fn(&str) -> bool) -> PostRow {
         subject: p.subject.clone(),
         body: p.body.clone(),
         work: p.work.clone(),
+        prd_id: p.prd_id.clone(),
         attachments: p.attachments.iter().map(|a| att(a, v.expired)).collect(),
         deliveries: v
             .deliveries

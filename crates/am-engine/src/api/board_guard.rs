@@ -78,6 +78,8 @@ pub enum GuardCommand {
     RefreshLimits(String),
     /// Answer the orchestrator banner's question with option `index`.
     BannerAnswer(usize),
+    /// M23d: set orchestrator limit fallback mode (`one-click` or `automatic`).
+    LeadLimitFallback(am_core::handoff::LeadLimitFallback),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -143,4 +145,10 @@ pub struct GuardView {
     pub rules: am_core::breaker::BreakerRules,
     pub trips: Vec<am_core::breaker::TripRecord>,
     pub banner: Option<OrchBannerView>,
+    #[serde(default)]
+    pub lead_limit_fallback: am_core::handoff::LeadLimitFallback,
+    #[serde(default)]
+    pub lead_backup_models: Vec<am_core::handoff::BackupModelSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_fallback_status: Option<String>,
 }

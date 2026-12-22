@@ -74,7 +74,7 @@ impl Floor {
                 }
             }
             BreakerLevel::Stop => {
-                self.stop_session(&trip.agent);
+                self.stop_session_async(&trip.agent, crate::stop::AfterStop::None);
                 self.pause_remove(&trip.agent, PauseKind::Constrain);
                 self.pause_add(&trip.agent, PauseKind::BreakerStop, Some(reason_text), None);
                 if trip.agent != LEAD_ID {

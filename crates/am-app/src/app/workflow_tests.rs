@@ -124,6 +124,9 @@ fn tab_badge_never_collides_with_m23_6_or_m17_and_keeps_close_unclipped_at_20_ta
                     flagged: true,
                     ..Default::default()
                 },
+                prds: Default::default(),
+                auto_sleep_minutes: 30,
+                sleep_background_tabs_on_start: true,
             };
             if i == 0 {
                 snap.agents.push(AgentInfo {
@@ -154,6 +157,13 @@ fn tab_badge_never_collides_with_m23_6_or_m17_and_keeps_close_unclipped_at_20_ta
                     health: Health::Ok,
                     session_missing: false,
                     cancelling: false,
+                    stopping: false,
+                    stop_reason: None,
+                    sleep_at: None,
+                    wake_failed: None,
+                    handed_off_to: None,
+                    handed_off_at: None,
+                    handed_off_from: None,
                 });
             }
             t.snap = Some(snap);
@@ -744,4 +754,401 @@ fn subsection_add_edit_rename_move_delete_and_always_description() {
         .any(|s| s.contains("Rules") || s.contains("First sub") || s.contains("Second sub")));
     assert_ne!(rig.ui().selected_sec.as_deref(), Some(sub1_id.as_str()));
     assert_ne!(rig.ui().selected_sec.as_deref(), Some(sub2_id.as_str()));
+}
+
+#[test]
+fn drift_preview_adoption_and_dismissal_are_explicit() {
+    use crate::workflow::WorkflowResolveAction;
+    let mut rig = Rig::new("m26b-drift");
+    let fid = rig.fid;
+    let fake = rig
+        .app
+        .backend
+        .as_any_mut()
+        .unwrap()
+        .downcast_mut::<FakeBackend>()
+        .unwrap();
+    let wf = fake.workflow_mut(fid).unwrap();
+    wf.set_file(WorkflowTarget::SavedConfigMd, "# Master\n");
+    wf.set_file(WorkflowTarget::AgentsMd, "# New agents\n");
+    wf.set_file(WorkflowTarget::ClaudeMd, "# New Claude\n");
+    rig.send(WorkflowMsg::OpenScreen);
+    assert_eq!(rig.ui().status.drift.len(), 2);
+    let drift = rig
+        .ui()
+        .status
+        .drift
+        .iter()
+        .find(|d| d.target == WorkflowTarget::AgentsMd.to_core())
+        .unwrap()
+        .clone();
+    rig.send(WorkflowMsg::PreviewDrift(drift.clone()));
+    assert!(rig.ui().drift_preview.is_some());
+    rig.send(WorkflowMsg::ChooseDriftAction(
+        WorkflowResolveAction::Dismiss,
+    ));
+    rig.send(WorkflowMsg::CloseDrift);
+    assert_eq!(rig.ui().status.drift.len(), 2);
+    rig.send(WorkflowMsg::PreviewDrift(drift));
+    rig.send(WorkflowMsg::ChooseDriftAction(
+        WorkflowResolveAction::Dismiss,
+    ));
+    rig.send(WorkflowMsg::ConfirmDrift);
+    assert_eq!(rig.ui().status.drift.len(), 1);
+    let drift = rig.ui().status.drift[0].clone();
+    rig.send(WorkflowMsg::PreviewDrift(drift));
+    rig.send(WorkflowMsg::ChooseDriftAction(
+        WorkflowResolveAction::UseNew,
+    ));
+    let _ = screens::workflow::view(&rig.app);
+    rig.send(WorkflowMsg::ConfirmDrift);
+    rig.tick(); // Resolution requests a fresh asynchronous editor load.
+    assert_eq!(rig.ui().raw_text, "# New Claude\n");
+    assert!(rig.ui().drift_result.as_ref().unwrap().error.is_none());
+}
+
+#[test]
+fn rewrite_requires_current_editor_and_changes_only_the_draft() {
+    use crate::workflow::{WorkflowReviewReport, WorkflowReviewTarget, WorkflowRevision};
+    let mut rig = Rig::new("m26b-rewrite");
+    let fid = rig.fid;
+    let fake = rig
+        .app
+        .backend
+        .as_any_mut()
+        .unwrap()
+        .downcast_mut::<FakeBackend>()
+        .unwrap();
+    fake.workflow_mut(fid)
+        .unwrap()
+        .set_file(WorkflowTarget::SavedConfigMd, "# Master\n");
+    rig.send(WorkflowMsg::OpenScreen);
+    let hash = rig.ui().hash.clone();
+    let report = WorkflowReviewReport {
+        target: WorkflowReviewTarget::File(WorkflowTarget::SavedConfigMd.to_core()),
+        expected_hashes: vec![WorkflowRevision {
+            target: WorkflowTarget::SavedConfigMd.to_core(),
+            hash: hash.clone(),
+            modified: None,
+        }],
+        draft_hash: None,
+        provider: "codex".into(),
+        model: "test".into(),
+        time: String::new(),
+        markdown: "```workflow-rewrite\n# Rewritten\n```".into(),
+    };
+    rig.app.workflow_ui.get_mut(&fid).unwrap().review_report = Some(report);
+    rig.send(WorkflowMsg::PreviewRewrite);
+    assert!(rig.ui().review_rewrite_open);
+    rig.send(WorkflowMsg::ConfirmRewrite);
+    assert_eq!(rig.ui().hash, hash);
+    assert_eq!(rig.ui().raw_text, "# Master\n");
+    assert_eq!(doc_render(rig.ui().doc.as_ref().unwrap()), "# Rewritten\n");
+    assert!(rig.ui().is_dirty());
+    assert!(rig.ui().suggested_rewrite().is_none());
+    rig.send(WorkflowMsg::UndoRewrite);
+    assert_eq!(doc_render(rig.ui().doc.as_ref().unwrap()), "# Master\n");
+    // A disk change between preview and confirmation is rejected by the fresh read.
+    rig.send(WorkflowMsg::PreviewRewrite);
+    assert!(rig.ui().review_rewrite_open);
+    let fake = rig
+        .app
+        .backend
+        .as_any_mut()
+        .unwrap()
+        .downcast_mut::<FakeBackend>()
+        .unwrap();
+    fake.workflow_mut(fid)
+        .unwrap()
+        .set_file(WorkflowTarget::SavedConfigMd, "# Concurrent edit\n");
+    rig.send(WorkflowMsg::ConfirmRewrite);
+    assert_eq!(doc_render(rig.ui().doc.as_ref().unwrap()), "# Master\n");
+    assert!(rig.ui().review_stale_source);
+    assert!(rig.ui().suggested_rewrite().is_none());
+}
+
+#[test]
+fn selecting_review_files_preserves_editor_and_previews_exact_input() {
+    use crate::workflow::WorkflowReviewTarget;
+    let mut rig = Rig::new("m26b-review-input");
+    let fake = rig
+        .app
+        .backend
+        .as_any_mut()
+        .unwrap()
+        .downcast_mut::<FakeBackend>()
+        .unwrap();
+    let wf = fake.workflow_mut(rig.fid).unwrap();
+    wf.set_file(WorkflowTarget::SavedConfigMd, "# Master\n");
+    wf.set_file(WorkflowTarget::AgentsMd, "# Agent rules\n");
+    rig.send(WorkflowMsg::OpenScreen);
+    rig.send(WorkflowMsg::AddSection);
+    let draft = doc_render(rig.ui().doc.as_ref().unwrap());
+    assert!(rig.ui().is_dirty());
+    rig.send(WorkflowMsg::OpenReview);
+    let input = rig.ui().review_outbound_text().unwrap();
+    let value: serde_json::Value = serde_json::from_str(&input).unwrap();
+    assert_eq!(value["before"], "# Master\n");
+    assert_eq!(value["after"], draft);
+    rig.send(WorkflowMsg::SelectReviewFile(WorkflowTarget::AgentsMd));
+    assert_eq!(
+        rig.ui().review_outbound_text().as_deref(),
+        Some("# Agent rules\n")
+    );
+    assert_eq!(rig.ui().target, Some(WorkflowTarget::SavedConfigMd));
+    assert_eq!(doc_render(rig.ui().doc.as_ref().unwrap()), draft);
+    rig.send(WorkflowMsg::SelectReviewTarget(WorkflowReviewTarget::Draft));
+    assert_eq!(
+        rig.ui().review_outbound_text().as_deref(),
+        Some(input.as_str())
+    );
+}
+
+#[test]
+fn late_review_events_cannot_replace_the_last_success() {
+    use crate::workflow::{
+        WorkflowNote, WorkflowReviewEvent, WorkflowReviewPhase, WorkflowReviewReport,
+        WorkflowReviewTarget,
+    };
+    let mut rig = Rig::new("m26b-review-late");
+    let fid = rig.fid;
+    rig.send(WorkflowMsg::OpenReview);
+    let report = WorkflowReviewReport {
+        target: WorkflowReviewTarget::Draft,
+        expected_hashes: Vec::new(),
+        draft_hash: None,
+        provider: "codex".into(),
+        model: "demo".into(),
+        time: String::new(),
+        markdown: "last successful report".into(),
+    };
+    let ui = rig.app.workflow_ui.get_mut(&fid).unwrap();
+    ui.review_report = Some(report.clone());
+    ui.review_run = Some("new".into());
+    rig.app.apply_workflow_note(
+        fid,
+        WorkflowNote::Review(WorkflowReviewEvent {
+            run_id: "old".into(),
+            phase: WorkflowReviewPhase::Completed,
+            reason: None,
+            report: Some(WorkflowReviewReport {
+                markdown: "late".into(),
+                ..report.clone()
+            }),
+        }),
+    );
+    assert_eq!(rig.ui().review_report.as_ref(), Some(&report));
+    assert_eq!(rig.ui().review_run.as_deref(), Some("new"));
+    rig.app.apply_workflow_note(
+        fid,
+        WorkflowNote::Review(WorkflowReviewEvent {
+            run_id: "new".into(),
+            phase: WorkflowReviewPhase::Cancelled,
+            reason: None,
+            report: None,
+        }),
+    );
+    assert_eq!(rig.ui().review_report.as_ref(), Some(&report));
+    assert!(rig.ui().review_run.is_none());
+}
+
+#[test]
+fn non_drift_root_revision_changes_disable_review_and_rewrite() {
+    use crate::workflow::{WorkflowReviewReport, WorkflowReviewTarget};
+    let mut rig = Rig::new("m26b-nondrift-revision");
+    let fid = rig.fid;
+    let fake = rig
+        .app
+        .backend
+        .as_any_mut()
+        .unwrap()
+        .downcast_mut::<FakeBackend>()
+        .unwrap();
+    let wf = fake.workflow_mut(fid).unwrap();
+    wf.set_file(WorkflowTarget::AgentsMd, "# Original root\n");
+    wf.set_file(WorkflowTarget::SavedConfigMd, "# Master\n");
+    rig.send(WorkflowMsg::OpenTarget(WorkflowTarget::AgentsMd));
+    rig.send(WorkflowMsg::OpenReview);
+    let revision = rig
+        .ui()
+        .status
+        .revisions
+        .iter()
+        .find(|r| r.target == WorkflowTarget::AgentsMd.to_core())
+        .unwrap()
+        .clone();
+    let report = WorkflowReviewReport {
+        target: WorkflowReviewTarget::File(revision.target),
+        expected_hashes: vec![revision],
+        draft_hash: None,
+        provider: "codex".into(),
+        model: "demo".into(),
+        time: String::new(),
+        markdown: "```workflow-rewrite\n# Proposed\n```".into(),
+    };
+    rig.app.workflow_ui.get_mut(&fid).unwrap().review_report = Some(report);
+    assert!(rig.ui().review_outbound_text().is_some());
+    assert!(rig.ui().suggested_rewrite().is_some());
+    let fake = rig
+        .app
+        .backend
+        .as_any_mut()
+        .unwrap()
+        .downcast_mut::<FakeBackend>()
+        .unwrap();
+    let wf = fake.workflow_mut(fid).unwrap();
+    wf.set_file(WorkflowTarget::AgentsMd, "# Changed root\n");
+    wf.set_file(WorkflowTarget::SavedConfigMd, "# Later master\n");
+    rig.app
+        .backend
+        .send(fid, crate::bridge::EngineCommand::WorkflowStatus);
+    rig.tick();
+    assert!(rig.ui().status.drift.is_empty());
+    assert!(rig.ui().review_outbound_text().is_none());
+    assert!(rig.ui().suggested_rewrite().is_none());
+    assert_eq!(rig.ui().raw_text, "# Original root\n");
+}
+
+#[test]
+fn unavailable_review_keeps_draft_and_exact_diff_without_launching() {
+    let mut rig = Rig::new("m26b-unavailable-review");
+    let fake = rig
+        .app
+        .backend
+        .as_any_mut()
+        .unwrap()
+        .downcast_mut::<FakeBackend>()
+        .unwrap();
+    fake.set_workflow_review_available(false);
+    fake.workflow_mut(rig.fid)
+        .unwrap()
+        .set_file(WorkflowTarget::SavedConfigMd, "# Master\n");
+    rig.send(WorkflowMsg::OpenScreen);
+    rig.send(WorkflowMsg::AddSection);
+    rig.send(WorkflowMsg::OpenReview);
+    let draft = doc_render(rig.ui().doc.as_ref().unwrap());
+    let outbound = rig.ui().review_outbound_text().unwrap();
+    let choice = rig
+        .app
+        .providers
+        .iter()
+        .find(|p| p.login == LoginState::LoggedIn && !p.models.is_empty())
+        .map(|p| (p.cfg.provider, p.models[0].clone()))
+        .expect("demo logged-in provider");
+    rig.send(WorkflowMsg::SelectReviewer(choice.0, choice.1.clone()));
+    rig.send(WorkflowMsg::StartReview);
+    assert!(rig.ui().review_run.is_none());
+    assert!(rig.ui().review_report.is_none());
+    assert_eq!(rig.ui().review_choice.as_ref(), Some(&choice));
+    assert_eq!(
+        rig.ui().review_outbound_text().as_deref(),
+        Some(outbound.as_str())
+    );
+    assert_eq!(doc_render(rig.ui().doc.as_ref().unwrap()), draft);
+    assert!(rig.ui().is_dirty());
+    // An unavailable response after submission has the same local safety properties.
+    use crate::workflow::{WorkflowNote, WorkflowReviewEvent, WorkflowReviewPhase};
+    rig.app.workflow_ui.get_mut(&rig.fid).unwrap().review_run = Some("unavailable".into());
+    rig.app.apply_workflow_note(
+        rig.fid,
+        WorkflowNote::Review(WorkflowReviewEvent {
+            run_id: "unavailable".into(),
+            phase: WorkflowReviewPhase::Unavailable,
+            reason: Some("Isolation unverified".into()),
+            report: None,
+        }),
+    );
+    assert!(rig.ui().review_run.is_none());
+    assert_eq!(rig.ui().review_choice.as_ref(), Some(&choice));
+    assert_eq!(
+        rig.ui().review_outbound_text().as_deref(),
+        Some(outbound.as_str())
+    );
+    assert_eq!(doc_render(rig.ui().doc.as_ref().unwrap()), draft);
+    let _ = screens::workflow::view(&rig.app);
+}
+
+#[test]
+fn saving_dirty_master_refreshes_drift_even_after_master_becomes_newer() {
+    use crate::workflow::WorkflowResolveAction;
+    let mut rig = Rig::new("m26b-save-refresh");
+    let fake = rig
+        .app
+        .backend
+        .as_any_mut()
+        .unwrap()
+        .downcast_mut::<FakeBackend>()
+        .unwrap();
+    let wf = fake.workflow_mut(rig.fid).unwrap();
+    wf.set_file(WorkflowTarget::SavedConfigMd, "# Master\n");
+    wf.set_file(WorkflowTarget::AgentsMd, "# New agents\n");
+    rig.send(WorkflowMsg::OpenScreen);
+    let original = rig.ui().status.drift[0].clone();
+    rig.send(WorkflowMsg::AddSection);
+    rig.send(WorkflowMsg::PreviewDrift(original.clone()));
+    rig.send(WorkflowMsg::ChooseDriftAction(
+        WorkflowResolveAction::UseNew,
+    ));
+    rig.send(WorkflowMsg::ConfirmDrift);
+    assert!(rig.ui().is_dirty());
+    assert!(rig.ui().drift_error.is_some());
+    rig.send(WorkflowMsg::SaveDraftForDrift);
+    assert!(rig.ui().save_review.is_some());
+    assert!(rig.ui().drift_resume.is_some());
+    rig.send(WorkflowMsg::ConfirmSave);
+    rig.tick();
+    rig.tick();
+    let preview = rig.ui().drift_preview.as_ref().expect("fresh comparison");
+    assert_ne!(preview.drift.master.hash, original.master.hash);
+    assert_eq!(preview.drift.root, original.root);
+    assert!(rig.ui().status.drift.is_empty());
+    assert!(rig.ui().drift_action.is_none());
+    assert!(!rig.ui().is_dirty());
+}
+
+#[test]
+fn incomplete_revision_coverage_disables_review_and_preserves_editor() {
+    use crate::workflow::{WorkflowReviewReport, WorkflowReviewTarget};
+    let mut rig = Rig::new("m26b-incomplete-revisions");
+    let fid = rig.fid;
+    let fake = rig
+        .app
+        .backend
+        .as_any_mut()
+        .unwrap()
+        .downcast_mut::<FakeBackend>()
+        .unwrap();
+    let wf = fake.workflow_mut(fid).unwrap();
+    wf.set_file(WorkflowTarget::SavedConfigMd, "# Master\n");
+    wf.set_file(WorkflowTarget::AgentsMd, "# New agents\n");
+    rig.send(WorkflowMsg::OpenScreen);
+    let drift = rig.ui().status.drift[0].clone();
+    rig.send(WorkflowMsg::PreviewDrift(drift.clone()));
+    rig.send(WorkflowMsg::OpenReview);
+    let target = WorkflowReviewTarget::Drift(drift.target);
+    rig.send(WorkflowMsg::SelectReviewTarget(target));
+    rig.send(WorkflowMsg::SelectRewriteDestination(
+        WorkflowTarget::SavedConfigMd,
+    ));
+    let report = WorkflowReviewReport {
+        target,
+        expected_hashes: vec![drift.master.clone(), drift.root.clone()],
+        draft_hash: None,
+        provider: "codex".into(),
+        model: "demo".into(),
+        time: String::new(),
+        markdown: "```workflow-rewrite\n# Proposed\n```".into(),
+    };
+    let ui = rig.app.workflow_ui.get_mut(&fid).unwrap();
+    ui.review_report = Some(report);
+    assert!(ui.review_outbound_text().is_some());
+    assert!(ui.suggested_rewrite().is_some());
+    ui.status.revisions.retain(|r| r.target != drift.target);
+    assert!(ui.review_outbound_text().is_none());
+    assert!(ui.suggested_rewrite().is_none());
+    ui.status.revisions.clear();
+    assert!(ui.review_outbound_text().is_none());
+    assert!(ui.suggested_rewrite().is_none());
+    assert_eq!(ui.raw_text, "# Master\n");
+    assert_eq!(doc_render(ui.doc.as_ref().unwrap()), "# Master\n");
 }

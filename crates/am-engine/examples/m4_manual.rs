@@ -100,7 +100,7 @@ fn main() {
         std::thread::sleep(Duration::from_millis(250));
     }
     println!("[restart idle after {:.1}s]", t1.elapsed().as_secs_f32());
-    h.send(EngineCommand::ChatPost { to: vec![id.clone()], attachments: vec![], in_reply_to: None, chosen: vec![],
+    h.send(EngineCommand::ChatPost { to: vec![id.clone()], attachments: vec![], in_reply_to: None, chosen: vec![], prd_id: None,
         text: "skills
 
 List the names of every skill available to you in this session (the Skill tool list). Also say what the skill zebra-ritual replies with, if you have it. Answer in one short chat message; no file edits.".into() });

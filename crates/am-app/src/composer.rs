@@ -15,6 +15,8 @@ pub fn off_reason(a: &crate::model::AgentInfo) -> Option<&'static str> {
     use crate::model::Health;
     if a.is_archived() {
         Some("is archived")
+    } else if a.is_handed_off() {
+        Some("was handed off")
     } else {
         match a.health {
             Health::NotLoggedIn => Some("was not started: the login check failed"),
@@ -148,6 +150,14 @@ pub enum ComposerMsg {
     ResendCancelled(String),
     /// Resume a queue paused after cancel from the composer notice (M23.7).
     ResumeQueue,
+    /// Toggle Normal vs PRD Development Mode in this composer (M25.2).
+    SetPrdMode(crate::prd::PromptInjectMode),
+    /// Pick target PRD in this composer (M25.2).
+    PickPrd(String),
+    /// Open PRD Editor (or List) in main window from this composer (M25.2 / M24b).
+    OpenPrd(Option<String>),
+    /// Open Create PRD modal in main window from this composer (M25.2 / M24b).
+    CreatePrd,
 }
 
 /// Where a composer sends (plan-m7 M7-F01): an agent's queue, the chat, or one thread.
@@ -258,6 +268,8 @@ impl ComposerOrigin {
 pub struct ComposerUi {
     /// Shown for an agent that has no draft yet.
     pub empty: Draft,
+    /// Empty PRD summary list used when a floor snapshot is unavailable.
+    pub empty_prds: crate::prd::PrdSummaryList,
     /// Kept while the app runs, per tab and agent; not saved across a restart (plan 3.10 "Draft").
     pub drafts: HashMap<(TabKey, String), Draft>,
     /// Window currently hovered by a file/folder drag (`None` = none, M24b).

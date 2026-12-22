@@ -138,6 +138,7 @@ impl Provider for Launchy {
             hooks: false,
             tokens: TokenSource::None,
             resume: false,
+            resume_by_id: false,
             login_check: self.login.is_some(),
             screen_detection: false,
             verified: false,
@@ -293,6 +294,7 @@ fn brief_passed_at_launch_is_proven_by_screen_and_makes_no_queue_item() {
         delivery: am_core::queue::Delivery::Idle,
         agent: "ann".into(),
         text: "echo AFTER_BRIEF".into(),
+        prd_id: None,
     });
     r.wait("typed", |r| {
         r.text("ann").matches("AFTER_BRIEF").count() >= 2
@@ -323,6 +325,7 @@ fn no_text_is_typed_while_the_screen_shows_a_permission_prompt() {
         delivery: am_core::queue::Delivery::Idle,
         agent: "ann".into(),
         text: "echo APPROVE?".into(),
+        prd_id: None,
     });
     r.wait("prompt appeared", |r| {
         r.text("ann").matches("APPROVE?").count() >= 2
@@ -333,6 +336,7 @@ fn no_text_is_typed_while_the_screen_shows_a_permission_prompt() {
         delivery: am_core::queue::Delivery::Idle,
         agent: "ann".into(),
         text: "echo HELD_BY_PROMPT".into(),
+        prd_id: None,
     });
     std::thread::sleep(Duration::from_millis(1500));
     assert!(
@@ -351,10 +355,10 @@ fn no_text_is_typed_while_the_screen_shows_a_permission_prompt() {
 }
 
 #[test]
-fn api_keys_are_stripped_from_the_child_unless_the_agent_opts_out() {
+fn inherited_api_keys_are_stripped_even_when_the_agent_allows_explicit_keys() {
     let p = project();
     // SAFETY: only this test in this binary reads the variable, and the child copies it at spawn.
-    unsafe { std::env::set_var("OPENAI_API_KEY", "SECRETVAL123") };
+    unsafe { std::env::set_var("AM_REVIEW_SENTINEL_API_KEY", "SECRETVAL123") };
     let mut r = Rig::open(&p, vec![], |_| {});
     r.create("Ann", "fake", false);
     r.create("Bob", "fake", true);
@@ -366,9 +370,9 @@ fn api_keys_are_stripped_from_the_child_unless_the_agent_opts_out() {
                 && r.state(id) == Some(AgentState::Idle)
         });
         let cmd = if cfg!(windows) {
-            "echo SHOW=%OPENAI_API_KEY%"
+            "echo SHOW=%AM_REVIEW_SENTINEL_API_KEY%"
         } else {
-            "echo SHOW=$OPENAI_API_KEY"
+            "echo SHOW=$AM_REVIEW_SENTINEL_API_KEY"
         };
         r.h.send(EngineCommand::QueueAdd {
             top: false,
@@ -376,6 +380,7 @@ fn api_keys_are_stripped_from_the_child_unless_the_agent_opts_out() {
             delivery: am_core::queue::Delivery::Idle,
             agent: id.into(),
             text: cmd.into(),
+            prd_id: None,
         });
     }
     r.wait("ann echoed", |r| {
@@ -389,10 +394,10 @@ fn api_keys_are_stripped_from_the_child_unless_the_agent_opts_out() {
         "key leaked to a default agent"
     );
     assert!(
-        r.text("bob").contains("SHOW=SECRETVAL123"),
-        "opt-out agent should keep it"
+        !r.text("bob").contains("SECRETVAL123"),
+        "opt-out agent must not inherit it"
     );
-    unsafe { std::env::remove_var("OPENAI_API_KEY") };
+    unsafe { std::env::remove_var("AM_REVIEW_SENTINEL_API_KEY") };
 }
 
 /// F15.6: run a "claude" agent against a fixture config; returns the fixture path and project.
@@ -837,6 +842,7 @@ fn session_defense_in_depth_strips_api_keys_from_spec_env_unless_provider_allows
         delivery: am_core::queue::Delivery::Idle,
         agent: "ann".into(),
         text: cmd.into(),
+        prd_id: None,
     });
     r.wait("ann echoed", |r| {
         r.text("ann").contains("ENV=m15-ok") && r.text("ann").matches("KEY=").count() >= 2
@@ -876,6 +882,7 @@ fn session_defense_in_depth_strips_api_keys_from_spec_env_unless_provider_allows
         delivery: am_core::queue::Delivery::Idle,
         agent: "bob".into(),
         text: cmd.into(),
+        prd_id: None,
     });
     r2.wait("bob echoed", |r| r.text("bob").contains("KEY=sneaky-key"));
     assert!(r2.text("bob").contains("KEY=sneaky-key"));

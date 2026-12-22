@@ -146,6 +146,9 @@ pub struct QueueItem {
     /// True when re-queued once after an unrequested interrupted turn (M23a L1, AMN-67).
     #[serde(default, skip_serializing_if = "is_false")]
     pub interrupt_retried: bool,
+    /// Optional PRD target for PRD Development Mode prompt injection (M25).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prd_id: Option<String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -202,6 +205,7 @@ impl QueueItem {
             delivery: Delivery::Idle,
             attachments: vec![],
             interrupt_retried: false,
+            prd_id: None,
         }
     }
     /// The app's own message that is typed at once (breaker steer and constrain).
@@ -1017,5 +1021,21 @@ mod tests {
         q.resume();
         assert!(!q.has_pause(PauseKind::Cancelled));
         assert_eq!(q.next_deliverable().unwrap().id, a);
+    }
+
+    #[test]
+    fn queue_item_prd_id_is_backward_compatible() {
+        let old_json = r#"{"id":"q-1","source":"user","kind":"prompt","text":"hi","state":"queued","added_at":"2026-12-20T00:00:00Z"}"#;
+        let old: QueueItem = serde_json::from_str(old_json).unwrap();
+        assert_eq!(old.prd_id, None);
+        let ser_old = serde_json::to_string(&old).unwrap();
+        assert!(!ser_old.contains("prd_id"));
+
+        let mut item = p("build feature");
+        item.prd_id = Some("PRD-3".into());
+        let ser_new = serde_json::to_string(&item).unwrap();
+        assert!(ser_new.contains("\"prd_id\":\"PRD-3\""));
+        let round: QueueItem = serde_json::from_str(&ser_new).unwrap();
+        assert_eq!(round.prd_id.as_deref(), Some("PRD-3"));
     }
 }

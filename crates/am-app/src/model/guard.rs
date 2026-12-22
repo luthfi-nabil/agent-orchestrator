@@ -334,6 +334,21 @@ pub struct OrchBanner {
     pub options: Vec<String>,
 }
 
+/// Guardrails mode when the orchestrator (`lead`) hits its usage limit (M23d).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LeadLimitFallback {
+    #[default]
+    OneClick,
+    Automatic,
+}
+
+/// Ordered backup `(provider, model)` candidate parsed from workflow docs (M23d).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupModelSpec {
+    pub provider: Provider,
+    pub model: String,
+}
+
 /// Guardrail state of one floor. The engine fills it from `usage.json`, `limits.json` and the
 /// breaker; until it does every figure is `None` and the screens say "n/a".
 #[derive(Debug, Clone, PartialEq)]
@@ -351,6 +366,9 @@ pub struct GuardData {
     pub rules: BreakerRules,
     pub trips: Vec<Trip>,
     pub banner: Option<OrchBanner>,
+    pub lead_limit_fallback: LeadLimitFallback,
+    pub lead_backup_models: Vec<BackupModelSpec>,
+    pub lead_fallback_status: Option<String>,
 }
 
 impl Default for GuardData {
@@ -368,6 +386,9 @@ impl Default for GuardData {
             rules: BreakerRules::default(),
             trips: vec![],
             banner: None,
+            lead_limit_fallback: LeadLimitFallback::OneClick,
+            lead_backup_models: vec![],
+            lead_fallback_status: None,
         }
     }
 }
@@ -419,6 +440,8 @@ pub enum GuardCmd {
     RefreshLimits(Provider),
     /// Answer the orchestrator banner's question with option `index`.
     BannerAnswer(usize),
+    /// M23d: set orchestrator limit fallback mode (`OneClick` or `Automatic`).
+    LeadLimitFallback(LeadLimitFallback),
 }
 
 /// The `fleet.json` file as last read: raw text and its age.

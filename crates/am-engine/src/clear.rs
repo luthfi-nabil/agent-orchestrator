@@ -16,7 +16,7 @@ impl Floor {
     /// the files, trims them and resets the context. An agent that is not running gets a fresh
     /// session at its next start instead (no reset can be typed).
     pub(crate) fn clear_agent(&mut self, id: &str) {
-        if self.teardowns.is_tearing_down(id) {
+        if self.teardowns.is_tearing_down(id) || self.stops.has_finalize_remove(id) {
             return;
         }
         let Some(rec) = self.registry.get(id).cloned() else {
@@ -27,6 +27,24 @@ impl Floor {
         }
         if self.rts.get(id).is_some_and(|r| r.clear_flow.is_some()) {
             return; // already clearing
+        }
+        if self.is_agent_sleeping(id) {
+            self.sleep.pending_clear.insert(id.to_owned());
+            if !self.try_wake_for_work(id, "clear", true) {
+                self.sleep.pending_clear.remove(id);
+                let why = self
+                    .sleep
+                    .wake_failed
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| "cannot wake sleeping agent".into());
+                self.emit_clear(id, ClearStage::Done, Some(&why));
+            }
+            return;
+        }
+        if self.stops.is_stopping(id) {
+            self.emit_clear(id, ClearStage::Done, Some("agent is stopping"));
+            return;
         }
         if self.is_question_waiting(id, None) {
             self.fault(
@@ -95,7 +113,7 @@ impl Floor {
 
     /// Move a pending clear along: reset once the summary turn is over, given up, or timed out.
     pub(crate) fn advance_clear(&mut self, id: &str) {
-        if self.teardowns.is_tearing_down(id) {
+        if self.teardowns.is_tearing_down(id) || self.stops.is_stopping(id) {
             return;
         }
         if self.rts.get(id).is_some_and(|r| r.clear_flow.is_some())
@@ -259,19 +277,22 @@ impl Floor {
                 self.emit_clear(id, ClearStage::Reset, Some(result));
             }
             None => {
-                self.stop_session(id);
-                self.forget_session(id);
                 self.scan_workflow(false);
                 let wf = self.workflow_path_for_agent(&rec);
-                self.start_session(
-                    id,
-                    Some(protocol::start_prompt(&self.layout, &rec, wf.as_deref())),
-                );
-                // Done follows when the restarted session's brief is in (M4-RR2).
-                if let Some(rt) = self.rts.get_mut(id) {
-                    rt.clear_brief_wait = 1;
-                }
+                let boot = Some(protocol::start_prompt(&self.layout, &rec, wf.as_deref()));
                 self.emit_clear(id, ClearStage::Reset, Some(result));
+                self.stop_session_async(
+                    id,
+                    crate::stop::AfterStop::StartSession {
+                        boot,
+                        forget_session: true,
+                        apply_lead_defaults: false,
+                        clear_breaker_and_budget: false,
+                        clear_session_missing: false,
+                        mark_clear_brief_wait: true,
+                        spawn_log_event: None,
+                    },
+                );
             }
         }
     }

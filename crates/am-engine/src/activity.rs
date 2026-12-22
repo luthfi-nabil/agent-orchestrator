@@ -43,7 +43,8 @@ pub(crate) fn tap_rule(kind: EventKind) -> Tap {
         | ChatPost | ChatAnswer | ChatClose | ChatRefused | Error | Recovery | MeetingStart
         | MeetingStop | MeetingTranscribed | MeetingNotes | MeetingCard | MeetingFailed
         | ModelDownload | VoiceInput | Remove | AssistStart | AssistStop | AssistSuggestion
-        | AssistStalled | AssistRefresh | LiveBehind | Cancel | Workflow => Tap::NotShown,
+        | AssistStalled | AssistRefresh | LiveBehind | Cancel | Workflow | Prd | Sleep
+        | Handoff => Tap::NotShown,
     }
 }
 
@@ -684,7 +685,7 @@ impl AgentAct {
                     self.finish_tool(w, tool, &t, Some(!*error), text, extra.duration_ms, false);
                 }
             }
-            Some(Telemetry::Stop) => self.close_turn(w, &t, "stop"),
+            Some(Telemetry::Stop { .. }) => self.close_turn(w, &t, "stop"),
             Some(Telemetry::Status { current_usage, .. }) => {
                 if let Some(cu) = current_usage {
                     let n = self.counter.observe(*cu);

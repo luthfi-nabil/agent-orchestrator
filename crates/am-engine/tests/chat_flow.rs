@@ -17,6 +17,7 @@ fn post(r: &Rig, to: &[&str], text: &str, reply: Option<&str>) {
         attachments: vec![],
         in_reply_to: reply.map(str::to_owned),
         chosen: vec![],
+        prd_id: None,
     });
 }
 
@@ -450,6 +451,7 @@ fn answering_a_card_question_from_the_thread_saves_it_on_the_card_and_adds_the_r
         attachments: vec![],
         in_reply_to: Some(q.id.clone()),
         chosen: vec![1],
+        prd_id: None,
     });
     r.wait("reply post", |r| store(r).len() == 2);
     let s = store(&r);
@@ -482,6 +484,7 @@ fn answering_a_card_question_from_the_thread_saves_it_on_the_card_and_adds_the_r
         attachments: vec![],
         in_reply_to: Some(q.id.clone()),
         chosen: vec![],
+        prd_id: None,
     });
     r.wait("refused", |r| {
         refusals(r).iter().any(|m| m.contains("already answered"))
@@ -579,6 +582,7 @@ fn a_user_post_with_a_file_keeps_one_copy_and_links_it_for_every_recipient() {
         attachments: vec![AttachmentRef::new(f.clone())],
         in_reply_to: None,
         chosen: vec![],
+        prd_id: None,
     });
     r.wait("post", |r| store(r).len() == 1);
     let s = store(&r);
@@ -614,6 +618,7 @@ fn a_refused_attachment_posts_and_delivers_nothing() {
         )],
         in_reply_to: None,
         chosen: vec![],
+        prd_id: None,
     });
     r.wait("refused", |r| !refusals(r).is_empty());
     assert!(store(&r).is_empty());

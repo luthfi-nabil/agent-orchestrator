@@ -86,6 +86,8 @@ pub struct PostRow {
     pub subject: String,
     pub body: String,
     pub work: Option<String>,
+    /// Optional PRD target when sent in PRD Development Mode (M25).
+    pub prd_id: Option<String>,
     pub attachments: Vec<AttRow>,
     pub deliveries: Vec<DeliveryRow>,
     pub replies: usize,
@@ -623,6 +625,7 @@ mod tests {
             subject: String::new(),
             body: format!("body of {id}"),
             work: None,
+            prd_id: None,
             attachments: vec![],
             deliveries: vec![],
             replies: 0,

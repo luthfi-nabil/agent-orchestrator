@@ -10,6 +10,8 @@ mod clear_dialog_tests;
 #[cfg(test)]
 mod edit_confirm_tests;
 #[cfg(test)]
+mod handoff_tests;
+#[cfg(test)]
 mod m24b_step1_tests;
 #[cfg(test)]
 mod moved_win_tests;
@@ -18,9 +20,13 @@ mod panel_tests;
 #[cfg(test)]
 mod popout_tests;
 #[cfg(test)]
+mod prd_tests;
+#[cfg(test)]
 mod providers_tests;
 #[cfg(test)]
 mod skip_tests;
+#[cfg(test)]
+mod sleep_tests;
 mod state;
 mod update;
 #[cfg(test)]
@@ -81,6 +87,7 @@ impl App {
         let providers = backend.providers();
         let trust_folders = backend.trust_folders();
         let queue_continue_on_failure = backend.queue_continue_on_failure();
+        let sleep_background_tabs_on_start = backend.sleep_background_tabs_on_start();
         let skip = backend.skip_settings();
         let ignore_limit = backend.ignore_limit_settings();
         let mode = Mode::Dark;
@@ -109,6 +116,7 @@ impl App {
             providers,
             trust_folders,
             queue_continue_on_failure,
+            sleep_background_tabs_on_start,
             prov_ui: ProvUi {
                 selected: Provider::ClaudeCode,
                 draft: None,
@@ -168,6 +176,7 @@ impl App {
             plan_ui: PlanUi::default(),
             mem_ui: MemUi::default(),
             workflow_ui: HashMap::new(),
+            prd_ui: HashMap::new(),
             modal: None,
             error: None,
             faults: Default::default(),
@@ -219,6 +228,7 @@ impl App {
             Ok("newagent") => tasks.push(Task::done(Message::NewAgent)),
             Ok("board") => tasks.push(Task::done(Message::Nav(Screen::Board))),
             Ok("plan") => tasks.push(Task::done(Message::Nav(Screen::Plan))),
+            Ok("prds") => tasks.push(Task::done(Message::Nav(Screen::Prds))),
             Ok("card") => tasks.push(Task::done(Message::BoardSelectOpen("APP-18".into()))),
             Ok("ask") => tasks.push(Task::done(Message::Nav(Screen::Ask))),
             Ok("eventlog") => tasks.push(Task::done(Message::Nav(Screen::EventLog))),
@@ -491,6 +501,9 @@ impl App {
         let Some(i) = self.tab_index(key) else {
             return Task::none();
         };
+        if let Some(id) = self.tabs[i].id {
+            self.prd_ui.remove(&id);
+        }
         let was_active = i == self.active;
         self.tabs.remove(i);
         let mut task = Task::none();
@@ -510,6 +523,8 @@ impl App {
                 self.active = next_i;
                 self.floor = self.tabs[next_i].snap.take();
                 self.restore_view(next_i);
+                self.guard_ui.sleep_custom = false;
+                self.guard_ui.sleep_custom_draft.clear();
                 if let Some(fid) = self.tabs[next_i].id {
                     self.backend.activate_floor(fid);
                 }
@@ -576,6 +591,8 @@ impl App {
         self.floor = self.tabs[i].snap.take();
         self.restore_view(i);
         self.tab_menu = None;
+        self.guard_ui.sleep_custom = false;
+        self.guard_ui.sleep_custom_draft.clear();
         if let Some(id) = self.tabs[i].id {
             self.backend.activate_floor(id);
         }
@@ -628,6 +645,8 @@ impl App {
         if !self.tabs.is_empty() {
             self.save_view();
         }
+        self.guard_ui.sleep_custom = false;
+        self.guard_ui.sleep_custom_draft.clear();
         let mut tab = Tab::new(key, path.clone());
         tab.id = Some(id);
         self.tabs.push(tab);
@@ -674,6 +693,7 @@ impl App {
             self.backend.close_floor(id);
             self.terms.retain(|(f, _), _| *f != id);
             self.restart_pending.retain(|(f, _)| *f != id);
+            self.prd_ui.remove(&id);
         }
         let path = self.tabs[i].path.clone();
         self.closed.retain(|c| *c != path);
@@ -815,6 +835,32 @@ impl App {
         if self.prov_ui.draft.is_none() {
             self.sync_prov_editors();
         }
+        if let Some(Modal::Form(form)) = &mut self.modal {
+            if form.editing.is_none()
+                && form.provider == Provider::Codex
+                && form.model == "gpt-5.1-codex"
+            {
+                if let Some(codex) = self
+                    .providers
+                    .iter()
+                    .find(|p| p.cfg.provider == Provider::Codex)
+                {
+                    if !codex.models.is_empty()
+                        && !codex
+                            .models
+                            .iter()
+                            .any(|m| m.eq_ignore_ascii_case("gpt-5.1-codex"))
+                    {
+                        let next = codex.cfg.default_model.trim();
+                        form.model = if !next.is_empty() {
+                            next.to_owned()
+                        } else {
+                            codex.models.first().cloned().unwrap_or_default()
+                        };
+                    }
+                }
+            }
+        }
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -877,6 +923,15 @@ impl App {
             | Message::RemoveGo
             | Message::Restart(..)
             | Message::StartFresh(..)
+            | Message::SleepAgent(..)
+            | Message::SleepConfirmGo
+            | Message::WakeAgent(..)
+            | Message::StartAllAgents
+            | Message::OpenHandoffLead
+            | Message::OpenHandoffWorker(..)
+            | Message::StartHandedOffAsk(..)
+            | Message::StartHandedOffConfirmGo
+            | Message::Handoff(..)
             | Message::Clear(..)
             | Message::ClearGo
             | Message::ClearClose
@@ -1051,6 +1106,13 @@ impl App {
                     );
                 }
                 if self.is_main_win(win) {
+                    if self.screen == Screen::Prds
+                        && self
+                            .prd_ui_active()
+                            .is_some_and(|ui| matches!(ui.stage, crate::prd::PrdStage::Editing))
+                    {
+                        return self.update_prd(crate::prd::PrdMsg::ImportImages(vec![p]));
+                    }
                     return self.update_composer(crate::composer::ComposerMsg::Dropped(p));
                 }
                 Task::none()
@@ -1088,7 +1150,14 @@ impl App {
             | Message::PopRestore(..)
             | Message::PopRestart(..)
             | Message::PopStartFresh(..)
-            | Message::PopQueuePauseToggle(..) => self.update_popout(message),
+            | Message::PopQueuePauseToggle(..)
+            | Message::PopWakeAgent(..)
+            | Message::PopSleepAgent(..)
+            | Message::PopOpenHandoffLead
+            | Message::PopOpenHandoffWorker(..)
+            | Message::PopStartHandedOffAsk(..)
+            | Message::PopOpenDetail(..)
+            | Message::PopOpenProviders => self.update_popout(message),
             Message::WindowFocus(on) => {
                 self.chat_ui.focused = on;
                 if !on {
@@ -1119,6 +1188,13 @@ impl App {
             | Message::BoardWho(..)
             | Message::BoardFilter(..)
             | Message::BoardShowDone
+            | Message::BoardPrdFilter(..)
+            | Message::BoardViewMode(..)
+            | Message::BoardToggleStrip
+            | Message::BoardToggleArchivedPrds
+            | Message::BoardTogglePrdGroup(..)
+            | Message::BoardPrd { .. }
+            | Message::NewCardOpenForPrd(..)
             | Message::BoardAssignee { .. }
             | Message::BoardPriority { .. }
             | Message::BoardTitle(..)
@@ -1131,6 +1207,7 @@ impl App {
             | Message::PrefixEdit(..)
             | Message::PrefixSave
             | Message::PlanSource(..)
+            | Message::PlanDevelopWithLead(..)
             | Message::AskOpen { .. }
             | Message::AskSearch(..)
             | Message::AskOption(..)
@@ -1147,6 +1224,10 @@ impl App {
             | Message::ProvReset
             | Message::TrustFolders(..)
             | Message::QueueContinueOnFailure(..)
+            | Message::SetAutoSleep(..)
+            | Message::AutoSleepDraft(..)
+            | Message::AutoSleepCommit
+            | Message::SetSleepBackgroundTabs(..)
             | Message::Prov(..)
             | Message::SkipToggle(..)
             | Message::SkipAll(..)
@@ -1201,6 +1282,7 @@ impl App {
                 self.update_shortcut(message)
             }
             Message::Workflow(m) => self.update_workflow(m),
+            Message::Prd(m) => self.update_prd(m),
         }
     }
 
@@ -1374,6 +1456,7 @@ impl App {
             NewCardMsg::Priority(p) => c.priority = p,
             NewCardMsg::Deps(s) => c.deps = s,
             NewCardMsg::Status(s) => c.status = s,
+            NewCardMsg::Prd(p) => c.prd = p,
             NewCardMsg::Submit => {
                 c.show_errors = true;
                 let c = (**c).clone();
@@ -1381,12 +1464,13 @@ impl App {
                     self.modal = None;
                     let assignee =
                         (c.assignee != screens::board::UNASSIGNED).then(|| c.assignee.clone());
-                    self.send(crate::cmd::board_create(
+                    self.send(crate::cmd::board_create_with_prd(
                         c.title.trim().to_string(),
                         c.status,
                         assignee,
                         Some(c.priority),
                         c.dep_keys(),
+                        c.prd,
                     ));
                 }
             }

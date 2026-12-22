@@ -25,18 +25,29 @@ pub const SAVE_AFTER_TICKS: u32 = 8;
 /// Duration of the accent highlight on a rejoined tab (State 6).
 pub const REJOIN_HIGHLIGHT_SECS: u64 = 2;
 
-/// Window-local modal inside a moved floor window (only close-folder dialogs).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Window-local modal inside a moved floor window (close-folder, sleep, and handoff dialogs).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MovedModal {
     CloseTab,
     CloseRecording,
+    SleepConfirm { agent: String, provider: String },
+    HandoffLead(Box<crate::handoff::LeadHandoffModal>),
+    HandoffWorker(Box<crate::handoff::WorkerHandoffModal>),
+    StartHandedOffConfirm(crate::handoff::HandedOffStartConfirm),
 }
 
 /// Target chosen from the floor window's "Open in main window ▸" menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenInMainTarget {
     Screen(Screen),
-    DetailTab { agent: String, tab: DetailTab },
+    DetailTab {
+        agent: String,
+        tab: DetailTab,
+    },
+    /// M25: Focus main on this floor and open `Screen::Prds` (or specific `PRD-N`).
+    Prd(Option<String>),
+    /// M25: Focus main on this floor, open `Screen::Prds`, and open Create PRD modal.
+    PrdCreate,
 }
 
 /// Messages originating inside a specific moved floor window.
@@ -51,6 +62,15 @@ pub enum FloorWinMsg {
     StartFresh(String),
     Restore(String),
     Restart(String),
+    SleepAgent(String),
+    SleepConfirmGo,
+    WakeAgent(String),
+    StartAllAgents,
+    OpenHandoffLead,
+    OpenHandoffWorker(String),
+    StartHandedOffAsk(String),
+    StartHandedOffConfirmGo,
+    Handoff(crate::handoff::HandoffMsg),
     QueuePauseToggle(String),
     PopOut(String),
     TermKey(Vec<u8>),

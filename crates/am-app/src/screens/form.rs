@@ -306,8 +306,21 @@ fn default_model(p: Provider, providers: &[ProviderInfo]) -> String {
     providers
         .iter()
         .find(|i| i.cfg.provider == p)
-        .map(|i| i.cfg.default_model.clone())
-        .filter(|m| !m.is_empty())
+        .and_then(|i| {
+            let d = i.cfg.default_model.trim();
+            let stale_codex = p == Provider::Codex
+                && d == "gpt-5.1-codex"
+                && !i.models.is_empty()
+                && !i
+                    .models
+                    .iter()
+                    .any(|m| m.eq_ignore_ascii_case("gpt-5.1-codex"));
+            if !d.is_empty() && !stale_codex {
+                Some(d.to_owned())
+            } else {
+                i.models.first().cloned()
+            }
+        })
         .or_else(|| p.default_models().into_iter().next())
         .unwrap_or_default()
 }
@@ -1025,5 +1038,51 @@ mod tests {
     fn missing_folder_is_refused() {
         let f = valid("Z:\\definitely\\not\\here");
         assert!(f.validate(&[]).iter().any(|(x, _)| *x == Field::Cwd));
+    }
+
+    #[test]
+    fn switching_to_codex_uses_resolved_default_or_top_live_model() {
+        let mut codex = ProviderInfo {
+            cfg: ProviderConfig::defaults(Provider::Codex),
+            version: Some("0.179.0".into()),
+            path: Some("codex".into()),
+            login: LoginState::LoggedIn,
+            login_detail: "ok".into(),
+            brief: BriefResult::NotRun,
+            adapter: AdapterLevel::DocsOnly,
+            agents: 0,
+            models: vec!["gpt-6.3-astra".into(), "gpt-6-luna".into()],
+            caps: Vec::new(),
+            brief_how: "positional prompt".into(),
+            login_running: false,
+            brief_running: None,
+            checked_at: "10:00".into(),
+            cancel_verified: true,
+            cancel_enabled: true,
+            resume_by_id: false,
+            models_refresh: Default::default(),
+        };
+        codex.cfg.default_model = "gpt-6-luna".into();
+        let mut f = FormState::new_agent(String::new(), &[codex.clone()]);
+        f.set_provider(Provider::Codex, &[codex.clone()]);
+        assert_eq!(f.model, "gpt-6-luna");
+
+        // Even if default_model is empty, prefers top live model over stale built-in.
+        codex.cfg.default_model.clear();
+        f.provider = Provider::ClaudeCode;
+        f.set_provider(Provider::Codex, &[codex.clone()]);
+        assert_eq!(f.model, "gpt-6.3-astra");
+
+        // Stale "gpt-5.1-codex" default is ignored when live models exclude it.
+        codex.cfg.default_model = "gpt-5.1-codex".into();
+        f.provider = Provider::ClaudeCode;
+        f.set_provider(Provider::Codex, &[codex.clone()]);
+        assert_eq!(f.model, "gpt-6.3-astra");
+
+        // If "gpt-5.1-codex" is in models, it is preserved.
+        codex.models.push("gpt-5.1-codex".into());
+        f.provider = Provider::ClaudeCode;
+        f.set_provider(Provider::Codex, &[codex]);
+        assert_eq!(f.model, "gpt-5.1-codex");
     }
 }

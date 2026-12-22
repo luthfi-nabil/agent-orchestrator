@@ -664,6 +664,7 @@ impl Floor {
             Some(target),
             json!({ "item": id, "source": "automation", "kind": "prompt" }),
         );
+        self.try_wake_for_work(target, "mission", false);
         Ok(id)
     }
 

@@ -278,3 +278,62 @@ fn app_question_card_is_blocked_with_one_open_ask() {
     let id2 = b.add_app_question("AMN", &mut next, "t", AppQuestion::default());
     assert_eq!(id2, "AMN-8");
 }
+
+#[test]
+fn card_prd_is_backward_compatible_normalizes_and_patches() {
+    // Pre-M25 tasks.json loads with prd: None and omits "prd" on serialize.
+    let mut b = Board::from_value(serde_json::json!({
+        "tasks": [
+            {"id": "AMN-1", "title": "legacy", "status": "todo"},
+            {"id": "AMN-2", "title": "lower", "status": "doing", "prd": " prd-02 "},
+            {"id": "AMN-3", "title": "blank", "status": "todo", "prd": "   "},
+            {"id": "AMN-4", "title": "custom", "status": "todo", "prd": "custom-tag"}
+        ]
+    }))
+    .unwrap();
+    assert_eq!(b.cards[0].prd, None);
+    let ser = b.to_value();
+    assert!(ser["tasks"][0].get("prd").is_none());
+
+    let mut next = 5;
+    let norm = b.normalize("AMN", &mut next, "2026-12-20T00:00:00Z");
+    assert_eq!(norm.prd_normalized, 2);
+    assert_eq!(b.cards[1].prd.as_deref(), Some("PRD-2"));
+    assert_eq!(b.cards[2].prd, None);
+    assert_eq!(b.cards[3].prd.as_deref(), Some("custom-tag"));
+
+    // Create with lowercase prd normalizes it.
+    let k = b
+        .create(
+            "AMN",
+            &mut next,
+            NewCard {
+                title: "new".into(),
+                prd: Some("prd-7".into()),
+                ..NewCard::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(b.card(&k).unwrap().prd.as_deref(), Some("PRD-7"));
+
+    // CardPatch sets, changes, and clears prd.
+    b.edit(
+        "AMN-1",
+        CardPatch {
+            prd: Some(Some("prd-1".into())),
+            ..CardPatch::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(b.card("AMN-1").unwrap().prd.as_deref(), Some("PRD-1"));
+
+    b.edit(
+        "AMN-1",
+        CardPatch {
+            prd: Some(None),
+            ..CardPatch::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(b.card("AMN-1").unwrap().prd, None);
+}

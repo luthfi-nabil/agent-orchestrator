@@ -25,6 +25,7 @@ impl App {
                 let open_log = s == Screen::EventLog;
                 let open_fleet = s == Screen::Fleet;
                 let open_workflow = s == Screen::Workflow;
+                let open_prds = s == Screen::Prds;
                 if s == Screen::Providers && self.screen != Screen::Providers {
                     self.prov_ui.skip_note = false;
                 }
@@ -39,6 +40,9 @@ impl App {
                 }
                 if open_workflow {
                     self.ensure_workflow_screen_loaded();
+                }
+                if open_prds {
+                    self.ensure_prd_screen_loaded();
                 }
             }
             Message::Escape => {
@@ -60,7 +64,9 @@ impl App {
                         }
                     }
                     self.modal = None;
-                } else if self.composer.close_history_popovers(self.tab_key()) {
+                } else if self.close_prd_popovers()
+                    || self.composer.close_history_popovers(self.tab_key())
+                {
                 } else if self.term_find.open {
                     self.term_find.open = false;
                 } else if self.drawer.is_some() {

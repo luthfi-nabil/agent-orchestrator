@@ -16,13 +16,21 @@ const W_AGE: Length = Length::Fixed(64.0);
 const W_STATE: Length = Length::Fixed(190.0);
 const W_ACT: Length = Length::Fixed(356.0);
 
-fn source_cell<'a>(t: &Tokens, it: &QueueItem) -> Element<'a, Message> {
+fn source_cell<'a>(
+    t: &Tokens,
+    prds: Option<&crate::prd::PrdSummaryList>,
+    it: &QueueItem,
+) -> Element<'a, Message> {
     let mut r = row![].spacing(SP_1).align_y(Alignment::Center);
     match it.source {
         QueueSource::User => {
             r = r.push(tag("you", t.accent));
             if it.steer {
                 r = r.push(tag("steer", t.steer));
+            }
+            if let Some(pid) = &it.prd_id {
+                let status = prds.and_then(|list| list.find(pid)).map(|p| p.status);
+                r = r.push(super::prd::prd_key_chip(t, pid, status));
             }
         }
         QueueSource::Agent => {
@@ -106,6 +114,7 @@ pub fn view<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
         .as_ref()
         .and_then(|f| f.queues.get(&a.id))
         .unwrap_or(&empty);
+    let prds = app.floor.as_ref().map(|f| &f.prds);
     let paused = q.pause.is_paused();
     let waiting = q.items.len();
     let id = a.id.clone();
@@ -223,7 +232,7 @@ pub fn view<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
             container(
                 row![
                     container(label("NOW", TS_XS, t.text_faint)).width(Length::Fixed(40.0)),
-                    source_cell(&t, n),
+                    source_cell(&t, prds, n),
                     label(ellipsize(&n.text, 90), TS_SM, t.text_muted),
                     grow(),
                     label(
@@ -307,7 +316,7 @@ pub fn view<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
         let line = t.border;
         let mut cells = row![
             container(label((idx + 1).to_string(), TS_SM, t.text_faint)).width(W_POS),
-            container(source_cell(&t, it)).width(W_SRC),
+            container(source_cell(&t, prds, it)).width(W_SRC),
         ]
         .spacing(SP_2)
         .align_y(Alignment::Center);
@@ -488,7 +497,7 @@ pub fn view<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
             history = history.push(
                 row![
                     container(label(mark, TS_SM, t.text_faint)).width(W_POS),
-                    container(source_cell(&t, h)).width(W_SRC),
+                    container(source_cell(&t, prds, h)).width(W_SRC),
                     container(label(ellipsize(&h.text, 100), TS_SM, t.text_muted))
                         .width(Length::Fill),
                     container(label(fmt_age(h.age_secs), TS_SM, t.text_faint)).width(W_AGE),

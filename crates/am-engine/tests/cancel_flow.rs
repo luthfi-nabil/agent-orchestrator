@@ -126,7 +126,9 @@ impl Provider for CancelFake {
                 session_id: Some("s1".into()),
             }),
             "prompt" => Some(Telemetry::Prompt { text: None }),
-            "stop" => Some(Telemetry::Stop),
+            "stop" => Some(Telemetry::Stop {
+                bg_work: am_core::sleep::BgWorkState::None,
+            }),
             _ => None,
         }
     }
@@ -223,6 +225,7 @@ fn cancel_turn_fast_idle_without_stop_hook_on_telemetry_provider() {
         attachments: vec![AttachmentRef::new(att_file.to_string_lossy().into_owned())],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("prompt active and delivered", |r| {
         r.state("ann") == Some(AgentState::Active)
@@ -478,6 +481,7 @@ fn cancel_turn_refusals_and_timeout_never_double_presses() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("agy active", |r| r.state("agy") == Some(AgentState::Active));
     *state.lock().unwrap() = ScreenState::PermissionPrompt;
@@ -501,6 +505,7 @@ fn cancel_turn_refusals_and_timeout_never_double_presses() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("hang forever delivering", |r| {
         r.state("agy") == Some(AgentState::Active)
@@ -560,6 +565,7 @@ fn cancel_pause_holds_mail_while_steer_and_resend_lift_it() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("active", |r| {
         r.state("ann") == Some(AgentState::Active) && !r.h.terminal("ann").unwrap().inject_pending()
@@ -631,6 +637,7 @@ fn cancel_pause_holds_mail_while_steer_and_resend_lift_it() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("active 2", |r| {
         r.state("ann") == Some(AgentState::Active) && !r.h.terminal("ann").unwrap().inject_pending()
@@ -654,6 +661,7 @@ fn cancel_pause_holds_mail_while_steer_and_resend_lift_it() {
         attachments: vec![],
         delivery: Delivery::Now,
         top: false,
+        prd_id: None,
     });
     r.wait("steer queued and delivered", |r| {
         !r.queue("ann")
@@ -733,6 +741,7 @@ process.stdin.on("data", (buf) => {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("prompt delivering", |r| {
         r.queue("ann").is_some_and(|q| {
@@ -775,6 +784,7 @@ process.stdin.on("data", (buf) => {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(
@@ -850,6 +860,7 @@ process.stdin.on("data", (buf) => {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("prompt delivering", |r| {
         r.queue("ann").is_some_and(|q| {
@@ -891,6 +902,7 @@ process.stdin.on("data", (buf) => {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("next prompt delivered cleanly", |r| {
         r.state("ann") == Some(AgentState::Active)
@@ -983,6 +995,7 @@ fn screen_provider_queued_turn_cancelled_records_start_and_interrupted_end() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("agy prompt delivered", |r| {
         r.state("agy") == Some(AgentState::Active)
@@ -1054,6 +1067,7 @@ fn screen_provider_queued_turn_ending_normally_records_one_start_and_stop_end() 
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("agy prompt delivered", |r| {
         r.state("agy") == Some(AgentState::Active)
@@ -1180,6 +1194,7 @@ fn telemetry_provider_queued_turn_unchanged_one_start_and_one_end() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("prompt delivering", |r| {
         r.queue("ann").is_some_and(|q| {
@@ -1351,6 +1366,9 @@ impl Provider for ClaudeNodeFake {
     fn clear_input_verified(&self) -> bool {
         self.inner.clear_input_verified()
     }
+    fn supports_session_resume(&self) -> bool {
+        self.inner.supports_session_resume()
+    }
 }
 
 fn setup_claude_node_rig(interrupt_idle_ms: u64) -> (PathBuf, PathBuf, PathBuf, Rig) {
@@ -1442,6 +1460,7 @@ fn start_turn_on_claude(r: &mut Rig, text: &str) {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("prompt delivering", |r| {
         r.queue("ann").is_some_and(|q| {
@@ -1508,6 +1527,7 @@ fn question_open_longer_than_interrupt_idle_holds_queue_and_delivers_once_when_a
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
 
     // Wait longer than interrupt_idle (800 ms): must stay Active and type ZERO bytes.
@@ -1586,6 +1606,7 @@ fn two_questions_open_one_answered_stays_held_until_both_answered() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
 
     // Answer only the first question.
@@ -1649,6 +1670,7 @@ fn question_dismissed_by_esc_without_hook_releases_hold_and_recovers() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     std::thread::sleep(Duration::from_millis(250));
     assert_eq!(r.state("ann"), Some(AgentState::Active));
@@ -1697,6 +1719,7 @@ fn cancel_steer_and_clear_are_refused_while_question_is_open() {
         attachments: vec![],
         delivery: Delivery::Now,
         top: false,
+        prd_id: None,
     });
     r.wait("steer refused", |r| {
         composer_events(r).iter().any(|e| {
@@ -1821,6 +1844,7 @@ fn permission_prompt_open_longer_than_interrupt_idle_holds_turn_and_queue() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
 
     // Wait longer than interrupt_idle (800 ms): must stay Active and type ZERO bytes.
@@ -1989,6 +2013,7 @@ fn amn82_submit_tab_after_seeing_question_must_not_type_into_dialog() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
 
     // Wait well past quiet (150ms) + interrupt_idle (500ms): must NOT type into Submit tab!
@@ -2043,6 +2068,7 @@ fn amn82_wrapped_footer_past_10x_interrupt_idle_must_not_type_into_dialog() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
 
     std::thread::sleep(Duration::from_millis(2700));
@@ -2108,6 +2134,7 @@ fn amn82_esc_without_hook_in_accept_edits_and_ask_mode_releases_hold() {
             attachments: vec![],
             delivery: Delivery::Idle,
             top: false,
+            prd_id: None,
         });
         std::thread::sleep(Duration::from_millis(250));
         assert_eq!(r.state("ann"), Some(AgentState::Active));
@@ -2158,6 +2185,7 @@ fn opencode_esc_esc_aborts_on_dialog_and_skips_second_esc_on_turn_end() {
             attachments: vec![],
             delivery: Delivery::Idle,
             top: false,
+            prd_id: None,
         });
         r.wait("oc active", |r| r.state("oc") == Some(AgentState::Active));
         r.wait("oc enter sent", |r| {
@@ -2209,6 +2237,7 @@ fn opencode_esc_esc_aborts_on_dialog_and_skips_second_esc_on_turn_end() {
             attachments: vec![],
             delivery: Delivery::Idle,
             top: false,
+            prd_id: None,
         });
         r.wait("agy active", |r| {
             r.state("agy") == Some(AgentState::Active)
@@ -2265,6 +2294,7 @@ fn opencode_esc_esc_aborts_on_dialog_and_skips_second_esc_on_turn_end() {
             attachments: vec![],
             delivery: Delivery::Idle,
             top: false,
+            prd_id: None,
         });
         r.wait("oc active", |r| r.state("oc") == Some(AgentState::Active));
         r.wait("oc enter sent", |r| {
@@ -2317,6 +2347,7 @@ fn mid_cancel_steer_never_sends_second_esc_on_interrupt_or_injects_on_join() {
             attachments: vec![],
             delivery: Delivery::Idle,
             top: false,
+            prd_id: None,
         });
         r.wait("cod active", |r| r.state("cod") == Some(AgentState::Active));
         r.wait("cod enter sent", |r| {
@@ -2340,6 +2371,7 @@ fn mid_cancel_steer_never_sends_second_esc_on_interrupt_or_injects_on_join() {
             attachments: vec![],
             delivery: Delivery::Now,
             top: false,
+            prd_id: None,
         });
         r.send_file(
             "lead",
@@ -2378,6 +2410,7 @@ fn mid_cancel_steer_never_sends_second_esc_on_interrupt_or_injects_on_join() {
             attachments: vec![],
             delivery: Delivery::Now,
             top: false,
+            prd_id: None,
         });
         r.send_file(
             "lead",
@@ -2418,6 +2451,7 @@ fn restart_agent_during_pending_cancel_clears_cancel_state() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("agy active", |r| r.state("agy") == Some(AgentState::Active));
     r.wait("agy enter sent", |r| {
@@ -2486,6 +2520,7 @@ fn mid_turn_restart_on_screen_provider_closes_turn_with_exit_and_records_next_tu
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("agy prompt delivered", |r| {
         r.state("agy") == Some(AgentState::Active)
@@ -2533,6 +2568,7 @@ fn mid_turn_restart_on_screen_provider_closes_turn_with_exit_and_records_next_tu
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("post-restart turn delivered", |r| {
         r.state("agy") == Some(AgentState::Active)
@@ -2604,6 +2640,7 @@ fn telemetry_stop_during_pending_cancel_records_interrupted_not_stop() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("delivering", |r| {
         r.state("ann") == Some(AgentState::Active) && !r.h.terminal("ann").unwrap().inject_pending()
@@ -2758,6 +2795,7 @@ fn resend_cancelled_restores_riding_notes_and_checks_queue_cap() {
                 attachments: vec![],
                 delivery: Delivery::Idle,
                 top: false,
+                prd_id: None,
             });
         }
         r.wait("queue full", |r| {
@@ -2845,6 +2883,7 @@ fn cancel_join_steer_with_carried_messages_marks_carried_cancelled_and_allows_re
         attachments: vec![],
         delivery: Delivery::Now,
         top: false,
+        prd_id: None,
     });
     r.wait("steer delivering", |r| {
         r.queue("ann").is_some_and(|q| {
@@ -2957,6 +2996,7 @@ fn recover_interrupted_after_join_steer_preserves_carried_source_and_retry_cap()
         attachments: vec![],
         delivery: Delivery::Now,
         top: false,
+        prd_id: None,
     });
     r.wait("steer 1 delivering", |r| {
         r.queue("ann").is_some_and(|q| {
@@ -2998,6 +3038,7 @@ fn recover_interrupted_after_join_steer_preserves_carried_source_and_retry_cap()
         attachments: vec![],
         delivery: Delivery::Now,
         top: false,
+        prd_id: None,
     });
     r.wait("steer 2 delivering", |r| {
         r.queue("ann").is_some_and(|q| {
@@ -3074,6 +3115,7 @@ process.stdin.on("data", (buf) => {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("prompt delivering", |r| {
         r.queue("ann").is_some_and(|q| {
@@ -3114,6 +3156,7 @@ process.stdin.on("data", (buf) => {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(r.state("ann"), Some(AgentState::Idle));

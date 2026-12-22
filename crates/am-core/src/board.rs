@@ -144,6 +144,9 @@ pub struct Card {
     pub deps: Vec<String>,
     #[serde(default, rename = "humanQA", skip_serializing_if = "Vec::is_empty")]
     pub human_qa: Vec<HumanQa>,
+    /// Optional parent PRD key (e.g. `"PRD-1"`), M25.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prd: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -313,6 +316,19 @@ impl Board {
                     out.stamped += 1;
                 }
             }
+            if let Some(raw_prd) = c.prd.clone() {
+                let normalized = if raw_prd.trim().is_empty() {
+                    None
+                } else if let Some(canon) = crate::prd::normalize_prd_id(&raw_prd) {
+                    Some(canon)
+                } else {
+                    Some(raw_prd.clone())
+                };
+                if normalized != c.prd {
+                    c.prd = normalized;
+                    out.prd_normalized += 1;
+                }
+            }
         }
         out
     }
@@ -472,6 +488,7 @@ impl Board {
             assignee: new.assignee.filter(|a| !a.trim().is_empty()),
             priority: new.priority.map(Value::from),
             deps: new.deps,
+            prd: new.prd.and_then(|p| crate::prd::normalize_prd_id(&p)),
             ..Card::default()
         });
         // Reuse `normalize` for the numbering so the rules live in one place.
@@ -514,6 +531,7 @@ impl Board {
                 recommended: qn.recommended,
                 ..HumanQa::default()
             }],
+            prd: None,
             extra: qn.extra,
         });
         id
@@ -547,6 +565,9 @@ impl Board {
         }
         if let Some(d) = patch.deps {
             c.deps = d;
+        }
+        if let Some(prd) = patch.prd {
+            c.prd = prd.and_then(|s| crate::prd::normalize_prd_id(&s));
         }
         Ok(())
     }
@@ -630,11 +651,16 @@ pub struct Normalized {
     pub rekeyed: Vec<(String, String)>,
     /// Questions that got an `askedAt`.
     pub stamped: usize,
+    /// Cards whose `prd` field was normalized or cleared (whitespace-only).
+    pub prd_normalized: usize,
 }
 
 impl Normalized {
     pub fn changed(&self) -> bool {
-        !self.assigned.is_empty() || !self.rekeyed.is_empty() || self.stamped > 0
+        !self.assigned.is_empty()
+            || !self.rekeyed.is_empty()
+            || self.stamped > 0
+            || self.prd_normalized > 0
     }
 }
 
@@ -661,6 +687,7 @@ pub struct NewCard {
     pub assignee: Option<String>,
     pub priority: Option<i64>,
     pub deps: Vec<String>,
+    pub prd: Option<String>,
 }
 
 /// A card the app makes by itself with one question for the user (approval of an automation, a
@@ -687,6 +714,7 @@ pub struct CardPatch {
     pub assignee: Option<Option<String>>,
     pub priority: Option<Option<i64>>,
     pub deps: Option<Vec<String>>,
+    pub prd: Option<Option<String>>,
 }
 
 /// File lock on `tasks.json.lock`: serialises app writers (several floors, several threads).

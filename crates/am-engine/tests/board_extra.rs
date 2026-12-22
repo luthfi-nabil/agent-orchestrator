@@ -144,6 +144,7 @@ fn cmd_create(title: &str) -> EngineCommand {
         assignee: None,
         priority: None,
         deps: vec![],
+        prd: None,
     }
 }
 
@@ -234,6 +235,7 @@ fn f4_1_board_edit_changes_fields_and_can_clear_them() {
             assignee: Some(Some("bob".into())),
             priority: Some(Some(1)),
             deps: Some(vec!["AMN-1".into()]),
+            prd: None,
         },
     });
     r.wait("edited", |r| {

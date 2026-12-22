@@ -268,6 +268,57 @@ pub const CODES: &[(&str, Severity, &str)] = &[
         E,
         "the workflow flag state could not be saved",
     ),
+    ("prd.index_read", E, "the PRD index could not be read"),
+    ("prd.index_save", E, "the PRD index could not be saved"),
+    ("prd.open", E, "the PRD file could not be opened"),
+    ("prd.save", E, "the PRD file could not be saved"),
+    ("prd.delete", E, "the PRD could not be deleted"),
+    (
+        "stop.exit_timeout",
+        W,
+        "an agent process did not exit within the stop timeout",
+    ),
+    (
+        "sleep.blocked",
+        E,
+        "an agent could not be put to sleep or woken",
+    ),
+    ("sleep.save", E, "the sleep state could not be saved"),
+    (
+        "sleep.wake_failed",
+        E,
+        "a sleeping agent could not be woken",
+    ),
+    (
+        "sleep.settings_save",
+        E,
+        "sleep settings could not be saved",
+    ),
+    (
+        "handoff.invalid_target",
+        E,
+        "the handoff target or model is not valid",
+    ),
+    (
+        "handoff.target_limited",
+        E,
+        "the target model has reached its usage limit",
+    ),
+    (
+        "handoff.refused",
+        E,
+        "the agent cannot be handed off",
+    ),
+    (
+        "handoff.failed",
+        E,
+        "the handoff could not be completed",
+    ),
+    (
+        "handoff.settings_save",
+        E,
+        "the handoff fallback setting could not be saved",
+    ),
 ];
 
 /// The severity of a code; `Error` for a code that is not in the table.

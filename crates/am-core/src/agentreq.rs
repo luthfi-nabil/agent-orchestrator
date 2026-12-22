@@ -16,16 +16,37 @@ pub enum AgentAction {
     Start,
     /// Create a new, permanent agent and start it.
     Create,
+    /// Hand off a worker's or temp's job to another existing or new agent (M23d, workers only).
+    Handoff,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRequest {
     pub action: AgentAction,
-    /// Target agent id or display name (clear, restart, start).
+    /// Target agent id or display name (clear, restart, start, handoff source).
     #[serde(default)]
     pub agent: Option<String>,
-    // The fields below are for `create`.
+    /// Existing target agent id or display name for `handoff` (M23d). Omit to create a new agent.
+    #[serde(default)]
+    pub to: Option<String>,
+    /// Optional handoff note (M23d).
+    #[serde(default)]
+    pub note: Option<String>,
+    /// Move eligible queue & inbox items during `handoff` (default true, M23d).
+    #[serde(default = "default_true")]
+    pub carry_queue: bool,
+    /// Reassign open cards & open `humanQA` during `handoff` (default true, M23d).
+    #[serde(default = "default_true")]
+    pub carry_cards: bool,
+    /// Ask alive/awake/unpaused source for a summary first during `handoff` (default false, M23d).
+    #[serde(default)]
+    pub summarize: bool,
+    // The fields below are for `create` (and new-target `handoff`).
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
@@ -66,6 +87,36 @@ impl AgentRequest {
                     None => return Err(Error::Invalid("`cwd` is required for create".into())),
                 }
             }
+            AgentAction::Handoff => {
+                if r.agent.as_deref().is_none_or(|a| a.trim().is_empty()) {
+                    return Err(Error::Invalid(
+                        "`agent` (source id or name) is required for handoff".into(),
+                    ));
+                }
+                let has_to = r.to.as_deref().is_some_and(|t| !t.trim().is_empty());
+                if !has_to {
+                    if r.name.as_deref().is_none_or(|n| n.trim().is_empty()) {
+                        return Err(Error::Invalid(
+                            "`to` (existing target) or `name` + `cwd` (new target) is required for handoff"
+                                .into(),
+                        ));
+                    }
+                    match &r.cwd {
+                        Some(c) if c.is_dir() => {}
+                        Some(c) => {
+                            return Err(Error::Invalid(format!(
+                                "`cwd` does not exist: {}",
+                                c.display()
+                            )))
+                        }
+                        None => {
+                            return Err(Error::Invalid(
+                                "`cwd` is required when creating a new handoff target".into(),
+                            ))
+                        }
+                    }
+                }
+            }
             _ => {
                 if r.agent.as_deref().is_none_or(|a| a.trim().is_empty()) {
                     return Err(Error::Invalid(
@@ -88,6 +139,11 @@ mod tests {
         assert_eq!(c.action, AgentAction::Clear);
         assert!(AgentRequest::parse(r#"{"action":"restart","agent":"Ann"}"#).is_ok());
         assert!(AgentRequest::parse(r#"{"action":"start","agent":"ann"}"#).is_ok());
+        let h = AgentRequest::parse(r#"{"action":"handoff","agent":"ann","to":"bob"}"#).unwrap();
+        assert_eq!(h.action, AgentAction::Handoff);
+        assert!(h.carry_queue);
+        assert!(h.carry_cards);
+        assert!(!h.summarize);
         let d = crate::testutil::tempdir();
         let j = format!(
             r#"{{"action":"create","name":"Bob","cwd":{}}}"#,
@@ -97,6 +153,14 @@ mod tests {
             AgentRequest::parse(&j).unwrap().name.as_deref(),
             Some("Bob")
         );
+        let hj = format!(
+            r#"{{"action":"handoff","agent":"ann","name":"Bob2","cwd":{},"carryQueue":false}}"#,
+            serde_json::to_string(&d).unwrap()
+        );
+        let hr = AgentRequest::parse(&hj).unwrap();
+        assert_eq!(hr.action, AgentAction::Handoff);
+        assert!(!hr.carry_queue);
+        assert!(hr.carry_cards);
     }
 
     #[test]
@@ -108,6 +172,8 @@ mod tests {
         assert!(
             AgentRequest::parse(r#"{"action":"create","cwd":"Z:/no/such","name":"x"}"#).is_err()
         );
+        assert!(AgentRequest::parse(r#"{"action":"handoff","to":"bob"}"#).is_err());
+        assert!(AgentRequest::parse(r#"{"action":"handoff","agent":"ann"}"#).is_err());
         assert!(AgentRequest::parse("{").is_err());
     }
 }

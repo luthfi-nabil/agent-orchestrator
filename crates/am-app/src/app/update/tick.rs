@@ -133,6 +133,15 @@ impl App {
                     EngineEvent::Workflow { floor, note } => {
                         self.apply_workflow_note(floor, note);
                     }
+                    EngineEvent::Prd { floor, note } => {
+                        self.apply_prd_note(floor, note);
+                    }
+                    EngineEvent::Sleep { floor, note } => {
+                        self.apply_sleep_note(floor, note);
+                    }
+                    EngineEvent::Handoff { floor, note } => {
+                        self.apply_handoff_note(floor, note);
+                    }
                     EngineEvent::Chat { floor, note } => {
                         tasks.push(self.apply_chat_note(floor, note));
                     }

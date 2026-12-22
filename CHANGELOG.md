@@ -1,6 +1,53 @@
 # Changelog
 
 All notable changes to **Agent Monitor** (desktop app) are documented in this file.
+## [0.2.1] - 2026-12-22
+
+Hotfix release. It adds the **Codex usage limits meter**, **Refresh models** in Providers, a **safer installer** that updates in place, several security and PRD fixes from review, and **Now open source under the MIT License**.
+
+> **Preview:** the PRD templates, duplicate PRD and reference images (M26a) are included. The workflow drift and AI review screens (M26b) are present, with the AI review providers disabled. M26b checks are still open.
+
+### Open Source
+- **Now open source under the MIT License**: The app, its crates and `web-app` are released under the MIT License (`LICENSE`).
+
+### Codex Usage Limits
+- **Live Codex meter**: The app reads Codex's 5-hour and weekly usage windows from `codex app-server` (account rate-limit read only: no model turn and no reset credit is used). The meter shows the windows and their reset times instead of `n/a`.
+- **Custom Codex commands**: A wrapper or a command that already names a subcommand gets only the usage-probe arguments.
+- **Session-log fallback**: If the live read fails or times out, the app uses the newest Codex session log. The reading keeps the time of its log line.
+- **Limits enforced for Codex**: A Codex agent is paused at 90% of a window and refused a new start, like the other providers. A window that has passed its reset time counts as reset.
+
+### Refresh Models in Providers
+- **Refresh models per provider**: Each provider has a **Refresh models** button. **Refresh all models** is in the Providers header. A running refresh shows "Refreshing…" and is disabled. The result line shows the count of new models, or the reason a refresh failed.
+- **Live lists**: Codex, OpenCode, OpenCode Go and Antigravity read their current model lists from their CLI. Gemini CLI has a verified list command. Claude Code uses its own model cache. Cursor and custom commands keep their built-in lists.
+- **Claude models**: The list reads Claude Code's local model cache (read only; the app never writes to `.claude.json`). Opus 5.6 and Sonnet 5.6 are added.
+- **Bad output ignored**: Banner text or a partial list from a CLI no longer replaces a good model list. A crashed refresh no longer leaves the row stuck, and an old result is dropped if the settings changed meanwhile.
+- **Safe defaults**: A default model you chose stays selected. If it is missing from the new list, it is marked "(not in latest list)". New models start with skip permissions on.
+- **Restart keeps the last list**: The last good list of each provider is saved per configured command and comes back after a restart, also offline, with custom commands and with no CLI cache. A failed check keeps it.
+
+### Installer: Update, Reinstall and Downgrade
+- **Update in place**: Installing a newer version over an older one reuses the same folder and Start menu group. It keeps the desktop-icon choice, closes a running `agent-monitor.exe` after asking, and replaces the app files.
+- **Old shipped files removed**: The installer uses a manifest of the docs it ships. It removes only the docs from the old version that the new version does not ship. Files you added or changed stay.
+- **User data is kept**: Floor data and settings are not changed by an update or reinstall (tested with a test identity).
+- **Same version**: The installer offers **Reinstall (repair)** or **Cancel**.
+- **Downgrade**: An older version is refused with a warning. Pass `/ALLOWDOWNGRADE` to allow it.
+- **Silent mode**: `/SILENT` and `/VERYSILENT` update without prompts. Use them for scripted updates.
+- **Version shown in Apps & Features**: The installed version is written as `DisplayVersion`, so the next update can read it.
+- **Wrong folder refused**: A `/DIR` that does not match the registered install folder, a stale registration and a folder that is a junction are refused before any file changes.
+- **Version order**: Pre-release versions compare by number (`beta.9` < `beta.10`).
+
+### Security and Error Text
+- **API-key variables removed for all providers**: Every inherited API-key variable is removed from the environment of every provider probe and agent, also when the allow-keys setting is on.
+- **Sanitized error text**: Error messages from a CLI or from Codex are reduced to short, cleaned categories before they show in the UI or are saved in `limits.json` and the event log.
+
+### PRD Fixes
+- **Duplicate PRD image links**: A duplicated PRD now points its images at its own assets folder. The title or text that repeats the source folder name is no longer changed. Deleting the source PRD no longer breaks the copy's images.
+- **Nested image links**: An image inside another link (for example a thumbnail inside a full-size link) now points at the copy's assets too.
+
+### Known Issues
+- When the installer refuses a wrong folder or a stale registration in interactive mode, it closes without a message; the reason is only in the setup log. A message box is planned.
+- Environment variables ending in `_TOKEN` are not yet removed from agent environments (only API-key variables are).
+- The real upgrade from an installed 0.2.0 to 0.2.1 was tested with a test identity, not on a real installed copy.
+
 ## [0.2.0] - 2026-12-20
 
 Major desktop release adding **Move Folder to Its Own Window**, **Multi-Agent Workflow Creator & Editor (`AGENTS.md` / `savedconfig.md`)**, **Realtime Meeting Assist with bundled Vulkan Whisper**, **Prompt Cancel & Composer/Terminal Ergonomics**, **Session Resume Recovery**, **Windows Inno Setup Installer**, and **Popup/Reliability Hardening**.

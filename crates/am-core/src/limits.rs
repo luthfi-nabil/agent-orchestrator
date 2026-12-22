@@ -250,12 +250,24 @@ impl LimitsFile {
             return Ok(Self::default());
         }
         let mut f: Self = read_json(path)?;
+        // A file written by an older build may hold a CLI's own text: show only a category (M4).
+        for rec in f.providers.values_mut() {
+            if let Some(e) = rec.error.take() {
+                rec.error = Some(sanitize_diag(&e));
+            }
+        }
         f.ensure_defaults();
         Ok(f)
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
-        atomic_write_json(path, self)
+        let mut sanitized = self.clone();
+        for rec in sanitized.providers.values_mut() {
+            if let Some(e) = rec.error.take() {
+                rec.error = Some(sanitize_diag(&e));
+            }
+        }
+        atomic_write_json(path, &sanitized)
     }
 
     pub fn ensure_defaults(&mut self) {
@@ -292,7 +304,8 @@ impl LimitsFile {
     }
 }
 
-/// Whether a provider has a subscription usage-limits meter (`claude`, `antigravity`, `opencode-go`).
+/// Whether a provider has a subscription usage-limits meter (`claude`, `antigravity`, `codex`,
+/// `opencode-go`).
 pub fn supports_usage_limits(provider: &str) -> bool {
     matches!(
         provider.trim().to_ascii_lowercase().as_str(),
@@ -300,6 +313,7 @@ pub fn supports_usage_limits(provider: &str) -> bool {
             | "claude-code"
             | "antigravity"
             | "agy"
+            | "codex"
             | "opencode-go"
             | "opencode_go"
             | "opencode go"
@@ -556,6 +570,166 @@ pub fn parse_opencode_go_usage_json(
     Ok(OpenCodeLimitsResult::Ok(ParsedUsage { plan, windows }))
 }
 
+/// Window name for a Codex window length in minutes: 300 is `5h`, 10080 is `weekly`, any other
+/// length is `<n>m`.
+fn codex_window_name(mins: i64) -> String {
+    match mins {
+        300 => "5h".to_owned(),
+        10080 => "weekly".to_owned(),
+        n => format!("{n}m"),
+    }
+}
+
+fn json_f64(v: Option<&Value>) -> Option<f64> {
+    v.and_then(|x| x.as_f64().or_else(|| x.as_i64().map(|i| i as f64)))
+}
+
+/// One Codex window object in either shape (app-server camelCase or rollout snake_case).
+fn codex_window(obj: &Value) -> Option<LimitWindowRecord> {
+    if !obj.is_object() {
+        return None;
+    }
+    let used = json_f64(obj.get("usedPercent").or_else(|| obj.get("used_percent")))?;
+    let mins = json_f64(
+        obj.get("windowDurationMins")
+            .or_else(|| obj.get("window_minutes")),
+    )?;
+    let resets_at = obj
+        .get("resetsAt")
+        .or_else(|| obj.get("resets_at"))
+        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+        .and_then(|secs| DateTime::from_timestamp(secs, 0))
+        .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    Some(LimitWindowRecord {
+        group: None,
+        window: codex_window_name(mins.round() as i64),
+        used_pct: used.round().clamp(0.0, 100.0) as u8,
+        resets_at,
+    })
+}
+
+/// Parse Codex rate limits: the app-server `account/rateLimits/read` `result` (camelCase, with
+/// `rateLimits` and `rateLimitsByLimitId.codex`), a bare `rateLimits` object, or a rollout
+/// `rate_limits` object (snake_case). An entry whose `limit_id` is not `codex` (such as `premium`)
+/// is ignored, as is a window without a length (null windows).
+pub fn parse_codex_rate_limits_json(v: &Value) -> std::result::Result<ParsedUsage, String> {
+    let mut node = v;
+    if let Some(r) = node.get("result") {
+        node = r;
+    }
+    if let Some(by_id) = node.get("rateLimitsByLimitId").and_then(|m| m.get("codex")) {
+        node = by_id;
+    } else if let Some(r) = node.get("rateLimits").or_else(|| node.get("rate_limits")) {
+        node = r;
+    }
+    let limit_id = node
+        .get("limitId")
+        .or_else(|| node.get("limit_id"))
+        .and_then(Value::as_str);
+    if limit_id.is_some_and(|id| id != "codex") {
+        return Err(format!(
+            "rate limits are for `{}`, not codex",
+            limit_id.unwrap_or_default()
+        ));
+    }
+    let windows: Vec<LimitWindowRecord> = ["primary", "secondary"]
+        .iter()
+        .filter_map(|k| node.get(*k).and_then(codex_window))
+        .collect();
+    if windows.is_empty() {
+        return Err("no usage windows found in codex rate limits".into());
+    }
+    let plan = node
+        .get("planType")
+        .or_else(|| node.get("plan_type"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    Ok(ParsedUsage { plan, windows })
+}
+
+/// Codex home: `$CODEX_HOME`, else `~/.codex`.
+pub fn codex_home() -> Option<PathBuf> {
+    if let Some(h) = std::env::var_os("CODEX_HOME").filter(|h| !h.is_empty()) {
+        return Some(PathBuf::from(h));
+    }
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(|h| PathBuf::from(h).join(".codex"))
+}
+
+/// How many of the newest rollout files `read_codex_session_limits` looks at.
+const CODEX_SESSION_FILES: usize = 8;
+
+fn collect_rollouts(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if depth < 4 {
+                collect_rollouts(&p, depth + 1, out);
+            }
+        } else if p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
+        {
+            out.push(p);
+        }
+    }
+}
+
+/// Newest `codex` rate-limit reading in the session logs under `<codex_home>/sessions`: the
+/// newest few rollout files (by modified time), newest line first. Returns the reading and the
+/// time of its line.
+pub fn read_codex_session_limits(codex_home: &Path) -> Option<(ParsedUsage, DateTime<Utc>)> {
+    let mut files = Vec::new();
+    collect_rollouts(&codex_home.join("sessions"), 0, &mut files);
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = files
+        .into_iter()
+        .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut best: Option<(ParsedUsage, DateTime<Utc>)> = None;
+    for (_, path) in files.into_iter().take(CODEX_SESSION_FILES) {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for line in text.lines().rev() {
+            if !line.contains("rate_limits") {
+                continue;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            let Some(rl) = v.get("payload").and_then(|p| p.get("rate_limits")) else {
+                continue;
+            };
+            let Some(at) = v
+                .get("timestamp")
+                .and_then(Value::as_str)
+                .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+                .map(|d| d.with_timezone(&Utc))
+            else {
+                continue;
+            };
+            let Ok(parsed) = parse_codex_rate_limits_json(rl) else {
+                continue;
+            };
+            if best.as_ref().is_none_or(|(_, t)| at > *t) {
+                best = Some((parsed, at));
+            }
+            // newest line of this file found; older files may still hold a newer timestamp only
+            // if clocks disagree, so keep scanning the other files but not this one
+            break;
+        }
+    }
+    best
+}
+
 /// Parse `agy -p "/usage" --output-format json` output (F8.4b, F8.4e).
 /// Rejects any response where `num_turns != 0` or `command.name != "usage"`.
 pub fn parse_agy_usage_json(raw: &str) -> std::result::Result<ParsedUsage, String> {
@@ -719,6 +893,299 @@ fn tz_offset_secs(tz: &str) -> Option<i32> {
         "America/Los_Angeles" | "America/Vancouver" => h(-8),
         "Australia/Sydney" => h(10),
         _ => None,
+    }
+}
+
+// ---- bounded diagnostics (review v0.2.1 M4) -----------------------------------------------------
+//
+// Text from a provider CLI (stderr, an RPC error, a parse error that quotes its input) may carry a
+// credential anywhere in it, so truncating it is no protection. Anything that is displayed or
+// saved (limits.json, the event log, the Providers screen) is first reduced to one of the fixed
+// categories below; the CLI's own words are never copied.
+
+/// The CLI says a sign-in is needed.
+pub const DIAG_NOT_SIGNED_IN: &str = "not signed in";
+/// The CLI did not answer in time.
+pub const DIAG_TIMED_OUT: &str = "timed out";
+/// The command is not installed or not on PATH.
+pub const DIAG_NOT_FOUND: &str = "command not found on PATH";
+/// The OS refused to run it.
+pub const DIAG_DENIED: &str = "permission denied";
+/// A connection problem.
+pub const DIAG_NETWORK: &str = "network error";
+/// The CLI answered, but not in a shape the app knows.
+pub const DIAG_BAD_OUTPUT: &str = "unrecognised output";
+/// The process could not be started (or not inside its job).
+pub const DIAG_START: &str = "could not start the command";
+/// The command line is not one a usage probe can run.
+pub const DIAG_UNSUPPORTED: &str = "command line not supported by the usage probe";
+/// Anything else.
+pub const DIAG_FAILED: &str = "command failed";
+
+/// True when `text` says a sign-in is required. Narrow on purpose: a bare "log in" or "sign in"
+/// also appears in unrelated errors ("could not write log in directory") and must not count
+/// (review S2).
+pub fn looks_signed_out(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    [
+        "not logged in",
+        "not signed in",
+        "please log in",
+        "please sign in",
+        "please login",
+        "login required",
+        "log in required",
+        "sign in required",
+        "sign-in required",
+        "must be logged in",
+        "must be signed in",
+        "unauthenticated",
+        "not authenticated",
+        "authentication required",
+        "authentication is required",
+    ]
+    .iter()
+    .any(|m| t.contains(m))
+}
+
+/// The fixed category for any diagnostic text. Never contains a word of the input, so it is safe
+/// to show and to save. Idempotent: a category maps to itself.
+pub fn diag_category(text: &str) -> &'static str {
+    let t = text.to_ascii_lowercase();
+    let has = |needles: &[&str]| needles.iter().any(|n| t.contains(n));
+    if t.contains("no applicable usage allowance") || t.contains("no opencode go allowance") {
+        "no applicable usage allowance"
+    } else if looks_signed_out(&t) {
+        DIAG_NOT_SIGNED_IN
+    } else if has(&["timed out", "timeout"]) {
+        DIAG_TIMED_OUT
+    } else if has(&[
+        "not found on path",
+        "was not found",
+        "command not found",
+        "is not recognized as an internal",
+        "no such file or directory",
+        "cannot find the file",
+        "cannot find the path",
+        "enoent",
+    ]) {
+        DIAG_NOT_FOUND
+    } else if has(&["permission denied", "access is denied", "eacces", "eperm"]) {
+        DIAG_DENIED
+    } else if has(&[
+        "network error",
+        "econnrefused",
+        "econnreset",
+        "enotfound",
+        "connection refused",
+        "connection reset",
+        "could not resolve",
+        "dns",
+        "certificate",
+        "unreachable",
+    ]) {
+        DIAG_NETWORK
+    } else if has(&[
+        "unrecognised output",
+        "invalid json",
+        "no usage windows",
+        "no usage buckets",
+        "expected value",
+        "rejected ",
+    ]) {
+        DIAG_BAD_OUTPUT
+    } else if has(&[
+        "could not start",
+        "cannot spawn",
+        "failed to spawn",
+        "job assignment",
+    ]) {
+        DIAG_START
+    } else if has(&["usage probe", "not supported by"]) {
+        DIAG_UNSUPPORTED
+    } else {
+        DIAG_FAILED
+    }
+}
+
+/// [`diag_category`] as an owned string.
+pub fn sanitize_diag(text: &str) -> String {
+    diag_category(text).to_owned()
+}
+
+/// An environment variable name that holds a credential (an API key, token, secret or password).
+pub fn is_secret_env_name(name: &str) -> bool {
+    let up = name.trim().to_ascii_uppercase();
+    [
+        "API_KEY",
+        "APIKEY",
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "CREDENTIAL",
+        "PRIVATE_KEY",
+    ]
+    .iter()
+    .any(|m| up.contains(m))
+}
+
+/// Text that may be shown (a login check's own success line): every value of a credential
+/// variable of this process, and anything shaped like a token or a `key=value` secret, is
+/// replaced by `[redacted]`, and the result is cut to `max` characters. For failures use
+/// [`sanitize_diag`] instead: a redactor cannot know every secret shape.
+pub fn redact_display(text: &str, max: usize) -> String {
+    let mut s = text.to_owned();
+    for (k, v) in std::env::vars() {
+        if v.len() >= 6 && is_secret_env_name(&k) {
+            s = s.replace(&v, "[redacted]");
+        }
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        if !word.is_empty() {
+            out.push_str(&redact_word(word));
+            word.clear();
+        }
+    };
+    for c in s.chars() {
+        if c.is_whitespace() {
+            flush(&mut word, &mut out);
+            out.push(c);
+        } else {
+            word.push(c);
+        }
+    }
+    flush(&mut word, &mut out);
+    let out = out.trim().to_owned();
+    if out.chars().count() > max {
+        let cut: String = out.chars().take(max).collect();
+        format!("{cut}…")
+    } else {
+        out
+    }
+}
+
+fn redact_word(word: &str) -> String {
+    let core = word.trim_matches(|c: char| "\"'`,;()[]{}<>".contains(c));
+    if core.is_empty() {
+        return word.to_owned();
+    }
+    if let Some((k, v)) = core.split_once('=') {
+        if !v.is_empty() && is_secret_env_name(k) {
+            return word.replace(v, "[redacted]");
+        }
+    }
+    let lower = core.to_ascii_lowercase();
+    let prefixed = [
+        "sk-",
+        "sk_",
+        "ghp_",
+        "gho_",
+        "ghs_",
+        "github_pat_",
+        "glpat-",
+        "xox",
+        "aiza",
+        "ya29.",
+        "eyj",
+        "pk-",
+        "rk-",
+    ]
+    .iter()
+    .any(|p| lower.starts_with(p) && core.len() > p.len() + 3);
+    let blob = core.len() >= 20
+        && core
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-+=".contains(c))
+        && core.chars().any(|c| c.is_ascii_digit())
+        && core.chars().any(|c| c.is_ascii_alphabetic());
+    if prefixed || blob {
+        word.replace(core, "[redacted]")
+    } else {
+        word.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod diag_tests {
+    use super::*;
+
+    #[test]
+    fn every_category_maps_to_itself() {
+        for c in [
+            DIAG_NOT_SIGNED_IN,
+            DIAG_TIMED_OUT,
+            DIAG_NOT_FOUND,
+            DIAG_DENIED,
+            DIAG_NETWORK,
+            DIAG_BAD_OUTPUT,
+            DIAG_START,
+            DIAG_UNSUPPORTED,
+            DIAG_FAILED,
+        ] {
+            assert_eq!(diag_category(c), c);
+        }
+    }
+
+    #[test]
+    fn a_category_never_carries_a_word_of_the_input() {
+        let secret = "sk-live-SENTINEL-0123456789abcdef";
+        for text in [
+            format!("401 Unauthorized: bad key {secret}"),
+            format!("{secret} could not write log in directory"),
+            format!("timed out waiting for {secret}"),
+            format!("ECONNREFUSED while sending Authorization: Bearer {secret}"),
+            format!("invalid JSON near {secret}"),
+            secret.to_owned(),
+        ] {
+            let c = sanitize_diag(&text);
+            assert!(!c.contains("SENTINEL") && !c.contains("sk-"), "{c}");
+            assert!(c.chars().count() < 60, "{c}");
+        }
+    }
+
+    #[test]
+    fn only_a_required_login_counts_as_signed_out() {
+        assert!(looks_signed_out("Error: please sign in"));
+        assert!(looks_signed_out("codex account authentication required"));
+        assert!(!looks_signed_out("could not write log in directory"));
+        assert!(!looks_signed_out("cannot sign in the manifest"));
+        assert_eq!(
+            diag_category("could not write log in directory"),
+            DIAG_FAILED
+        );
+    }
+
+    #[test]
+    fn display_text_loses_tokens_and_secret_values() {
+        let t = redact_display(
+            "Logged in as ann token=abcd1234efgh5678 key sk-ant-api03-ABCDEFGHIJ0123456789 ok",
+            200,
+        );
+        assert!(t.contains("Logged in as ann"), "{t}");
+        assert!(!t.contains("abcd1234") && !t.contains("ABCDEFGHIJ"), "{t}");
+        assert!(redact_display(&"x".repeat(500), 40).chars().count() <= 41);
+    }
+
+    #[test]
+    fn a_saved_error_is_reduced_to_a_category_on_load() {
+        let dir = std::env::temp_dir().join(format!("am-diag-load-{}", std::process::id()));
+        // harmless: cleanup of a folder of ours
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("limits.json");
+        let mut f = LimitsFile::default();
+        f.get_or_default("codex").error = Some("boom sk-live-SENTINEL-0123456789abcdef".into());
+        f.save(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("SENTINEL"));
+        atomic_write_json(&path, &f).unwrap(); // simulate an older build
+        let g = LimitsFile::load(&path).unwrap();
+        let e = g.providers["codex"].error.clone().unwrap();
+        assert_eq!(e, DIAG_FAILED);
+        // harmless: cleanup of a folder of ours
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -945,5 +1412,92 @@ mod tests {
         );
         assert!(parse_opencode_go_usage_json("not json").is_err());
         assert!(parse_opencode_go_usage_json("{}").is_err());
+    }
+
+    #[test]
+    fn codex_app_server_shape_parses_both_windows() {
+        let v: Value = serde_json::from_str(r#"{"id":2,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1797897831},"secondary":{"usedPercent":31,"windowDurationMins":10080,"resetsAt":1798464951},"planType":"plus","rateLimitReachedType":"rate_limit_reached"},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1797897831},"secondary":{"usedPercent":31,"windowDurationMins":10080,"resetsAt":1798464951},"planType":"plus"}},"rateLimitResetCredits":[{"id":"c1"}]}}"#).unwrap();
+        let p = parse_codex_rate_limits_json(&v).unwrap();
+        assert_eq!(p.plan.as_deref(), Some("plus"));
+        assert_eq!(p.windows.len(), 2);
+        assert_eq!(p.windows[0].window, "5h");
+        assert_eq!(p.windows[0].used_pct, 100);
+        assert_eq!(
+            p.windows[0].resets_at.as_deref(),
+            Some("2026-12-22T00:03:51Z")
+        );
+        assert_eq!(p.windows[1].window, "weekly");
+        assert_eq!(p.windows[1].used_pct, 31);
+    }
+
+    #[test]
+    fn codex_rollout_shape_parses_and_ignores_other_limit_ids() {
+        let v: Value = serde_json::from_str(r#"{"limit_id":"codex","primary":{"used_percent":42.4,"window_minutes":300,"resets_at":1797897831},"secondary":{"used_percent":7,"window_minutes":10080,"resets_at":1798464951},"plan_type":"pro"}"#).unwrap();
+        let p = parse_codex_rate_limits_json(&v).unwrap();
+        assert_eq!(p.windows[0].used_pct, 42);
+        assert_eq!(p.plan.as_deref(), Some("pro"));
+        let premium: Value =
+            serde_json::from_str(r#"{"limit_id":"premium","primary":null,"secondary":null}"#)
+                .unwrap();
+        assert!(parse_codex_rate_limits_json(&premium).is_err());
+        let nulls: Value =
+            serde_json::from_str(r#"{"limit_id":"codex","primary":null,"secondary":null}"#)
+                .unwrap();
+        assert!(parse_codex_rate_limits_json(&nulls).is_err());
+    }
+
+    #[test]
+    fn codex_unknown_window_length_and_clamp() {
+        let v: Value = serde_json::from_str(r#"{"primary":{"usedPercent":140,"windowDurationMins":60,"resetsAt":1797897831},"secondary":{"usedPercent":-3,"windowDurationMins":43200}}"#).unwrap();
+        let p = parse_codex_rate_limits_json(&v).unwrap();
+        assert_eq!(p.windows[0].window, "60m");
+        assert_eq!(p.windows[0].used_pct, 100);
+        assert_eq!(p.windows[1].window, "43200m");
+        assert_eq!(p.windows[1].used_pct, 0);
+        assert_eq!(p.windows[1].resets_at, None);
+    }
+
+    #[test]
+    fn codex_is_a_supported_provider() {
+        assert!(supports_usage_limits("codex"));
+        assert_eq!(
+            ProviderLimitRecord::for_provider("codex").status,
+            LimitStatus::NoReading
+        );
+    }
+
+    #[test]
+    fn codex_session_fallback_picks_newest_codex_reading_across_files() {
+        let dir = std::env::temp_dir().join(format!("am-codex-sess-{}", std::process::id()));
+        // harmless: cleanup of a folder of ours
+        let _ = std::fs::remove_dir_all(&dir);
+        let day = dir.join("sessions").join("2026").join("12").join("21");
+        std::fs::create_dir_all(&day).unwrap();
+        let line = |ts: &str, id: &str, pct: u32| {
+            format!(
+                r#"{{"timestamp":"{ts}","type":"event_msg","payload":{{"type":"token_count","rate_limits":{{"limit_id":"{id}","primary":{{"used_percent":{pct},"window_minutes":300,"resets_at":1797897831}},"secondary":{{"used_percent":3,"window_minutes":10080,"resets_at":1798464951}}}}}}}}"#
+            )
+        };
+        let old = format!(
+            "{}\n{}\n",
+            line("2026-12-21T10:00:00Z", "codex", 10),
+            line("2026-12-21T10:05:00Z", "codex", 20)
+        );
+        let new = format!(
+            "{}\n{}\n",
+            line("2026-12-21T19:00:00Z", "codex", 88),
+            line("2026-12-21T19:30:00Z", "premium", 1)
+        );
+        std::fs::write(day.join("rollout-a.jsonl"), old).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        std::fs::write(day.join("rollout-b.jsonl"), new).unwrap();
+        let (p, at) = read_codex_session_limits(&dir).unwrap();
+        assert_eq!(p.windows[0].used_pct, 88);
+        assert_eq!(
+            at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "2026-12-21T19:00:00Z"
+        );
+        assert!(read_codex_session_limits(&dir.join("missing")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

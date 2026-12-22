@@ -33,6 +33,9 @@ pub struct DemoWorkflow {
     pub read_only_reason: Option<String>,
     pub refused: HashMap<WorkflowTarget, String>,
     seq: u64,
+    drift_dismissed: HashMap<WorkflowTarget, String>,
+    review_report: Option<crate::workflow::WorkflowReviewReport>,
+    master_changed: bool,
 }
 
 fn demo_hash(bytes: &[u8]) -> String {
@@ -57,6 +60,9 @@ impl DemoWorkflow {
             read_only_reason: None,
             refused: HashMap::new(),
             seq: 1,
+            drift_dismissed: HashMap::new(),
+            review_report: None,
+            master_changed: false,
         }
     }
 
@@ -86,10 +92,23 @@ impl DemoWorkflow {
             self.gemini_md = Some(text.clone());
         }
         let hash = demo_hash(text.as_bytes());
+        if target == WorkflowTarget::SavedConfigMd
+            && self.files.get(&target).is_some_and(|f| f.hash != hash)
+        {
+            self.master_changed = true;
+        }
+        if self
+            .drift_dismissed
+            .get(&target)
+            .is_some_and(|old| old != &hash)
+        {
+            self.drift_dismissed.remove(&target);
+        }
         let name = target.default_name().to_owned();
         let path = self.path_for(target);
         self.seq += 1;
-        let modified_iso = Some(format!("2026-12-19T14:{:02}:00Z", self.seq % 60));
+        let modified_iso = chrono::DateTime::from_timestamp(1_797_689_600 + self.seq as i64, 0)
+            .map(|t| t.to_rfc3339());
         self.files.insert(
             target,
             FakeFile {
@@ -132,6 +151,45 @@ impl DemoWorkflow {
                 self.set_file(t, src_text.clone());
             }
         }
+    }
+
+    fn revision(&self, target: WorkflowTarget) -> crate::workflow::WorkflowRevision {
+        let file = self.files.get(&target);
+        crate::workflow::WorkflowRevision {
+            target: target.to_core(),
+            hash: file.map(|f| f.hash.clone()),
+            modified: file
+                .and_then(|f| f.modified_iso.as_deref())
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(std::time::SystemTime::from),
+        }
+    }
+
+    fn drifts(&self) -> Vec<crate::workflow::WorkflowDrift> {
+        let master = self.revision(WorkflowTarget::SavedConfigMd);
+        let Some(master_hash) = &master.hash else {
+            return vec![];
+        };
+        [
+            WorkflowTarget::AgentsMd,
+            WorkflowTarget::ClaudeMd,
+            WorkflowTarget::DotClaudeMd,
+        ]
+        .into_iter()
+        .filter_map(|target| {
+            let root = self.revision(target);
+            let hash = root.hash.as_ref()?;
+            (root.modified > master.modified
+                && hash != master_hash
+                && self.drift_dismissed.get(&target) != Some(hash))
+            .then(|| crate::workflow::WorkflowDrift {
+                target: target.to_core(),
+                name: target.default_name().into(),
+                master: master.clone(),
+                root,
+            })
+        })
+        .collect()
     }
 
     pub fn status(&self, agents: &[&AgentInfo]) -> WorkflowStatus {
@@ -244,6 +302,7 @@ impl DemoWorkflow {
         WorkflowStatus {
             summary: WorkflowSummary {
                 flagged: !has_any_file && !self.dismissed,
+                drift_count: self.drifts().len(),
                 dismissed: self.dismissed,
                 has_any_file,
                 primary_target,
@@ -253,6 +312,22 @@ impl DemoWorkflow {
                 reach,
             },
             files,
+            drift: self.drifts(),
+            revisions: [
+                WorkflowTarget::SavedConfigMd,
+                WorkflowTarget::AgentsMd,
+                WorkflowTarget::ClaudeMd,
+                WorkflowTarget::DotClaudeMd,
+            ]
+            .into_iter()
+            .filter(|target| !self.refused.contains_key(target))
+            .map(|target| self.revision(target))
+            .collect(),
+            master_revision: self
+                .files
+                .contains_key(&WorkflowTarget::SavedConfigMd)
+                .then(|| self.revision(WorkflowTarget::SavedConfigMd)),
+            master_changed: self.master_changed,
             has_gemini_agent,
             gemini_import_verified: core::GEMINI_IMPORT_VERIFIED,
         }
@@ -354,6 +429,223 @@ impl DemoWorkflow {
             .count();
 
         match cmd {
+            EngineCommand::WorkflowDriftPreview { target, revision } => {
+                let target = WorkflowTarget::from_core(*target);
+                let result = (|| {
+                    if ![
+                        WorkflowTarget::AgentsMd,
+                        WorkflowTarget::ClaudeMd,
+                        WorkflowTarget::DotClaudeMd,
+                    ]
+                    .contains(&target)
+                        || self.revision(target) != *revision
+                    {
+                        return Err("Workflow revision changed".to_owned());
+                    }
+                    let master_text = self
+                        .text_for(WorkflowTarget::SavedConfigMd)
+                        .ok_or("Master missing")?
+                        .to_owned();
+                    let root_text = self.text_for(target).ok_or("Root missing")?.to_owned();
+                    let drift = crate::workflow::WorkflowDrift {
+                        target: target.to_core(),
+                        name: target.default_name().into(),
+                        master: self.revision(WorkflowTarget::SavedConfigMd),
+                        root: revision.clone(),
+                    };
+                    let hunks = core::diff_hunks(&master_text, &root_text, 3);
+                    let expected = [
+                        WorkflowTarget::SavedConfigMd,
+                        WorkflowTarget::AgentsMd,
+                        WorkflowTarget::ClaudeMd,
+                        WorkflowTarget::DotClaudeMd,
+                    ]
+                    .into_iter()
+                    .map(|t| self.revision(t))
+                    .filter(|r| r.hash.is_some())
+                    .collect();
+                    Ok(crate::workflow::WorkflowDriftPreview {
+                        drift,
+                        master_text,
+                        root_text,
+                        hunks,
+                        expected,
+                        running_agents,
+                    })
+                })();
+                Some((
+                    vec![EngineEvent::Workflow {
+                        floor: fid,
+                        note: WorkflowNote::DriftPreview(result),
+                    }],
+                    false,
+                    0,
+                ))
+            }
+            EngineCommand::WorkflowResolve(req) => {
+                use crate::workflow::{WorkflowResolveAction as Action, WorkflowResolved};
+                let source = WorkflowTarget::from_core(req.source);
+                let stale = req
+                    .expected
+                    .iter()
+                    .any(|r| self.revision(WorkflowTarget::from_core(r.target)) != *r);
+                let error = if stale {
+                    Some("Workflow revision changed".to_owned())
+                } else {
+                    None
+                };
+                let mut outcomes = Vec::new();
+                if !stale {
+                    let destinations = if req.action == Action::UseNew {
+                        std::iter::once(WorkflowTarget::SavedConfigMd)
+                            .chain(
+                                req.destinations
+                                    .iter()
+                                    .copied()
+                                    .map(WorkflowTarget::from_core),
+                            )
+                            .collect::<Vec<_>>()
+                    } else {
+                        req.destinations
+                            .iter()
+                            .copied()
+                            .map(WorkflowTarget::from_core)
+                            .collect()
+                    };
+                    let text = self
+                        .text_for(if req.action == Action::UseNew {
+                            source
+                        } else {
+                            WorkflowTarget::SavedConfigMd
+                        })
+                        .map(str::to_owned);
+                    for target in destinations {
+                        if req.action == Action::Dismiss {
+                            if let Some(hash) = self.revision(target).hash {
+                                self.drift_dismissed.insert(target, hash);
+                            }
+                        } else if let Some(text) = &text {
+                            self.set_file(target, text.clone());
+                        }
+                        outcomes.push(am_engine::WorkflowResolutionOutcome {
+                            target: target.to_core(),
+                            error: None,
+                        });
+                    }
+                }
+                let master = self.revision(WorkflowTarget::SavedConfigMd);
+                let remaining = [
+                    WorkflowTarget::AgentsMd,
+                    WorkflowTarget::ClaudeMd,
+                    WorkflowTarget::DotClaudeMd,
+                ]
+                .into_iter()
+                .filter_map(|t| {
+                    let root = self.revision(t);
+                    (root.hash.is_some() && root.hash != master.hash).then(|| {
+                        crate::workflow::WorkflowDrift {
+                            target: t.to_core(),
+                            name: t.default_name().into(),
+                            master: master.clone(),
+                            root,
+                        }
+                    })
+                })
+                .collect();
+                let result = WorkflowResolved {
+                    outcomes,
+                    remaining,
+                    error,
+                };
+                Some((
+                    vec![
+                        EngineEvent::Workflow {
+                            floor: fid,
+                            note: WorkflowNote::Resolved(result),
+                        },
+                        EngineEvent::Workflow {
+                            floor: fid,
+                            note: WorkflowNote::Status(self.status(agents)),
+                        },
+                    ],
+                    true,
+                    0,
+                ))
+            }
+            EngineCommand::WorkflowReviewStart {
+                request,
+                target,
+                expected_hashes,
+                draft,
+                provider,
+                model,
+            } => {
+                use crate::workflow::{
+                    WorkflowReviewEvent, WorkflowReviewPhase, WorkflowReviewReport,
+                };
+                let stale = expected_hashes
+                    .iter()
+                    .any(|r| self.revision(WorkflowTarget::from_core(r.target)).hash != r.hash);
+                let report = (!stale).then(|| WorkflowReviewReport { target: *target, expected_hashes: expected_hashes.clone(), draft_hash: draft.as_ref().map(|d| am_core::prd_template::sha(d.text.as_bytes())), provider: provider.clone(), model: model.clone(), time: chrono::Utc::now().to_rfc3339(), markdown: "## Issues\nDemo review: consolidate overlapping rules.\n\n```workflow-rewrite\n# Workflow\n\n## Rules\n\n- Verify changes before saving.\n```".into() });
+                if let Some(report) = &report {
+                    self.review_report = Some(report.clone());
+                }
+                let phase = if stale {
+                    WorkflowReviewPhase::Failed
+                } else {
+                    WorkflowReviewPhase::Completed
+                };
+                let events = [
+                    WorkflowReviewPhase::Preparing,
+                    WorkflowReviewPhase::Running,
+                    phase,
+                ]
+                .into_iter()
+                .map(|phase| EngineEvent::Workflow {
+                    floor: fid,
+                    note: WorkflowNote::Review(WorkflowReviewEvent {
+                        run_id: request.clone(),
+                        report: (phase == WorkflowReviewPhase::Completed)
+                            .then(|| report.clone())
+                            .flatten(),
+                        reason: (phase == WorkflowReviewPhase::Failed)
+                            .then(|| "Workflow changed".into()),
+                        phase,
+                    }),
+                })
+                .collect();
+                Some((events, false, 0))
+            }
+            EngineCommand::WorkflowReviewCancel { run_id } => Some((
+                vec![EngineEvent::Workflow {
+                    floor: fid,
+                    note: WorkflowNote::Review(crate::workflow::WorkflowReviewEvent {
+                        run_id: run_id.clone(),
+                        phase: crate::workflow::WorkflowReviewPhase::Cancelled,
+                        reason: None,
+                        report: None,
+                    }),
+                }],
+                false,
+                0,
+            )),
+            EngineCommand::WorkflowReviewLast => Some((
+                vec![EngineEvent::Workflow {
+                    floor: fid,
+                    note: WorkflowNote::Review(crate::workflow::WorkflowReviewEvent {
+                        run_id: String::new(),
+                        phase: if self.review_report.is_some() {
+                            crate::workflow::WorkflowReviewPhase::Completed
+                        } else {
+                            crate::workflow::WorkflowReviewPhase::Unavailable
+                        },
+                        reason: None,
+                        report: self.review_report.clone(),
+                    }),
+                }],
+                false,
+                0,
+            )),
             EngineCommand::WorkflowStatus => {
                 self.auto_replicate(agents);
                 let st = self.status(agents);

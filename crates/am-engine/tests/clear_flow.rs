@@ -53,7 +53,9 @@ impl am_engine::Provider for ClearFake {
                 session_id: None,
             }),
             "prompt" => Some(Telemetry::Prompt { text: None }),
-            "stop" => Some(Telemetry::Stop),
+            "stop" => Some(Telemetry::Stop {
+                bg_work: am_core::sleep::BgWorkState::None,
+            }),
             _ => None,
         }
     }
@@ -287,6 +289,7 @@ fn reset_goes_ahead_of_work_that_arrived_during_the_summary_and_stages_are_repor
         delivery: am_core::queue::Delivery::Idle,
         agent: "ann".into(),
         text: "later work".into(),
+        prd_id: None,
     });
     r.wait("later work queued", |r| {
         r.queue().is_some_and(|q| {
@@ -356,6 +359,7 @@ fn full_queue_still_gets_the_summary_prompt_and_the_reset() {
             delivery: am_core::queue::Delivery::Idle,
             agent: "ann".into(),
             text: format!("filler {i}"),
+            prd_id: None,
         });
     }
     r.wait("queue full", |r| {
@@ -429,6 +433,7 @@ fn paused_queue_stamp_says_requested_and_the_reset_is_queued_first() {
         delivery: am_core::queue::Delivery::Idle,
         agent: "ann".into(),
         text: "waiting".into(),
+        prd_id: None,
     });
     r.h.send(EngineCommand::ClearAgent("ann".into()));
     r.wait("reset stage", |r| {

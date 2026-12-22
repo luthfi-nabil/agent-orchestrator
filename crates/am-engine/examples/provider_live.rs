@@ -55,6 +55,7 @@ fn main() {
         skip_permissions: None,
         duty: String::new(),
         created_at: String::new(),
+        ..Default::default()
     };
     let code = new_code();
     let plan = prepare(

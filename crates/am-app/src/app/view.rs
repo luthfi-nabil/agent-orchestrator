@@ -126,6 +126,18 @@ impl App {
                 Modal::Jump(q) => screens::shortcuts::jump(self, q),
                 Modal::About => screens::about::view(self),
                 Modal::WorkflowSaveReview => screens::workflow::save_review_modal(self),
+                Modal::PrdCreate(s) => screens::prd::create_modal(self, s),
+                Modal::PrdDelete(s) => screens::prd::delete_modal(self, s),
+                Modal::SleepConfirm {
+                    floor,
+                    agent,
+                    provider,
+                } => screens::detail::sleep_confirm_dialog(self, *floor, agent, provider),
+                Modal::HandoffLead(m) => screens::handoff::lead_modal(self, m),
+                Modal::HandoffWorker(m) => screens::handoff::worker_modal(self, m),
+                Modal::StartHandedOffConfirm(c) => {
+                    screens::handoff::start_handed_off_modal(self, c)
+                }
             };
             let scrim = t.scrim;
             layers = layers.push(iced::widget::opaque(
@@ -543,7 +555,9 @@ impl App {
                 .on_press(Message::Nav(Screen::Chat))
                 .into()
         };
-        let wf_flagged = floor.is_some_and(|f| !f.workflow.has_any_file || f.workflow.half_covered);
+        let wf_flagged = floor.is_some_and(|f| {
+            !f.workflow.has_any_file || f.workflow.half_covered || f.workflow.drift_count > 0
+        });
         let workflow_item: Element<'_, Message> = {
             let selected = self.screen == Screen::Workflow;
             let mut r = row![
@@ -578,6 +592,15 @@ impl App {
                 .on_press(Message::Nav(Screen::Workflow))
                 .into()
         };
+        let n_prds = floor.map_or(0, |f| f.prds.items.len());
+        let prd_side = (n_prds > 0).then(|| {
+            let active_draft = floor.map_or(0, |f| f.prds.active_draft_count());
+            if active_draft > 0 && active_draft != n_prds {
+                (format!("{active_draft}/{n_prds}"), false)
+            } else {
+                (n_prds.to_string(), false)
+            }
+        });
         let mut col = column![
             nav_label("Floor"),
             item("▦", "Agents", plain(n_agents.to_string()), Screen::Agents),
@@ -585,6 +608,7 @@ impl App {
             item("▤", "Messages", plain(n_msgs.to_string()), Screen::Messages),
             item("☰", "Board", plain(open_cards.to_string()), Screen::Board),
             item("¶", "Plan", None, Screen::Plan),
+            item("◫", "PRDs", prd_side, Screen::Prds),
             workflow_item,
             item("?", "Ask me", ask_side, Screen::Ask),
             nav_label("Control"),
@@ -639,6 +663,7 @@ impl App {
             Screen::Detail(id) => screens::detail::view(self, id),
             Screen::Board => screens::board::view(self),
             Screen::Plan => screens::plan::view(self),
+            Screen::Prds => screens::prd::view(self),
             Screen::Workflow => screens::workflow::view(self),
             Screen::Ask => screens::ask::view(self),
             Screen::EventLog => screens::eventlog::view(self),

@@ -57,12 +57,14 @@ pub fn note(e: &am_engine::ComposerEvent) -> Option<(String, ComposerNote)> {
             agent,
             steer,
             attachments,
+            wake_note,
             ..
         } => (
             agent.clone(),
             ComposerNote::Queued {
                 steer: *steer,
                 attachments: *attachments,
+                wake_note: wake_note.clone(),
             },
         ),
         E::SteerFailed {

@@ -1,7 +1,7 @@
 //! S7 Guardrails, milestone 1 part: temps switch, cap, running/held/finished temps
 //! (mockup: design/guardrails.html). Budgets and breaker are placeholders for M4.
 
-use iced::widget::{column, container, row, scrollable, toggler};
+use iced::widget::{column, container, row, scrollable, text_input, toggler};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message};
@@ -404,6 +404,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
         page = page.push(section);
     }
 
+    // --- M23c: Sleep panel (orchestrator auto-sleep & background tabs at start)
+    page = page.push(sleep_panel(app, floor));
+
+    // --- M23d: Orchestrator limit fallback panel (One click vs Automatic + AGENTS.md chain)
+    page = page.push(lead_fallback_panel(app, floor));
+
     let bg = t.bg_app;
     container(column![
         container(head).style(move |_| fill(t.bg_surface)),
@@ -444,4 +450,307 @@ fn setting<'a>(
         }
     })
     .into()
+}
+
+fn sleep_panel<'a>(app: &'a App, floor: &'a FloorSnapshot) -> Element<'a, Message> {
+    let t = app.t;
+    let mins = floor.auto_sleep_minutes;
+    let is_custom = app.guard_ui.sleep_custom || !matches!(mins, 0 | 15 | 30 | 60);
+
+    let preset_btn = |lbl: &'static str, val: Option<u32>, active: bool, msg: Message| {
+        let _ = val;
+        btn_sm(
+            &t,
+            lbl,
+            if active { Btn::Selected } else { Btn::Default },
+            Some(msg),
+        )
+    };
+
+    let custom_msg = {
+        let draft = if !app.guard_ui.sleep_custom_draft.is_empty() {
+            app.guard_ui.sleep_custom_draft.clone()
+        } else if mins > 0 {
+            mins.to_string()
+        } else {
+            "45".to_string()
+        };
+        Message::AutoSleepDraft(draft)
+    };
+
+    let mut auto_ctl = row![
+        preset_btn(
+            "Off",
+            Some(0),
+            !is_custom && mins == 0,
+            Message::SetAutoSleep(0)
+        ),
+        preset_btn(
+            "15m",
+            Some(15),
+            !is_custom && mins == 15,
+            Message::SetAutoSleep(15)
+        ),
+        preset_btn(
+            "30m (default)",
+            Some(30),
+            !is_custom && mins == 30,
+            Message::SetAutoSleep(30),
+        ),
+        preset_btn(
+            "60m",
+            Some(60),
+            !is_custom && mins == 60,
+            Message::SetAutoSleep(60)
+        ),
+        preset_btn("Custom", None, is_custom, custom_msg),
+    ]
+    .spacing(SP_1)
+    .align_y(Alignment::Center);
+
+    if is_custom {
+        let val = if !app.guard_ui.sleep_custom_draft.is_empty() {
+            app.guard_ui.sleep_custom_draft.clone()
+        } else if mins > 0 {
+            mins.to_string()
+        } else {
+            "45".to_string()
+        };
+        let invalid = val
+            .trim()
+            .parse::<u32>()
+            .is_err_and(|_| !val.trim().is_empty())
+            || val.trim().parse::<u32>().is_ok_and(|n| n == 0 || n > 480);
+        auto_ctl = auto_ctl
+            .push(
+                text_input("min", &val)
+                    .on_input(Message::AutoSleepDraft)
+                    .on_submit(Message::AutoSleepCommit)
+                    .size(TS_SM)
+                    .padding(Padding::from([4.0, SP_2]))
+                    .width(Length::Fixed(64.0))
+                    .style(move |_, s| input_style(&t, s, invalid)),
+            )
+            .push(label("min", TS_XS, t.text_muted))
+            .push(btn_sm(
+                &t,
+                "Apply",
+                Btn::Primary,
+                (!invalid && !val.trim().is_empty()).then_some(Message::AutoSleepCommit),
+            ));
+    }
+
+    let lead_prov = floor
+        .agents
+        .iter()
+        .find(|a| a.kind == AgentKind::Lead)
+        .map(|a| a.provider);
+    let lead_non_resumable = lead_prov
+        .and_then(|p| app.provider(p))
+        .is_some_and(|info| !info.resume_by_id);
+
+    let mut auto_hint = column![label(
+        "Automatically puts lead to sleep after being idle (spawn, turn end, delivery, or terminal keypress — also in the front tab). Permanent workers sleep by hand only; temps and assistants never sleep.",
+        TS_SM,
+        t.text_faint,
+    )]
+    .spacing(2);
+    if lead_non_resumable {
+        let pname = lead_prov.map_or("This provider", |p| p.name());
+        auto_hint = auto_hint.push(label(
+            format!(
+                "Note: {pname} does not support resume by session ID — lead wakes with a compact handoff.md + memory.md brief."
+            ),
+            TS_XS,
+            t.state_sleep,
+        ));
+    }
+
+    let bg_on = floor.sleep_background_tabs_on_start;
+    let bg_switch = row![
+        label(if bg_on { "On" } else { "Off" }, TS_SM, t.text_muted),
+        switch(&t, bg_on, Message::SetSleepBackgroundTabs),
+    ]
+    .spacing(SP_2)
+    .align_y(Alignment::Center);
+
+    panel(
+        &t,
+        column![
+            panel_head(
+                &t,
+                row![
+                    section_title(&t, "Sleep"),
+                    label(
+                        "Idle sleep for the orchestrator (lead) and startup policy for background tabs",
+                        TS_SM,
+                        t.text_faint,
+                    ),
+                ]
+                .spacing(SP_2)
+                .align_y(Alignment::Center),
+            ),
+            setting(
+                &t,
+                "Orchestrator auto-sleep",
+                auto_hint.into(),
+                auto_ctl.into(),
+                false,
+            ),
+            hline(&t),
+            setting(
+                &t,
+                "Keep background tabs asleep at app start",
+                label(
+                    "App-wide: only the active tab starts its agents on launch. Background tabs stay ticking (missions, webhooks, outboxes) with zero CLI processes until woken.",
+                    TS_SM,
+                    t.text_faint,
+                )
+                .into(),
+                bg_switch.into(),
+                false,
+            ),
+        ],
+    )
+}
+
+fn lead_fallback_panel<'a>(app: &'a App, floor: &'a FloorSnapshot) -> Element<'a, Message> {
+    let t = app.t;
+    let g = &floor.guard;
+    let mode = g.lead_limit_fallback;
+
+    let mode_ctl = segmented(
+        &t,
+        vec![
+            (
+                "One click (default)".to_string(),
+                LeadLimitFallback::OneClick,
+            ),
+            ("Automatic".to_string(), LeadLimitFallback::Automatic),
+        ],
+        mode,
+        |m| Message::Guard(GuardCmd::LeadLimitFallback(m)),
+    );
+
+    let chain_el: Element<'a, Message> = if g.lead_backup_models.is_empty() {
+        let mut warn_col = column![
+            row![
+                bold("⚠ No backup model defined in AGENTS.md", TS_SM, t.warn),
+                grow(),
+                btn_sm(
+                    &t,
+                    "Edit workflow file →",
+                    Btn::Primary,
+                    Some(Message::Nav(crate::app::Screen::Workflow)),
+                ),
+            ]
+            .spacing(SP_2)
+            .align_y(Alignment::Center),
+            label(
+                "Add 'Orchestrator backup: provider / model' or an Orchestrator row under ### Model reference. While none is defined, Automatic mode falls back cleanly to the One click banner.",
+                TS_XS,
+                t.text_muted,
+            ),
+        ]
+        .spacing(SP_1);
+        if let Some(status) = &g.lead_fallback_status {
+            warn_col = warn_col.push(label(status.clone(), TS_XS, t.warn));
+        }
+        container(warn_col)
+            .padding(SP_3)
+            .width(Length::Fill)
+            .style(move |_| boxed(t.state_paused_weak, t.warn, R_MD))
+            .into()
+    } else {
+        let mut rows = column![row![
+            bold(
+                "Detected backup chain from workflow file",
+                TS_XS,
+                t.text_faint
+            ),
+            grow(),
+            btn_sm(
+                &t,
+                "Edit workflow file →",
+                Btn::Ghost,
+                Some(Message::Nav(crate::app::Screen::Workflow)),
+            ),
+        ]
+        .spacing(SP_2)
+        .align_y(Alignment::Center)]
+        .spacing(SP_1);
+        for (idx, b) in g.lead_backup_models.iter().enumerate() {
+            let warn =
+                crate::handoff::candidate_limit_warning(g, &app.providers, b.provider, &b.model);
+            let meter = crate::handoff::candidate_limit_meter(g, b.provider, &b.model);
+            let status_tag = match (&warn, &meter) {
+                (Some(_), _) => tag("blocked", t.danger),
+                (None, Some((_, _, true, _))) => tag("at limit", t.danger),
+                (None, _) => tag("ready", t.ok),
+            };
+            let meter_el: Element<'a, Message> = match meter {
+                Some((_, _, _, lbl)) => label(lbl, TS_XS, t.text_muted).into(),
+                None => label("limits n/a", TS_XS, t.text_faint).into(),
+            };
+            rows = rows.push(
+                container(
+                    row![
+                        bold(format!("{}.", idx + 1), TS_XS, t.text_muted),
+                        mono(format!("{} / {}", b.provider.id(), b.model), TS_SM, t.text),
+                        grow(),
+                        meter_el,
+                        status_tag,
+                    ]
+                    .spacing(SP_2)
+                    .align_y(Alignment::Center),
+                )
+                .padding(Padding::from([SP_1, SP_2]))
+                .width(Length::Fill)
+                .style(move |_| boxed(t.bg_surface, t.border, R_SM)),
+            );
+        }
+        if let Some(status) = &g.lead_fallback_status {
+            rows = rows.push(callout(
+                &t,
+                CalloutKind::Warn,
+                "⚠",
+                label(status.clone(), TS_XS, t.text),
+            ));
+        }
+        container(rows)
+            .padding(SP_3)
+            .width(Length::Fill)
+            .style(move |_| boxed(t.bg_app, t.border, R_MD))
+            .into()
+    };
+
+    let hint_col = column![
+        label(
+            "One click (default) shows the limit banner with Continue on another model…. Automatic switches idle lead to the first ready backup model in AGENTS.md (10m cooldown, max 3/hr).",
+            TS_SM,
+            t.text_faint,
+        ),
+        chain_el,
+    ]
+    .spacing(SP_2);
+
+    panel(
+        &t,
+        column![
+            panel_head(
+                &t,
+                row![
+                    section_title(&t, "Orchestrator limit fallback"),
+                    label(
+                        "What happens when lead hits its provider usage limit",
+                        TS_SM,
+                        t.text_faint,
+                    ),
+                ]
+                .spacing(SP_2)
+                .align_y(Alignment::Center),
+            ),
+            setting(&t, "Fallback mode", hint_col.into(), mode_ctl, false,),
+        ],
+    )
 }

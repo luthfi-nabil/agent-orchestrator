@@ -5,10 +5,13 @@ use super::*;
 // ---- the backend: one `FloorSim` per tab --------------------------------------------------------
 
 pub struct FakeBackend {
+    prd_templates: std::collections::BTreeMap<String, am_engine::PrdTemplateLoaded>,
     sims: Vec<FloorSim>,
     next_id: FloorId,
     recent: Vec<RecentFolder>,
     providers: Vec<ProviderInfo>,
+    workflow_review_choice: Option<(Provider, String)>,
+    workflow_review_available: bool,
     /// Provider work that finishes at a tick (a check or a test running).
     jobs: Vec<(u64, ProviderCmd)>,
     events: Vec<EngineEvent>,
@@ -17,6 +20,7 @@ pub struct FakeBackend {
     checks: Vec<ProviderCheck>,
     trust: bool,
     queue_continue_on_failure: bool,
+    sleep_background_tabs_on_start: bool,
     /// Skip-permissions values (milestone 13).
     skip: SkipSettings,
     /// "Ignore limit" values (board L1).
@@ -33,9 +37,12 @@ impl FakeBackend {
     pub fn new() -> Self {
         Self {
             sims: Vec::new(),
+            prd_templates: std::collections::BTreeMap::new(),
             next_id: 1,
             recent: Vec::new(),
             providers: demo_providers(),
+            workflow_review_choice: None,
+            workflow_review_available: true,
             jobs: Vec::new(),
             events: Vec::new(),
             closed: Vec::new(),
@@ -43,6 +50,7 @@ impl FakeBackend {
             checks: run_provider_checks(),
             trust: true,
             queue_continue_on_failure: false,
+            sleep_background_tabs_on_start: true,
             skip: SkipSettings::default(),
             ignore_limit: IgnoreLimitSettings::default(),
             media: None,
@@ -53,6 +61,10 @@ impl FakeBackend {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_workflow_review_available(&mut self, available: bool) {
+        self.workflow_review_available = available;
+    }
     /// Recompute every agent's effective skip value from the settings and its override. A running
     /// agent keeps the value it started with (`skip_launched`) until it is archived and restored.
     fn refresh_skip(&mut self) {
@@ -103,6 +115,20 @@ impl FakeBackend {
         sim.workflow.as_mut()
     }
 
+    #[cfg(test)]
+    pub(crate) fn prd_mut(&mut self, id: FloorId) -> Option<&mut crate::fake_prd::DemoPrd> {
+        let sim = self.sim(id)?;
+        sim.init_prd();
+        sim.prd.as_mut()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn guard_mut(&mut self, id: FloorId) -> Option<&mut GuardData> {
+        let sim = self.sim(id)?;
+        sim.init_guard();
+        Some(&mut sim.guard)
+    }
+
     fn emit_providers(&mut self) {
         for p in &mut self.providers {
             p.agents = self
@@ -119,6 +145,18 @@ impl FakeBackend {
 
     fn provider(&mut self, p: Provider) -> Option<&mut ProviderInfo> {
         self.providers.iter_mut().find(|x| x.cfg.provider == p)
+    }
+
+    /// Demo: the refresh "finds" the same list as Check all and reports it.
+    fn finish_refresh(p: &mut ProviderInfo, stamp: &str) {
+        let before = p.models.clone();
+        Self::refresh_models(p);
+        let new_count = am_core::models::count_new_models(&before, &p.models);
+        p.models_refresh = if p.cfg.provider == Provider::ClaudeCode {
+            ModelsRefresh::claude_done(p.models.len(), new_count)
+        } else {
+            ModelsRefresh::done(p.models.len(), new_count, stamp)
+        };
     }
 
     fn refresh_models(p: &mut ProviderInfo) {
@@ -151,6 +189,18 @@ impl FakeBackend {
                     Self::refresh_models(p);
                 }
             }
+            ProviderCmd::RefreshModels(prov) => {
+                if let Some(p) = self.provider(prov) {
+                    Self::finish_refresh(p, &stamp);
+                }
+            }
+            ProviderCmd::RefreshAllModels => {
+                for p in &mut self.providers {
+                    if p.models_refresh.running {
+                        Self::finish_refresh(p, &stamp);
+                    }
+                }
+            }
             ProviderCmd::TestBrief(prov) => {
                 if let Some(p) = self.provider(prov) {
                     p.brief_running = None;
@@ -171,6 +221,17 @@ impl FakeBackend {
 }
 
 impl Backend for FakeBackend {
+    fn workflow_review_available(&self) -> bool {
+        self.workflow_review_available
+    }
+
+    fn workflow_review_choice(&self) -> Option<(Provider, String)> {
+        self.workflow_review_choice.clone()
+    }
+
+    fn save_workflow_review_choice(&mut self, provider: Provider, model: &str) {
+        self.workflow_review_choice = Some((provider, model.to_owned()));
+    }
     fn trust_folders(&self) -> bool {
         self.trust
     }
@@ -201,6 +262,22 @@ impl Backend for FakeBackend {
                     sim.emit_floor();
                 }
             }
+        }
+    }
+
+    fn sleep_background_tabs_on_start(&self) -> bool {
+        self.sleep_background_tabs_on_start
+    }
+
+    fn set_sleep_background_tabs(&mut self, on: bool) {
+        self.sleep_background_tabs_on_start = on;
+        for sim in &mut self.sims {
+            sim.sleep_background_tabs_on_start = on;
+            sim.events.push(EngineEvent::Sleep {
+                floor: sim.fid,
+                note: SleepNote::BackgroundTabsSetting { enabled: on },
+            });
+            sim.emit_floor();
         }
     }
 
@@ -240,6 +317,7 @@ impl Backend for FakeBackend {
             .unwrap_or_else(|| path.display().to_string());
         let mut sim = FloorSim::new(id);
         sim.queue_continue_on_failure = self.queue_continue_on_failure;
+        sim.sleep_background_tabs_on_start = self.sleep_background_tabs_on_start;
         sim.open(path.clone());
         self.sims.push(sim);
         self.recent.retain(|r| r.path != path);
@@ -310,6 +388,10 @@ impl Backend for FakeBackend {
     }
 
     fn send(&mut self, floor: FloorId, cmd: EngineCommand) {
+        if let EngineCommand::SetSleepBackgroundTabs(on) = cmd {
+            self.set_sleep_background_tabs(on);
+            return;
+        }
         if let EngineCommand::CancelTurn(ref agent) = cmd {
             let prov_ok = self
                 .sim(floor)
@@ -333,7 +415,41 @@ impl Backend for FakeBackend {
                 return;
             }
         }
-        if let Some(s) = self.sim(floor) {
+        let template_command = matches!(
+            cmd,
+            EngineCommand::PrdTemplateList { .. }
+                | EngineCommand::PrdTemplateOpen { .. }
+                | EngineCommand::PrdTemplateSave { .. }
+                | EngineCommand::PrdTemplateRename { .. }
+                | EngineCommand::PrdTemplateDelete { .. }
+                | EngineCommand::PrdCreateCustom { .. }
+        );
+        if template_command {
+            if let Some(sim) = self.sims.iter_mut().find(|s| s.fid == floor) {
+                sim.init_prd();
+                if let Some(prd) = sim.prd.as_mut() {
+                    prd.templates = self.prd_templates.clone();
+                }
+                sim.send(cmd);
+                if let Some(prd) = &sim.prd {
+                    self.prd_templates = prd.templates.clone();
+                }
+            }
+            let entries: Vec<_> = self
+                .prd_templates
+                .values()
+                .map(|t| t.entry.clone())
+                .collect();
+            for sim in &self.sims {
+                self.events.push(EngineEvent::Prd {
+                    floor: sim.fid,
+                    note: crate::prd::PrdNote::Extended(am_engine::PrdEvent::Templates {
+                        request_id: 0,
+                        entries: entries.clone(),
+                    }),
+                });
+            }
+        } else if let Some(s) = self.sim(floor) {
             s.send(cmd);
         }
         self.refresh_skip();
@@ -425,6 +541,22 @@ impl Backend for FakeBackend {
                     p.login_running = true;
                 }
                 self.jobs.push((due, ProviderCmd::TestLogin(prov)));
+            }
+            ProviderCmd::RefreshModels(prov) => {
+                if let Some(p) = self.provider(prov) {
+                    if p.can_refresh_models() {
+                        p.models_refresh.running = true;
+                        self.jobs.push((due, ProviderCmd::RefreshModels(prov)));
+                    }
+                }
+            }
+            ProviderCmd::RefreshAllModels => {
+                for p in &mut self.providers {
+                    if p.can_refresh_models() {
+                        p.models_refresh.running = true;
+                    }
+                }
+                self.jobs.push((due, ProviderCmd::RefreshAllModels));
             }
             ProviderCmd::TestBrief(prov) => {
                 if let Some(p) = self.provider(prov) {

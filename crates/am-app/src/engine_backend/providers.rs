@@ -28,10 +28,15 @@ pub(super) fn check_provider_refresh(
     );
     let live_models = if is_opencode {
         if c.state == InstallLogin::NotInstalled {
-            am_engine::opencode_models::invalidate(&cfg.command);
-            None
+            am_engine::opencode_models::last_good(&cfg.command)
         } else {
             am_engine::opencode_models::get_or_fetch(&cfg.command, force_models)
+        }
+    } else if p == Provider::Codex {
+        if c.state == InstallLogin::NotInstalled {
+            am_engine::codex_models::last_good(&cfg.command)
+        } else {
+            am_engine::codex_models::get_or_fetch(&cfg.command, force_models)
         }
     } else {
         None
@@ -84,7 +89,7 @@ pub(super) fn provider_facts(
                 y(""),
                 y("status line · cost is an estimate"),
                 y(""),
-                y("-c"),
+                y("--resume <id>"),
                 y(""),
             ]),
         ),
@@ -140,10 +145,20 @@ pub(super) fn provider_facts(
     }
 }
 
+#[cfg(test)]
 pub(super) fn base_info(cfg: ProviderConfig) -> ProviderInfo {
+    base_info_with_codex_live(cfg, None)
+}
+
+fn base_info_with_codex_live(cfg: ProviderConfig, codex_live: Option<&[String]>) -> ProviderInfo {
     let p = cfg.provider;
     let (adapter, brief_how, caps) = provider_facts(p);
-    let models = am_engine::opencode_models::effective_models(p.id(), &cfg.command, &cfg.models);
+    let models = match (p, codex_live) {
+        (Provider::Codex, Some(live)) => {
+            am_core::models::effective_models_with_live(p.id(), &cfg.models, live)
+        }
+        _ => am_engine::opencode_models::effective_models(p.id(), &cfg.command, &cfg.models),
+    };
     let mut info = ProviderInfo {
         cfg,
         version: None,
@@ -161,9 +176,32 @@ pub(super) fn base_info(cfg: ProviderConfig) -> ProviderInfo {
         checked_at: String::new(),
         cancel_verified: false,
         cancel_enabled: false,
+        resume_by_id: p == Provider::ClaudeCode,
+        models_refresh: Default::default(),
     };
     info.sync_cancel();
     info
+}
+
+/// Resolve Codex's default model from user custom models (when set) or live/cached models
+/// plus Codex's `config.toml` default.
+pub(super) fn resolve_codex_default_for_cfg(
+    cfg: &ProviderConfig,
+    live: &[String],
+    config_default: Option<&str>,
+) -> String {
+    let custom: Vec<String> = cfg
+        .models
+        .iter()
+        .map(|m| m.trim().to_owned())
+        .filter(|m| !m.is_empty())
+        .collect();
+    let pool = if !custom.is_empty() {
+        custom.as_slice()
+    } else {
+        live
+    };
+    am_core::models::resolve_codex_default_model(pool, config_default)
 }
 
 /// Provider rows from the engine's settings (`app.json` key `providers`). An empty field means
@@ -171,6 +209,21 @@ pub(super) fn base_info(cfg: ProviderConfig) -> ProviderInfo {
 /// `am_engine::ProviderRegistry::infos()` so the UI stays synced with the engine.
 pub(super) fn load_providers(
     saved: &std::collections::BTreeMap<String, am_engine::ProviderSetting>,
+) -> Vec<ProviderInfo> {
+    let codex_cmd = saved
+        .get("codex")
+        .map(|s| s.command.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("codex");
+    let codex_live = am_engine::codex_models::live_models(codex_cmd);
+    let codex_cfg_default = am_engine::codex_models::read_default_model();
+    load_providers_with(saved, &codex_live, codex_cfg_default.as_deref())
+}
+
+pub(super) fn load_providers_with(
+    saved: &std::collections::BTreeMap<String, am_engine::ProviderSetting>,
+    codex_live: &[String],
+    codex_config_default: Option<&str>,
 ) -> Vec<ProviderInfo> {
     let default_engine: std::collections::HashMap<&'static str, am_engine::ProviderInfo> =
         am_engine::ProviderRegistry::new(std::collections::BTreeMap::new())
@@ -198,6 +251,7 @@ pub(super) fn load_providers(
                     String::new()
                 };
             }
+            let mut has_saved_default = false;
             if let Some(o) = saved.get(p.id()) {
                 let set = |v: &str, d: &mut String| {
                     if !v.trim().is_empty() {
@@ -206,7 +260,11 @@ pub(super) fn load_providers(
                 };
                 set(&o.command, &mut cfg.command);
                 set(&o.skip_flag, &mut cfg.skip_flag);
-                set(&o.default_model, &mut cfg.default_model);
+                if !o.default_model.trim().is_empty() {
+                    cfg.default_model = o.default_model.clone();
+                    has_saved_default = true;
+                    cfg.default_model_explicit = true;
+                }
                 cfg.models = o.models.clone();
                 set(&o.model_args, &mut cfg.model_args);
                 set(&o.extra_args, &mut cfg.extra_args);
@@ -234,27 +292,60 @@ pub(super) fn load_providers(
                     cfg.skip_env = o.skip_env.clone();
                 }
             }
-            let mut info = base_info(cfg);
-            if let Some(eng) = saved_engine.get(p.id()) {
+            if p == Provider::Codex && !has_saved_default {
+                cfg.default_model =
+                    resolve_codex_default_for_cfg(&cfg, codex_live, codex_config_default);
+            }
+            let mut info =
+                base_info_with_codex_live(cfg, (p == Provider::Codex).then_some(codex_live));
+            if let Some(eng) = saved_engine
+                .get(p.id())
+                .or_else(|| default_engine.get(p.id()))
+            {
                 info.cancel_verified = eng.cancel_verified;
                 info.cancel_enabled = eng.cancel_enabled;
+                info.resume_by_id = eng.resume_by_id;
             }
             info
         })
         .collect()
 }
 
-/// What the engine stores for one provider: only values that differ from the built-in.
+/// What the engine stores for one provider: only values that differ from the built-in (or, for
+/// Codex, the dynamic `~/.codex/config.toml` / live-catalog default when not explicitly overridden).
 pub(super) fn setting_of(
     cfg: &ProviderConfig,
     keep_api_keys: bool,
 ) -> Option<am_engine::ProviderSetting> {
+    let codex_dyn = (cfg.provider == Provider::Codex).then(|| {
+        let live = am_engine::codex_models::live_models(&cfg.command);
+        let config_default = am_engine::codex_models::read_default_model();
+        resolve_codex_default_for_cfg(cfg, &live, config_default.as_deref())
+    });
+    setting_of_with_codex_default(cfg, keep_api_keys, codex_dyn.as_deref())
+}
+
+pub(super) fn setting_of_with_codex_default(
+    cfg: &ProviderConfig,
+    keep_api_keys: bool,
+    codex_dynamic_default: Option<&str>,
+) -> Option<am_engine::ProviderSetting> {
     let d = ProviderConfig::defaults(cfg.provider);
     let diff = |a: &str, b: &str| if a == b { String::new() } else { a.to_string() };
+    let default_model = if cfg.provider == Provider::Codex
+        && !cfg.default_model_explicit
+        && codex_dynamic_default.is_some_and(|dyn_m| cfg.default_model == dyn_m)
+    {
+        String::new()
+    } else if cfg.provider == Provider::Codex {
+        cfg.default_model.clone()
+    } else {
+        diff(&cfg.default_model, &d.default_model)
+    };
     let s = am_engine::ProviderSetting {
         command: diff(&cfg.command, &d.command),
         skip_flag: diff(&cfg.skip_flag, &d.skip_flag),
-        default_model: diff(&cfg.default_model, &d.default_model),
+        default_model,
         models: cfg.models.clone(),
         model_args: diff(&cfg.model_args, &d.model_args),
         extra_args: cfg.extra_args.clone(),
@@ -321,10 +412,12 @@ mod tests {
                 .expect("provider in load_providers");
             assert_eq!(app.cancel_verified, eng.cancel_verified, "{}", p.id());
             assert_eq!(app.cancel_enabled, eng.cancel_enabled, "{}", p.id());
+            assert_eq!(app.resume_by_id, eng.resume_by_id, "{}", p.id());
             let mut fake_info = base_info(ProviderConfig::defaults(p));
             fake_info.sync_cancel();
             assert_eq!(fake_info.cancel_verified, eng.cancel_verified, "{}", p.id());
             assert_eq!(fake_info.cancel_enabled, eng.cancel_enabled, "{}", p.id());
+            assert_eq!(fake_info.resume_by_id, eng.resume_by_id, "{}", p.id());
         }
     }
 
@@ -358,6 +451,10 @@ mod tests {
             .iter()
             .find(|i| i.cfg.provider == Provider::ClaudeCode)
             .unwrap();
+        assert!(claude
+            .caps
+            .iter()
+            .any(|(k, v)| k == "Resume session" && v == &Cap::Yes("--resume <id>".into())));
         let opencode = infos
             .iter()
             .find(|i| i.cfg.provider == Provider::OpenCode)
@@ -413,5 +510,71 @@ mod tests {
         assert_eq!(cl2.cfg.cancel_key, "none");
         assert!(!cl2.cancel_enabled);
         assert!(!cl2.cancel_verified);
+    }
+
+    #[test]
+    fn codex_dynamic_default_and_setting_of_keep_app_json_clean() {
+        let live = vec!["gpt-6.3-astra".to_owned(), "gpt-6-luna".to_owned()];
+
+        // Empty codex_live stays isolated from disk models_cache.json and falls back to built-in.
+        let isolated_empty = load_providers_with(&Default::default(), &[], None);
+        let codex_empty = isolated_empty
+            .iter()
+            .find(|i| i.cfg.provider == Provider::Codex)
+            .unwrap();
+        assert_eq!(codex_empty.models, vec!["gpt-5.1-codex".to_owned()]);
+        assert_eq!(codex_empty.cfg.default_model, "gpt-5.1-codex");
+
+        // Unsaved Codex resolves dynamically from config.toml + live models and serializes to None.
+        let infos = load_providers_with(&Default::default(), &live, Some("gpt-6-luna"));
+        let codex = infos
+            .iter()
+            .find(|i| i.cfg.provider == Provider::Codex)
+            .unwrap();
+        assert_eq!(codex.models, live);
+        assert_eq!(codex.cfg.default_model, "gpt-6-luna");
+        assert!(setting_of_with_codex_default(&codex.cfg, false, Some("gpt-6-luna")).is_none());
+
+        // Missing/retired config.toml falls back to top live model.
+        let infos2 = load_providers_with(&Default::default(), &live, Some("gpt-4-retired"));
+        let codex2 = infos2
+            .iter()
+            .find(|i| i.cfg.provider == Provider::Codex)
+            .unwrap();
+        assert_eq!(codex2.cfg.default_model, "gpt-6.3-astra");
+
+        // Editing an unrelated field (extra_args) does NOT write dynamic default_model.
+        let mut with_extra = codex.cfg.clone();
+        with_extra.extra_args = "--search".into();
+        let saved_extra =
+            setting_of_with_codex_default(&with_extra, false, Some("gpt-6-luna")).unwrap();
+        assert_eq!(saved_extra.extra_args, "--search");
+        assert!(saved_extra.default_model.is_empty());
+
+        // Explicitly choosing a different model writes default_model, and load_providers_with keeps it.
+        let mut custom_def = codex.cfg.clone();
+        custom_def.default_model = "gpt-6.3-astra".into();
+        let saved_def =
+            setting_of_with_codex_default(&custom_def, false, Some("gpt-6-luna")).unwrap();
+        assert_eq!(saved_def.default_model, "gpt-6.3-astra");
+        let mut map = std::collections::BTreeMap::new();
+        map.insert("codex".into(), saved_def);
+        let reloaded = load_providers_with(&map, &live, Some("gpt-6-luna"));
+        let codex3 = reloaded
+            .iter()
+            .find(|i| i.cfg.provider == Provider::Codex)
+            .unwrap();
+        assert_eq!(codex3.cfg.default_model, "gpt-6.3-astra");
+
+        // Missing codex CLI invalidates cache and returns NotInstalled / None.
+        let missing = check_provider(
+            &ProviderConfig {
+                command: "definitely-not-a-real-codex-xyz".into(),
+                ..ProviderConfig::defaults(Provider::Codex)
+            },
+            true,
+        );
+        assert_eq!(missing.login, LoginState::NotInstalled);
+        assert!(missing.live_models.is_none());
     }
 }

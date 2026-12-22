@@ -22,9 +22,23 @@ impl Floor {
                 }
                 // Settings that shape the launch line only apply to the next start; restart now
                 // if the agent is running so the change is not silently ignored.
-                if restart && !rec.archived && self.rts.get(id).is_some_and(|r| r.alive()) {
-                    self.stop_session(id);
-                    self.start_session(id, None);
+                if restart
+                    && !rec.archived
+                    && (self.rts.get(id).is_some_and(|r| r.alive())
+                        || self.stops.has_start_session(id))
+                {
+                    self.stop_session_async(
+                        id,
+                        crate::stop::AfterStop::StartSession {
+                            boot: None,
+                            forget_session: moved,
+                            apply_lead_defaults: false,
+                            clear_breaker_and_budget: false,
+                            clear_session_missing: false,
+                            mark_clear_brief_wait: false,
+                            spawn_log_event: None,
+                        },
+                    );
                 }
             }
             Err(e) => self.fault(

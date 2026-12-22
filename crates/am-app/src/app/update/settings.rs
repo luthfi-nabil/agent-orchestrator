@@ -43,7 +43,10 @@ impl App {
                     match f {
                         ProvField::Command => d.command = s,
                         ProvField::Flag => d.skip_flag = s,
-                        ProvField::Model => d.default_model = s,
+                        ProvField::Model => {
+                            d.default_model = s;
+                            d.default_model_explicit = true;
+                        }
                         ProvField::ModelArgs => d.model_args = s,
                         ProvField::ExtraArgs => d.extra_args = s,
                         ProvField::LoginCommand => d.login_command = s,
@@ -126,6 +129,27 @@ impl App {
             Message::QueueContinueOnFailure(on) => {
                 self.queue_continue_on_failure = on;
                 self.backend.set_queue_continue_on_failure(on);
+            }
+            Message::SetAutoSleep(minutes) => {
+                self.guard_ui.sleep_custom = false;
+                self.guard_ui.sleep_custom_draft.clear();
+                self.send(EngineCommand::SetAutoSleep(minutes));
+            }
+            Message::AutoSleepDraft(s) => {
+                self.guard_ui.sleep_custom = true;
+                self.guard_ui.sleep_custom_draft = s;
+            }
+            Message::AutoSleepCommit => {
+                if let Ok(m) = self.guard_ui.sleep_custom_draft.trim().parse::<u32>() {
+                    let clamped = m.clamp(1, 480);
+                    self.guard_ui.sleep_custom = true;
+                    self.guard_ui.sleep_custom_draft = clamped.to_string();
+                    self.send(EngineCommand::SetAutoSleep(clamped));
+                }
+            }
+            Message::SetSleepBackgroundTabs(on) => {
+                self.sleep_background_tabs_on_start = on;
+                self.backend.set_sleep_background_tabs(on);
             }
             Message::Prov(c) => self.backend.provider_cmd(c),
             Message::SkipToggle(p, model, on) => {

@@ -77,8 +77,14 @@ struct CheckResult {
     detail: String,
     /// The login part of the check ran (else only the install check).
     login_ran: bool,
-    /// Live models discovered by the check (OpenCode only).
+    /// Live models discovered by the check (OpenCode / Codex).
     live_models: Option<Vec<String>>,
+}
+
+/// Result of one "Refresh models" run in a background thread (HF-Model-Refresh).
+struct ModelsResult {
+    provider: Provider,
+    outcome: am_engine::model_refresh::RefreshOutcome,
 }
 
 pub struct EngineBackend {
@@ -90,8 +96,13 @@ pub struct EngineBackend {
     /// Recent folders the user removed from the list this session.
     forgotten: HashSet<String>,
     providers: Vec<ProviderInfo>,
-    check_tx: Sender<CheckResult>,
-    check_rx: Receiver<CheckResult>,
+    /// True when the user explicitly saved a custom Codex `default_model` in `app.json`.
+    codex_default_overridden: bool,
+    check_tx: Sender<(u64, CheckResult)>,
+    check_rx: Receiver<(u64, CheckResult)>,
+    models_tx: Sender<(u64, ModelsResult, Option<String>)>,
+    models_rx: Receiver<(u64, ModelsResult, Option<String>)>,
+    provider_generations: HashMap<Provider, u64>,
     /// Recording and speech: the engine's parts joined into the UI's whole (milestone 10).
     media: media::MediaBridge,
 }
@@ -134,8 +145,43 @@ impl EngineBackend {
     }
 
     fn with_engine(engine: Engine, rx: UnboundedReceiver<FloorEvent>) -> Self {
+        Self::with_engine_inner(engine, rx, None, true)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_engine_isolated(
+        engine: Engine,
+        rx: UnboundedReceiver<FloorEvent>,
+        codex_live: &[String],
+        codex_config_default: Option<&str>,
+    ) -> Self {
+        Self::with_engine_inner(engine, rx, Some((codex_live, codex_config_default)), false)
+    }
+
+    fn with_engine_inner(
+        engine: Engine,
+        rx: UnboundedReceiver<FloorEvent>,
+        isolated_codex: Option<(&[String], Option<&str>)>,
+        run_initial_checks: bool,
+    ) -> Self {
         let (check_tx, check_rx) = channel();
-        let providers = load_providers(&engine.provider_settings());
+        let (models_tx, models_rx) = channel();
+        let saved = engine.provider_settings();
+        if run_initial_checks {
+            // HFM-8: the lists the last refresh saved are back before the pickers are built.
+            let commands: Vec<_> = saved
+                .iter()
+                .map(|(id, cfg)| (id.as_str(), cfg.command.as_str()))
+                .collect();
+            am_engine::model_refresh::prime_from_store_for(&commands);
+        }
+        let codex_default_overridden = saved
+            .get("codex")
+            .is_some_and(|s| !s.default_model.trim().is_empty());
+        let providers = match isolated_codex {
+            Some((live, cfg_def)) => load_providers_with(&saved, live, cfg_def),
+            None => load_providers(&saved),
+        };
         // F21.4b: every model the UI lists (and each default model) starts as skip when unsaved.
         let known: Vec<(&str, Vec<String>)> = providers
             .iter()
@@ -145,7 +191,9 @@ impl EngineBackend {
                 } else {
                     i.models.clone()
                 };
-                if !i.cfg.default_model.trim().is_empty() {
+                if !i.cfg.default_model.trim().is_empty()
+                    && !m.iter().any(|x| x == &i.cfg.default_model)
+                {
                     m.push(i.cfg.default_model.clone());
                 }
                 (i.cfg.provider.id(), m)
@@ -160,11 +208,17 @@ impl EngineBackend {
             out: vec![],
             forgotten: HashSet::new(),
             providers,
+            codex_default_overridden,
             check_tx,
             check_rx,
+            models_tx,
+            models_rx,
+            provider_generations: HashMap::new(),
             media: media::MediaBridge::default(),
         };
-        b.start_checks(None, true, false);
+        if run_initial_checks {
+            b.start_checks(None, true, false);
+        }
         b
     }
 
@@ -222,12 +276,131 @@ impl EngineBackend {
                 p.login_running = true;
             }
             let cfg = p.cfg.clone();
+            let generation = self
+                .provider_generations
+                .get(&cfg.provider)
+                .copied()
+                .unwrap_or_default();
             let tx = self.check_tx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(check_provider_refresh(&cfg, with_login, force_models));
+                let _ = tx.send((
+                    generation,
+                    check_provider_refresh(&cfg, with_login, force_models),
+                ));
             });
         }
         self.out.push(EngineEvent::Providers(self.providers_view()));
+    }
+
+    /// Run the model list command of `only` (or of every provider that has one) off the UI thread
+    /// (HFM-1, HFM-7). A provider with no list command only keeps its "built-in" note.
+    fn start_model_refresh(&mut self, only: Option<Provider>) {
+        self.start_model_refresh_with(only, |provider, command, previous| {
+            am_engine::model_refresh::refresh(provider.id(), command, previous)
+        });
+    }
+
+    fn start_model_refresh_with(
+        &mut self,
+        only: Option<Provider>,
+        refresh: impl Fn(Provider, &str, &[String]) -> am_engine::model_refresh::RefreshOutcome
+            + Copy
+            + Send
+            + 'static,
+    ) {
+        for p in &mut self.providers {
+            if only.is_some_and(|o| o != p.cfg.provider) {
+                continue;
+            }
+            if !p.can_refresh_models() || p.models_refresh.running {
+                continue;
+            }
+            p.models_refresh.running = true;
+            let (provider, command, previous) =
+                (p.cfg.provider, p.cfg.command.clone(), p.models.clone());
+            let tx = self.models_tx.clone();
+            let generation = self
+                .provider_generations
+                .get(&provider)
+                .copied()
+                .unwrap_or_default();
+            let started = std::thread::Builder::new().spawn(move || {
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    refresh(provider, &command, &previous)
+                }))
+                .unwrap_or_else(|_| {
+                    am_engine::model_refresh::RefreshOutcome::Failed(
+                        "model refresh worker panicked".into(),
+                    )
+                });
+                let save_error = am_engine::model_refresh::take_save_error();
+                let _ = tx.send((generation, ModelsResult { provider, outcome }, save_error));
+            });
+            if let Err(e) = started {
+                p.models_refresh =
+                    ModelsRefresh::failure(&format!("could not start model refresh: {e}"));
+            }
+        }
+        self.out.push(EngineEvent::Providers(self.providers_view()));
+    }
+
+    /// Fold a finished refresh into the provider row: new list, skip-permissions seeds, note.
+    /// A failure keeps the list; a default the user chose is never changed (HFM-4, HFM-5, HFM-6).
+    fn apply_models_result(&mut self, r: ModelsResult) {
+        use am_engine::model_refresh::RefreshOutcome;
+        let mut seed: Option<(String, Vec<String>)> = None;
+        let Some(p) = self
+            .providers
+            .iter_mut()
+            .find(|p| p.cfg.provider == r.provider)
+        else {
+            return;
+        };
+        match r.outcome {
+            RefreshOutcome::Ok { models, new_count } => {
+                let next = am_core::models::effective_models_with_live(
+                    p.cfg.provider.id(),
+                    &p.cfg.models,
+                    &models,
+                );
+                if p.models != next {
+                    p.models = next.clone();
+                    seed = Some((p.cfg.provider.id().to_owned(), next));
+                }
+                let at = chrono::Local::now().format("%H:%M").to_string();
+                p.models_refresh = if r.provider == Provider::ClaudeCode {
+                    ModelsRefresh::claude_done(models.len(), new_count)
+                } else {
+                    ModelsRefresh::done(models.len(), new_count, &at)
+                };
+                if r.provider == Provider::Codex && !self.codex_default_overridden {
+                    // Codex's own default follows the live list until the user picks one.
+                    let cfg_def = am_engine::codex_models::read_default_model();
+                    let resolved =
+                        resolve_codex_default_for_cfg(&p.cfg, &p.models, cfg_def.as_deref());
+                    if p.cfg.default_model != resolved {
+                        p.cfg.default_model = resolved;
+                    }
+                }
+            }
+            RefreshOutcome::Failed(reason) => {
+                p.models_refresh = ModelsRefresh::failure(&reason);
+                if r.provider == Provider::ClaudeCode {
+                    p.models_refresh.note =
+                        format!("Claude Code cache unavailable: {reason} (kept previous list)");
+                }
+            }
+            RefreshOutcome::BuiltIn => {
+                p.models_refresh = ModelsRefresh {
+                    running: false,
+                    note: ModelsRefresh::BUILT_IN_NOTE.into(),
+                    failed: false,
+                };
+            }
+        }
+        if let Some((prov_id, models)) = seed {
+            self.engine.seed_skip_models(&[(prov_id.as_str(), models)]);
+        }
     }
 
     /// The engine floor id of the front tab, else of any open tab.
@@ -245,7 +418,14 @@ impl EngineBackend {
             let keep = old
                 .get(i.cfg.provider.id())
                 .is_some_and(|s| s.allow_api_keys);
-            if let Some(s) = setting_of(&i.cfg, keep) {
+            let saved = if i.cfg.provider == Provider::Codex {
+                let dyn_def =
+                    (!self.codex_default_overridden).then_some(i.cfg.default_model.as_str());
+                setting_of_with_codex_default(&i.cfg, keep, dyn_def)
+            } else {
+                setting_of(&i.cfg, keep)
+            };
+            if let Some(s) = saved {
                 m.insert(i.cfg.provider.id().to_string(), s);
             }
         }
@@ -269,6 +449,13 @@ impl EngineBackend {
     }
 
     fn apply_check(&mut self, r: CheckResult) {
+        let cfg_def = (r.provider == Provider::Codex)
+            .then(am_engine::codex_models::read_default_model)
+            .flatten();
+        self.apply_check_with(r, cfg_def.as_deref());
+    }
+
+    fn apply_check_with(&mut self, r: CheckResult, codex_config_default: Option<&str>) {
         let mut seed_models: Option<(String, Vec<String>)> = None;
         let Some(p) = self
             .providers
@@ -284,9 +471,17 @@ impl EngineBackend {
             p.login = r.login;
             p.login_detail = r.detail;
         }
+        if r.live_models.is_none() && p.cfg.models.is_empty() {
+            p.login_running = false;
+            return;
+        }
         if matches!(r.provider, Provider::OpenCode | Provider::OpenCodeGo) {
             let live = r.live_models.as_deref().unwrap_or(&[]);
             let filtered = am_core::models::filter_opencode_models(p.cfg.provider.id(), live);
+            if filtered.is_empty() && p.cfg.models.is_empty() {
+                p.login_running = false;
+                return;
+            }
             let next = am_core::models::effective_models_with_live(
                 p.cfg.provider.id(),
                 &p.cfg.models,
@@ -296,10 +491,106 @@ impl EngineBackend {
                 p.models = next.clone();
                 seed_models = Some((p.cfg.provider.id().to_owned(), next));
             }
+        } else if r.provider == Provider::Codex {
+            let live = r.live_models.as_deref().unwrap_or(&[]);
+            let next = am_core::models::effective_models_with_live(
+                p.cfg.provider.id(),
+                &p.cfg.models,
+                live,
+            );
+            if p.models != next {
+                p.models = next.clone();
+                if !live.is_empty() || !p.cfg.models.is_empty() {
+                    seed_models = Some((p.cfg.provider.id().to_owned(), next));
+                }
+            }
+            if !self.codex_default_overridden {
+                let pool = if !p.cfg.models.is_empty() {
+                    p.models.as_slice()
+                } else {
+                    live
+                };
+                let resolved =
+                    am_core::models::resolve_codex_default_model(pool, codex_config_default);
+                if p.cfg.default_model != resolved {
+                    p.cfg.default_model = resolved;
+                }
+            }
         }
         p.login_running = false;
         if let Some((prov_id, models)) = seed_models {
             self.engine.seed_skip_models(&[(prov_id.as_str(), models)]);
+        }
+    }
+
+    fn save_provider_with(
+        &mut self,
+        mut cfg: ProviderConfig,
+        codex_live: &[String],
+        _codex_config_default: Option<&str>,
+        run_checks: bool,
+    ) {
+        let p = cfg.provider;
+        if let Some(i) = self.providers.iter_mut().find(|i| i.cfg.provider == p) {
+            if p == Provider::Codex {
+                if cfg.default_model_explicit || cfg.default_model != i.cfg.default_model {
+                    self.codex_default_overridden = !cfg.default_model.trim().is_empty();
+                }
+                cfg.default_model_explicit = self.codex_default_overridden;
+            }
+            let same_command = i.cfg.command == cfg.command;
+            let retained: Vec<String> =
+                if same_command && i.cfg.models.is_empty() && codex_live.is_empty() {
+                    i.models.clone()
+                } else {
+                    codex_live.to_vec()
+                };
+            if !same_command {
+                *self.provider_generations.entry(p).or_default() += 1;
+                i.models_refresh = Default::default();
+                i.login_running = false;
+            }
+            i.cfg = cfg;
+            i.sync_cancel();
+            i.models = if p == Provider::Codex {
+                am_core::models::effective_models_with_live(p.id(), &i.cfg.models, &retained)
+            } else {
+                am_engine::opencode_models::effective_models(p.id(), &i.cfg.command, &i.cfg.models)
+            };
+        }
+        self.push_settings();
+        if run_checks {
+            self.start_checks(Some(p), true, true);
+        }
+    }
+
+    fn reset_provider_with(
+        &mut self,
+        p: Provider,
+        codex_live: &[String],
+        codex_config_default: Option<&str>,
+        run_checks: bool,
+    ) {
+        if let Some(i) = self.providers.iter_mut().find(|i| i.cfg.provider == p) {
+            *self.provider_generations.entry(p).or_default() += 1;
+            i.models_refresh = Default::default();
+            i.login_running = false;
+            i.cfg = ProviderConfig::defaults(p);
+            if p == Provider::Codex {
+                self.codex_default_overridden = false;
+                i.cfg.default_model =
+                    resolve_codex_default_for_cfg(&i.cfg, codex_live, codex_config_default);
+            }
+            i.sync_cancel();
+            i.models = if p == Provider::Codex {
+                am_core::models::effective_models_with_live(p.id(), &i.cfg.models, codex_live)
+            } else {
+                am_engine::opencode_models::effective_models(p.id(), &i.cfg.command, &i.cfg.models)
+            };
+        }
+        self.push_settings();
+        if run_checks {
+            self.start_checks(Some(p), true, true);
         }
     }
 }
@@ -428,6 +719,9 @@ impl Open {
             chat_unread: self.chat_unread,
             chat_confirm: v.settings.chat_confirm_floor_post,
             workflow: crate::workflow_map::summary(&v.workflow),
+            prds: crate::prd_map::summary_list(&v.prds),
+            auto_sleep_minutes: v.auto_sleep_minutes,
+            sleep_background_tabs_on_start: v.sleep_background_tabs_on_start,
         })
     }
 
@@ -660,6 +954,30 @@ impl Backend for EngineBackend {
         self.engine.set_webhook_port(port);
     }
 
+    fn workflow_review_choice(&self) -> Option<(Provider, String)> {
+        let _lock = am_core::appstate::lock_app_json();
+        let state = am_core::appstate::AppState::load(&am_core::appstate::default_path()).ok()?;
+        let value = state.extra.get("workflowReviewChoice")?;
+        let provider = value.get("provider")?.as_str()?;
+        let provider = Provider::ALL.into_iter().find(|p| p.id() == provider)?;
+        let model = value.get("model")?.as_str()?.to_owned();
+        Some((provider, model))
+    }
+
+    fn save_workflow_review_choice(&mut self, provider: Provider, model: &str) {
+        let _lock = am_core::appstate::lock_app_json();
+        let path = am_core::appstate::default_path();
+        if let Ok(mut state) = am_core::appstate::AppState::load(&path) {
+            state.extra.insert(
+                "workflowReviewChoice".into(),
+                serde_json::json!({"provider": provider.id(), "model": model}),
+            );
+            if let Err(error) = state.save(&path) {
+                eprintln!("Could not save workflow review preference: {error}");
+            }
+        }
+    }
+
     fn trust_folders(&self) -> bool {
         self.engine.trust_folders()
     }
@@ -692,36 +1010,41 @@ impl Backend for EngineBackend {
         self.engine.set_queue_continue_on_failure(on);
     }
 
+    fn sleep_background_tabs_on_start(&self) -> bool {
+        self.engine.sleep_background_tabs_on_start()
+    }
+
+    fn set_sleep_background_tabs(&mut self, on: bool) {
+        self.engine.set_sleep_background_tabs(on);
+    }
+
     fn provider_cmd(&mut self, cmd: ProviderCmd) {
         match cmd {
             ProviderCmd::CheckAll => self.start_checks(None, true, true),
             ProviderCmd::TestLogin(p) => self.start_checks(Some(p), true, true),
+            ProviderCmd::RefreshModels(p) => self.start_model_refresh(Some(p)),
+            ProviderCmd::RefreshAllModels => self.start_model_refresh(None),
             ProviderCmd::Save(cfg) => {
-                let p = cfg.provider;
-                if let Some(i) = self.providers.iter_mut().find(|i| i.cfg.provider == p) {
-                    i.cfg = cfg;
-                    i.sync_cancel();
-                    i.models = am_engine::opencode_models::effective_models(
-                        p.id(),
-                        &i.cfg.command,
-                        &i.cfg.models,
-                    );
-                }
-                self.push_settings();
-                self.start_checks(Some(p), true, true);
+                let (live, cfg_def) = if cfg.provider == Provider::Codex {
+                    (
+                        am_engine::codex_models::live_models(&cfg.command),
+                        am_engine::codex_models::read_default_model(),
+                    )
+                } else {
+                    (Vec::new(), None)
+                };
+                self.save_provider_with(cfg, &live, cfg_def.as_deref(), true);
             }
             ProviderCmd::Reset(p) => {
-                if let Some(i) = self.providers.iter_mut().find(|i| i.cfg.provider == p) {
-                    i.cfg = ProviderConfig::defaults(p);
-                    i.sync_cancel();
-                    i.models = am_engine::opencode_models::effective_models(
-                        p.id(),
-                        &i.cfg.command,
-                        &i.cfg.models,
-                    );
-                }
-                self.push_settings();
-                self.start_checks(Some(p), true, true);
+                let (live, cfg_def) = if p == Provider::Codex {
+                    (
+                        am_engine::codex_models::live_models(Provider::Codex.default_command()),
+                        am_engine::codex_models::read_default_model(),
+                    )
+                } else {
+                    (Vec::new(), None)
+                };
+                self.reset_provider_with(p, &live, cfg_def.as_deref(), true);
             }
             ProviderCmd::TestBrief(p) => {
                 let Some(fid) = self.any_floor() else {
@@ -775,8 +1098,41 @@ impl Backend for EngineBackend {
     fn poll(&mut self) -> Vec<EngineEvent> {
         let mut out = std::mem::take(&mut self.out);
         let mut providers_changed = false;
-        while let Ok(r) = self.check_rx.try_recv() {
+        while let Ok((generation, r)) = self.check_rx.try_recv() {
+            if self
+                .provider_generations
+                .get(&r.provider)
+                .copied()
+                .unwrap_or_default()
+                != generation
+            {
+                continue;
+            }
             self.apply_check(r);
+            providers_changed = true;
+        }
+        while let Ok((generation, r, save_error)) = self.models_rx.try_recv() {
+            if self
+                .provider_generations
+                .get(&r.provider)
+                .copied()
+                .unwrap_or_default()
+                != generation
+            {
+                continue;
+            }
+            let provider = r.provider;
+            self.apply_models_result(r);
+            if let Some(error) = save_error {
+                if let Some(p) = self
+                    .providers
+                    .iter_mut()
+                    .find(|p| p.cfg.provider == provider)
+                {
+                    p.models_refresh.note.push_str(&format!("; {error}"));
+                    p.models_refresh.failed = true;
+                }
+            }
             providers_changed = true;
         }
         let mut dirty: HashSet<FloorId> = HashSet::new();
@@ -1033,6 +1389,30 @@ impl Backend for EngineBackend {
                     });
                 }
                 am_engine::EngineEvent::Closed | am_engine::EngineEvent::AskNew(_) => {}
+                am_engine::EngineEvent::Sleep(s) => {
+                    out.push(EngineEvent::Sleep {
+                        floor: o.id,
+                        note: sleep_note(s),
+                    });
+                }
+                am_engine::EngineEvent::Handoff(h) => {
+                    out.push(EngineEvent::Handoff {
+                        floor: o.id,
+                        note: handoff_note(h),
+                    });
+                }
+                am_engine::EngineEvent::Prd(p) => {
+                    if let am_engine::PrdEvent::List(ref list) = p {
+                        if let Some(last) = o.last.as_mut() {
+                            last.prds = list.clone();
+                        }
+                        dirty.insert(o.id);
+                    }
+                    out.push(EngineEvent::Prd {
+                        floor: o.id,
+                        note: crate::prd_map::event(p),
+                    });
+                }
                 am_engine::EngineEvent::Workflow(w) => {
                     if let am_engine::WorkflowEvent::Status(ref st) = w {
                         if let Some(last) = o.last.as_mut() {

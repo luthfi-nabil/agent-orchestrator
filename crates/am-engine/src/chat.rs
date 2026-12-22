@@ -293,7 +293,7 @@ impl Floor {
     pub(crate) fn chat_append_with(&mut self, post: Post, announce: bool) -> bool {
         let id = post.id.clone();
         let data = json!({ "post": id, "from": post.from, "to": post.to, "tag": post.tag,
-                           "attachments": post.attachments.len(), "thread": post.thread });
+                           "attachments": post.attachments.len(), "thread": post.thread, "prd": post.prd_id });
         if let Err(e) = self.chat.store.append_post(&self.layout, post.clone()) {
             self.fault("chat.write", None, format!("cannot write the chat: {e}"));
             return false;
@@ -318,6 +318,7 @@ impl Floor {
         refs: Vec<AttachmentRef>,
         in_reply_to: Option<String>,
         chosen: Vec<usize>,
+        prd_id: Option<String>,
     ) {
         if text.trim().is_empty() && refs.is_empty() && chosen.is_empty() {
             self.chat_refuse("nothing to send");
@@ -338,6 +339,10 @@ impl Floor {
         };
         // A reply to a card question answers the card; the reply post follows from there.
         if let Some(tp) = target.as_ref().filter(|p| p.ask.is_some()) {
+            if prd_id.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                self.chat_refuse("a card answer cannot target a PRD");
+                return;
+            }
             if !refs.is_empty() {
                 self.chat_refuse("a card answer cannot carry attachments");
                 return;
@@ -346,6 +351,18 @@ impl Floor {
             self.chat_answer_card(tp, &text, &chosen);
             return;
         }
+        let validated_prd_id = if let Some(raw) = prd_id.as_deref().filter(|s| !s.trim().is_empty())
+        {
+            match self.resolve_targetable_prd(raw) {
+                Ok((meta, _)) => Some(meta.id.clone()),
+                Err(why) => {
+                    self.chat_refuse(why);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         // Recipients.
         let whole_floor = to
             .iter()
@@ -414,6 +431,7 @@ impl Floor {
             text.trim_end(),
         );
         post.subject = first_line(&text, 80);
+        post.prd_id = validated_prd_id;
         let mut reply_msg = None;
         let mut reply_to_agent = None;
         let mut close = None;
@@ -484,6 +502,21 @@ impl Floor {
                 close,
             } => {
                 post.attachments = atts.clone();
+                let routed_body = if let Some(ref pid) = post.prd_id {
+                    if let Some(meta) = self.prds.index.find(pid) {
+                        let abs_path = self.layout.prd_file(&meta.id);
+                        am_core::prd::format_prd_prompt_with_assets(
+                            meta,
+                            &abs_path,
+                            &post.body,
+                            self.prd_prompt_assets(&meta.id).as_deref(),
+                        )
+                    } else {
+                        post.body.clone()
+                    }
+                } else {
+                    post.body.clone()
+                };
                 for r in &recipients {
                     if self.registry.get(r).is_none() {
                         continue;
@@ -492,7 +525,7 @@ impl Floor {
                         to: r.clone(),
                         act: Act::Request,
                         subject: post.subject.clone(),
-                        body: post.body.clone(),
+                        body: routed_body.clone(),
                         work: post.work.clone(),
                         in_reply_to: if reply_to_agent.as_deref() == Some(r.as_str()) {
                             reply_msg.clone()
@@ -506,10 +539,14 @@ impl Floor {
                     msg.chat_post = Some(post.id.clone());
                     msg.attachments = self.link_attachments(r, &msg.id, &atts);
                     match self.deliver(&mut msg) {
-                        Ok(()) => post.deliveries.push(DeliveryRef {
-                            agent: r.clone(),
-                            message: msg.id.clone(),
-                        }),
+                        Ok(()) => {
+                            post.deliveries.push(DeliveryRef {
+                                agent: r.clone(),
+                                message: msg.id.clone(),
+                            });
+                            self.reconcile_inbox(r);
+                            self.try_wake_for_work(r, "user-chat", true);
+                        }
                         Err(e) => {
                             self.delete_copies(r, &msg.id);
                             self.fault("chat.deliver", None, format!("cannot deliver to {r}: {e}"));

@@ -35,6 +35,7 @@ pub(super) fn q_item(
         error: None,
         attachments: vec![],
         steer: false,
+        prd_id: None,
     }
 }
 
@@ -103,18 +104,49 @@ pub(super) fn ask(
 
 pub(super) fn seed_board(p: &str) -> BoardData {
     use CardStatus::*;
-    let c = |n: u32, title: &str, status, who: Option<&str>, prio: u8, deps: &[u32]| CardView {
+    let c = |n: u32,
+             title: &str,
+             status,
+             who: Option<&str>,
+             prio: u8,
+             deps: &[u32],
+             prd: Option<&str>| CardView {
         id: format!("{p}-{n}"),
         title: title.into(),
         status,
         assignee: who.map(Into::into),
         priority: Some(prio),
         deps: deps.iter().map(|d| format!("{p}-{d}")).collect(),
+        prd: prd.map(Into::into),
     };
     let cards = vec![
-        c(15, "VAT column on invoice lines", Todo, None, 2, &[12]),
-        c(16, "PDF export: page breaks", Todo, Some("ui-dev"), 3, &[]),
-        c(17, "Email invoices to customers", Todo, None, 2, &[14]),
+        c(
+            15,
+            "VAT column on invoice lines",
+            Todo,
+            None,
+            2,
+            &[12],
+            Some("PRD-1"),
+        ),
+        c(
+            16,
+            "PDF export: page breaks",
+            Todo,
+            Some("ui-dev"),
+            3,
+            &[],
+            None,
+        ),
+        c(
+            17,
+            "Email invoices to customers",
+            Todo,
+            None,
+            2,
+            &[14],
+            None,
+        ),
         c(
             12,
             "Invoice totals endpoint",
@@ -122,6 +154,7 @@ pub(super) fn seed_board(p: &str) -> BoardData {
             Some("api-dev"),
             1,
             &[],
+            Some("PRD-1"),
         ),
         c(
             13,
@@ -130,6 +163,7 @@ pub(super) fn seed_board(p: &str) -> BoardData {
             Some("reviewer"),
             2,
             &[],
+            None,
         ),
         c(
             18,
@@ -138,6 +172,7 @@ pub(super) fn seed_board(p: &str) -> BoardData {
             Some("api-dev"),
             1,
             &[],
+            Some("PRD-1"),
         ),
         c(
             19,
@@ -146,8 +181,17 @@ pub(super) fn seed_board(p: &str) -> BoardData {
             Some("lead"),
             2,
             &[],
+            Some("PRD-2"),
         ),
-        c(14, "Totals endpoint tests", Done, Some("qa"), 2, &[12]),
+        c(
+            14,
+            "Totals endpoint tests",
+            Done,
+            Some("qa"),
+            2,
+            &[12],
+            Some("PRD-1"),
+        ),
         c(
             11,
             "Seed fixtures for invoice tests",
@@ -155,8 +199,9 @@ pub(super) fn seed_board(p: &str) -> BoardData {
             Some("temp-41bc"),
             3,
             &[],
+            None,
         ),
-        c(10, "Project skeleton", Done, Some("lead"), 2, &[]),
+        c(10, "Project skeleton", Done, Some("lead"), 2, &[], None),
     ];
     let mut a1 = ask(
         &format!("{p}-18"),
@@ -206,7 +251,7 @@ pub(super) fn seed_board(p: &str) -> BoardData {
 
 pub(super) fn seed_plan() -> PlanData {
     PlanData {
-        text: "# Plan: invoice service\n\n## Goal\nShip the totals endpoint and the VAT migration this week.\n\n## Order\n1. Totals endpoint (api-dev)\n2. VAT column (ui-dev, after totals)\n3. PDF export\n\n## Notes\n- `qa` tests every branch before merge.\n- Questions for the user go on the card (humanQA), never in chat.\n".into(),
+        text: "# Plan: invoice service\n\n## M1 | Core Billing (PRD-1)\nShip the totals endpoint and the VAT migration this week.\n\n## Order\n1. Totals endpoint (api-dev)\n2. VAT column (ui-dev, after totals)\n3. PDF export\n\n## M2 | Compliance (PRD-2)\nAudit log storage and export pipeline.\n\n## Notes\n- `qa` tests every branch before merge.\n- Questions for the user go on the card (humanQA), never in chat.\n".into(),
         reverts: vec![PlanRevert {
             time: "09:44".into(),
             agent: Some("ui-dev".into()),
@@ -422,6 +467,8 @@ pub(super) fn demo_providers() -> Vec<ProviderInfo> {
             checked_at: "10:41".into(),
             cancel_verified: false,
             cancel_enabled: false,
+            resume_by_id: p == Provider::ClaudeCode,
+            models_refresh: Default::default(),
         };
         info.sync_cancel();
         info
@@ -445,7 +492,7 @@ pub(super) fn demo_providers() -> Vec<ProviderInfo> {
                 ("Hooks (busy / idle)", cap('y', "")),
                 ("Tokens and cost", cap('y', "status line · cost is an estimate")),
                 ("Context %", cap('y', "")),
-                ("Resume session", cap('y', "-c")),
+                ("Resume session", cap('y', "--resume <id>")),
                 ("Permission prompt marker", cap('y', "")),
             ],
         ),

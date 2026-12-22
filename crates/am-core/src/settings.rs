@@ -44,6 +44,10 @@ pub struct FloorSettings {
     pub activity_on: bool,
     /// Longest stored tool input in characters (milestone 12, F20.2d).
     pub activity_input_chars: usize,
+    /// Orchestrator auto-sleep idle window in minutes (`0` = Off, default 30, M23c).
+    pub auto_sleep_minutes: u32,
+    /// Guardrails fallback when the orchestrator hits its usage limit (M23d).
+    pub lead_limit_fallback: crate::handoff::LeadLimitFallback,
 }
 
 impl Default for FloorSettings {
@@ -66,6 +70,8 @@ impl Default for FloorSettings {
             chat_confirm_floor_post: true,
             activity_on: true,
             activity_input_chars: 2000,
+            auto_sleep_minutes: crate::sleep::DEFAULT_AUTO_SLEEP_MINUTES,
+            lead_limit_fallback: crate::handoff::LeadLimitFallback::default(),
         }
     }
 }
@@ -157,6 +163,45 @@ mod tests {
         let s: FloorSettings = serde_json::from_str(r#"{"maxTemps": 2}"#).unwrap();
         assert!(s.activity_on);
         assert_eq!(s.activity_input_chars, 2000);
+        assert_eq!(s.auto_sleep_minutes, 30);
+        assert_eq!(
+            s.lead_limit_fallback,
+            crate::handoff::LeadLimitFallback::OneClick
+        );
+    }
+
+    #[test]
+    fn lead_limit_fallback_round_trips_camel_and_kebab_case() {
+        let d = crate::testutil::tempdir();
+        let l = FloorLayout::new(&d);
+        let mut s = FloorSettings::load(&l).unwrap();
+        assert_eq!(
+            s.lead_limit_fallback,
+            crate::handoff::LeadLimitFallback::OneClick
+        );
+        s.lead_limit_fallback = crate::handoff::LeadLimitFallback::Automatic;
+        s.save(&l).unwrap();
+        let loaded = FloorSettings::load(&l).unwrap();
+        assert_eq!(
+            loaded.lead_limit_fallback,
+            crate::handoff::LeadLimitFallback::Automatic
+        );
+        let json = serde_json::to_value(&loaded).unwrap();
+        assert_eq!(json["leadLimitFallback"], "automatic");
+    }
+
+    #[test]
+    fn auto_sleep_minutes_round_trips_zero_and_custom() {
+        let d = crate::testutil::tempdir();
+        let l = FloorLayout::new(&d);
+        let mut s = FloorSettings::load(&l).unwrap();
+        assert_eq!(s.auto_sleep_minutes, 30);
+        s.auto_sleep_minutes = 0;
+        s.save(&l).unwrap();
+        let loaded = FloorSettings::load(&l).unwrap();
+        assert_eq!(loaded.auto_sleep_minutes, 0);
+        let json = serde_json::to_value(&loaded).unwrap();
+        assert_eq!(json["autoSleepMinutes"], 0);
     }
 
     #[test]

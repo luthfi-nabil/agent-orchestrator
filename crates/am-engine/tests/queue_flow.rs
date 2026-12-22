@@ -41,7 +41,9 @@ impl am_engine::Provider for TeleFake {
                 session_id: None,
             }),
             "prompt" => Some(Telemetry::Prompt { text: None }),
-            "stop" => Some(Telemetry::Stop),
+            "stop" => Some(Telemetry::Stop {
+                bg_work: am_core::sleep::BgWorkState::None,
+            }),
             _ => None,
         }
     }
@@ -186,6 +188,7 @@ fn user_prompt_is_typed_when_idle_and_counted_delivered() {
         delivery: am_core::queue::Delivery::Idle,
         agent: "ann".into(),
         text: "echo QMARK_ONE".into(),
+        prd_id: None,
     });
     r.wait("prompt delivered", |r| {
         r.queue("ann").is_some_and(|q| {
@@ -231,6 +234,7 @@ fn paused_queue_holds_items_reorder_edit_cancel_then_resume_keeps_order() {
             delivery: am_core::queue::Delivery::Idle,
             agent: "ann".into(),
             text: t.into(),
+            prd_id: None,
         });
     }
     r.wait("three queued", |r| r.open_ids("ann").len() == 3);
@@ -419,6 +423,7 @@ fn queue_survives_an_app_restart_including_the_pause() {
             delivery: am_core::queue::Delivery::Idle,
             agent: "ann".into(),
             text: "echo SURVIVOR".into(),
+            prd_id: None,
         });
         r.wait("queued", |r| r.open_ids("ann").len() == 1);
         r.h.send(EngineCommand::Refresh);
@@ -459,6 +464,7 @@ fn queue_cap_is_100_and_item_101_is_refused() {
             delivery: am_core::queue::Delivery::Idle,
             agent: "ann".into(),
             text: format!("p{i}"),
+            prd_id: None,
         });
     }
     r.wait("refusal reported", |r| {
@@ -523,6 +529,7 @@ fn missing_proof_retries_once_then_fails_pauses_and_retry_works() {
         delivery: am_core::queue::Delivery::Idle,
         agent: "ann".into(),
         text: "echo BEHIND".into(),
+        prd_id: None,
     });
     std::thread::sleep(Duration::from_millis(500));
     assert!(!r.text("ann").contains("BEHIND"));
@@ -586,6 +593,7 @@ fn nothing_is_typed_while_the_agent_is_busy() {
         delivery: am_core::queue::Delivery::Idle,
         agent: "ann".into(),
         text: "echo HELD_BACK".into(),
+        prd_id: None,
     });
     std::thread::sleep(Duration::from_millis(1200));
     assert!(!r.text("ann").contains("HELD_BACK"), "typed while busy");

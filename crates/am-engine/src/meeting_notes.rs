@@ -556,6 +556,7 @@ impl Floor {
                     assignee: assignee.clone(),
                     priority: Some(priority_number(&card.priority)),
                     deps: vec![],
+                    prd: None,
                 },
             )?;
             if let Some(c) = b.card_mut(&key) {

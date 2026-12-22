@@ -209,6 +209,34 @@ impl DemoAuto {
         }
     }
 
+    pub fn automations_targeting(
+        &self,
+        agent_id: &str,
+    ) -> Vec<crate::handoff::HandoffAutomationRef> {
+        let mut out = Vec::new();
+        for m in &self.store.missions {
+            if m.to == agent_id {
+                out.push(crate::handoff::HandoffAutomationRef {
+                    id: m.id.clone(),
+                    kind: "mission".to_string(),
+                    label: m.label.clone(),
+                    enabled: m.enabled,
+                });
+            }
+        }
+        for w in &self.store.webhooks {
+            if w.to == agent_id {
+                out.push(crate::handoff::HandoffAutomationRef {
+                    id: w.id.clone(),
+                    kind: "webhook".to_string(),
+                    label: w.name.clone(),
+                    enabled: w.enabled,
+                });
+            }
+        }
+        out
+    }
+
     pub fn event(&self, floor: FloorId) -> EngineEvent {
         EngineEvent::Automations {
             floor,

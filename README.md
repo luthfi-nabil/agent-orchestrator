@@ -4,6 +4,18 @@ A Windows desktop app that runs and supervises a team of AI coding agents. Each 
 
 The core is written in Rust and the window in [Iced](https://iced.rs) 0.14.
 
+You open a project folder, and Agent Monitor gives it a "floor": an orchestrator agent plus the developer, tester and reviewer agents it starts. You see every agent's terminal, state and usage in one window, hand out work on a task board, and answer the agents' questions in a shared chat. Usage limits, budgets and a circuit breaker keep the team from running away.
+
+![Agents: every agent of a folder with its provider, model, state, tokens, cost and context use, and the orchestrator's terminal below](assets/screenshots/agents.png)
+
+| Board | Chat |
+|---|---|
+| ![Task board with To do, Doing, Blocked and Done columns, linked to PRDs](assets/screenshots/board.png) | ![Shared chat with agents' questions, answers and done reports](assets/screenshots/chat.png) |
+
+*Screenshots use the built-in demo data (`AM_DEMO=1`).*
+
+> **Built by an AI agent team.** Agent Monitor is developed by a team of AI agents run inside Agent Monitor itself: an orchestrator plans the work and starts planner, designer, developer, tester, reviewer and documentation agents (Claude, Codex and other subscription CLIs). A human owner sets the goals, approves the plans and mockups, and decides what is released. Every change goes through tests and a review before a release.
+
 ## What it does
 
 | Area | What you get |
@@ -17,7 +29,8 @@ The core is written in Rust and the window in [Iced](https://iced.rs) 0.14.
 | Task board | A kanban board (todo, doing, blocked, done) with ticket keys such as `AMN-1`, plus a plan board. |
 | Ask me | Questions agents raise on a card. Your answer goes back to the agent that asked. |
 | Memory and skills | Each agent has `memory.md` and `handoff.md`, with archiving when they get too big. Install and remove skills per agent. |
-| Guardrails | A circuit breaker that catches looping, error storms and overspending. Token budgets for the whole floor and per agent, and a meter of each provider's usage limits. |
+| Guardrails | A circuit breaker that catches looping, error storms and overspending. Token budgets for the whole floor and per agent, and a meter of each provider's usage limits. The Codex meter shows its 5-hour and weekly windows. |
+| Providers | Each provider has a **Refresh models** button (and **Refresh all models**) that reads the current model list from its CLI. Claude Code's list comes from its local cache. |
 | Automations | Scheduled missions and webhooks on 127.0.0.1. A mission missed while the app was closed asks you to Run now or Skip. |
 | Tabs | Open several project folders at once. Each tab has its own orchestrator and floor (its own set of agents and files). |
 | Monitoring | Watch and type into any agent's terminal. An event log and an activity timeline for each agent. |
@@ -30,6 +43,44 @@ The core is written in Rust and the window in [Iced](https://iced.rs) 0.14.
 - Rust stable from [rustup](https://rustup.rs). This PC uses the GNU toolchain (`stable-x86_64-pc-windows-gnu`); the Microsoft (MSVC) toolchain with Visual Studio C++ Build Tools also works.
 - Git, used for temp agent worktrees.
 - At least one agent command-line tool installed and logged in with your own subscription, for example Claude Code (`claude`). The app checks the login before it starts an agent.
+
+## Install and update
+
+Two downloads come with each release:
+
+| File | Use |
+|---|---|
+| `AgentMonitor-0.2.1-win-x64-setup.exe` | Installer. Adds a Start menu entry and an uninstaller. |
+| `AgentMonitor-0.2.1-win-x64.zip` | Portable copy. Unzip it anywhere and run `agent-monitor.exe`. |
+
+Check the file against its SHA-256 checksum before you run it:
+
+| File | SHA-256 |
+|---|---|
+| `AgentMonitor-0.2.1-win-x64-setup.exe` | TBD |
+| `AgentMonitor-0.2.1-win-x64.zip` | TBD |
+
+**Install.** Run the setup file and follow the steps. The setup shows the install folder it will use. The default is `Agent Monitor` under the Programs folder.
+
+**Update.** Run the newer setup file. The installer finds the installed version and:
+
+- **Newer version:** updates the same folder in place. It closes a running Agent Monitor first (it asks you). It replaces the app files and removes only the old docs that the new version does not ship.
+- **Same version:** offers **Reinstall (repair)** or **Cancel**.
+- **Older version:** stops with a warning. Use `/ALLOWDOWNGRADE` to install it anyway.
+
+Your project data and settings are not changed by an update. See **Where data lives** below.
+
+**Silent setup flags** (for scripts):
+
+| Flag | Effect |
+|---|---|
+| `/SILENT` | Shows the progress bar, no questions. |
+| `/VERYSILENT` | No window at all. |
+| `/ALLOWDOWNGRADE` | Allows an older version to replace a newer one. Use with `/SILENT` or `/VERYSILENT`. |
+
+Example: `AgentMonitor-0.2.1-win-x64-setup.exe /VERYSILENT`. Pop-up messages are not hidden by `/SUPPRESSMSGBOXES`, so use `/SILENT` or `/VERYSILENT` for scripted updates.
+
+**Uninstall.** Use **Apps & Features**, or run `unins000.exe` in the install folder.
 
 ## Build and run
 
@@ -106,3 +157,7 @@ To reset one project, close the app and delete `<project folder>\.agentmonitor\`
 - `docs\test-report-m*.md`, `docs\review-m*.md`: test and review results per milestone.
 - `docs\backlog.md`: open findings and known gaps.
 - `docs\research-subscriptions.md`: how agents run on subscription tools instead of an API.
+
+## License
+
+Agent Monitor is open source under the [MIT License](LICENSE). Anyone may use, copy, change and share it, including in commercial products, as long as the copyright notice and license text are kept. The third-party crates it uses keep their own licenses; the release folder lists them in `THIRD-PARTY.txt`.

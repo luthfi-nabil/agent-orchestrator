@@ -60,6 +60,8 @@ pub struct CardView {
     /// 1 high, 2 normal, 3 low.
     pub priority: Option<u8>,
     pub deps: Vec<String>,
+    /// Optional parent PRD key (e.g. `"PRD-1"`), M25.
+    pub prd: Option<String>,
 }
 
 /// How the answer reached the asking agent.

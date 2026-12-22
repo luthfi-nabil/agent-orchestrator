@@ -867,6 +867,9 @@ mod tests {
             chat_unread: (0, 0),
             chat_confirm: false,
             workflow: Default::default(),
+            prds: Default::default(),
+            auto_sleep_minutes: 30,
+            sleep_background_tabs_on_start: true,
         }
     }
 

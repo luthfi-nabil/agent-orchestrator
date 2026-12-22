@@ -116,10 +116,35 @@ pub fn window<'a>(app: &'a App, mw: &'a MovedFloorWin) -> Element<'a, Message> {
     }) {
         layers = layers.push(overlay);
     }
-    if let Some(modal) = mw.modal {
+    if let Some(modal) = &mw.modal {
         let dialog = match modal {
             MovedModal::CloseTab => close_tab_dialog(app, mw, snap, &folder_name),
             MovedModal::CloseRecording => close_recording_dialog(app, mw, &folder_name),
+            MovedModal::SleepConfirm { agent, provider } => {
+                let agent_name = snap
+                    .and_then(|f| f.agents.iter().find(|a| a.id == *agent))
+                    .map_or_else(|| agent.clone(), |a| a.name.clone());
+                let prov_name = Provider::from_id(provider).name().to_string();
+                super::detail::sleep_confirm_dialog_with(
+                    t,
+                    &agent_name,
+                    &prov_name,
+                    msg(win, FloorWinMsg::CloseModal),
+                    msg(win, FloorWinMsg::SleepConfirmGo),
+                )
+            }
+            MovedModal::HandoffLead(m) => super::handoff::lead_modal_with(app, m, move |hm| {
+                msg(win, FloorWinMsg::Handoff(hm))
+            }),
+            MovedModal::HandoffWorker(m) => super::handoff::worker_modal_with(app, m, move |hm| {
+                msg(win, FloorWinMsg::Handoff(hm))
+            }),
+            MovedModal::StartHandedOffConfirm(c) => super::handoff::start_handed_off_modal_with(
+                t,
+                c,
+                msg(win, FloorWinMsg::CloseModal),
+                msg(win, FloorWinMsg::StartHandedOffConfirmGo),
+            ),
         };
         let scrim = t.scrim;
         layers = layers.push(iced::widget::opaque(
@@ -163,8 +188,10 @@ fn floor_header<'a>(
 
     // M24a/HF2 workflow flag pill in reduced floor window header.
     if let Some(wf) = snap.map(|f| &f.workflow) {
-        if !wf.has_any_file || wf.half_covered {
-            let (pill_label, tip_text) = if !wf.has_any_file {
+        if !wf.has_any_file || wf.half_covered || wf.drift_count > 0 {
+            let (pill_label, tip_text) = if wf.drift_count > 0 {
+                ("Workflow drift", "Newer workflow files differ from the saved master. Click to compare in the main window.")
+            } else if !wf.has_any_file {
                 (
                     "⚑ No workflow",
                     "No CLAUDE.md or AGENTS.md in this folder. Click to configure in main window.",
@@ -235,7 +262,21 @@ fn floor_header<'a>(
         Some(msg(win, FloorWinMsg::ToggleOpenInMain)),
     );
 
-    let header_row = row![left, grow(), move_back, open_main]
+    let mut right = row![].spacing(SP_2).align_y(Alignment::Center);
+    if let Some(n) = snap
+        .map(|f| f.start_all_eligible_count())
+        .filter(|&n| n > 0)
+    {
+        right = right.push(btn_sm(
+            &t,
+            format!("▶ Start all ({n})"),
+            Btn::Primary,
+            Some(msg(win, FloorWinMsg::StartAllAgents)),
+        ));
+    }
+    right = right.push(move_back).push(open_main);
+
+    let header_row = row![left, grow(), right]
         .spacing(SP_2)
         .align_y(Alignment::Center)
         .wrap()
@@ -269,11 +310,12 @@ fn list_pane<'a>(
     header_row = header_row
         .push(
             container(label("STATE", TS_XS, t.text_faint).font(UI_BOLD))
-                .width(Length::Fixed(116.0)),
+                .width(Length::Fixed(184.0)),
         )
         .push(
             container(label("QUEUE", TS_XS, t.text_faint).font(UI_BOLD)).width(Length::Fixed(72.0)),
-        );
+        )
+        .push(container(label("", TS_XS, t.text_faint).font(UI_BOLD)).width(Length::Fixed(158.0)));
     let header = container(header_row)
         .padding(Padding::from([0.0, SP_3]))
         .height(Length::Fixed(28.0))
@@ -381,6 +423,9 @@ fn agent_row<'a>(
     if let Some(b) = super::floor::assist_badge(&t, a) {
         name_line = name_line.push(b);
     }
+    if let Some(from) = &a.handed_off_from {
+        name_line = name_line.push(tag(format!("from {from}"), t.state_handoff));
+    }
     let who = row![
         avatar(&t, a, 22.0),
         container(if narrow {
@@ -416,12 +461,68 @@ fn agent_row<'a>(
         );
     }
 
+    let mut row_acts = row![].spacing(SP_1).align_y(Alignment::Center);
+    if a.kind == AgentKind::Temp || a.assist || a.is_archived() {
+        if a.can_handoff_worker() {
+            row_acts = row_acts.push(btn_sm(
+                &t,
+                "↗ Hand off",
+                Btn::Default,
+                Some(msg(win, FloorWinMsg::OpenHandoffWorker(a.id.clone()))),
+            ));
+        }
+    } else if a.stopping {
+        row_acts = row_acts.push(btn_sm(&t, "Stopping…", Btn::Default, None));
+    } else if a.is_handed_off() {
+        row_acts = row_acts.push(btn_sm(
+            &t,
+            "▶ Start…",
+            Btn::Default,
+            Some(msg(win, FloorWinMsg::StartHandedOffAsk(a.id.clone()))),
+        ));
+    } else if a.is_sleeping() || a.is_stopped_permanent() {
+        let lbl = if a.wake_failed.is_some() {
+            "▶ Retry start"
+        } else {
+            "▶ Start"
+        };
+        row_acts = row_acts.push(btn_sm(
+            &t,
+            lbl,
+            Btn::Primary,
+            Some(msg(win, FloorWinMsg::WakeAgent(a.id.clone()))),
+        ));
+    } else if a.can_sleep_manual() {
+        row_acts = row_acts.push(btn_sm(
+            &t,
+            "☽ Sleep",
+            Btn::Default,
+            Some(msg(win, FloorWinMsg::SleepAgent(a.id.clone()))),
+        ));
+    }
+    if a.kind != AgentKind::Temp && a.can_handoff_worker() {
+        row_acts = row_acts.push(btn_sm(
+            &t,
+            "↗ Hand off",
+            Btn::Default,
+            Some(msg(win, FloorWinMsg::OpenHandoffWorker(a.id.clone()))),
+        ));
+    }
+    let row_action: Element<'a, Message> = row_acts.into();
+
+    let state_el = super::floor::state_cell_with(t, Some(&floor.guard), a).map(move |m| match m {
+        Message::OpenDetail(id) => msg(win, FloorWinMsg::SelectAgent(id)),
+        other => other,
+    });
+
     r = r
+        .push(container(state_el).width(Length::Fixed(184.0)))
+        .push(container(queue_cell(t, win, a)).width(Length::Fixed(72.0)))
         .push(
-            container(super::floor::state_cell_with(t, Some(&floor.guard), a))
-                .width(Length::Fixed(116.0)),
-        )
-        .push(container(queue_cell(t, win, a)).width(Length::Fixed(72.0)));
+            container(row_action)
+                .width(Length::Fixed(158.0))
+                .align_right(Length::Fixed(158.0)),
+        );
 
     let row_bg = if selected {
         t.bg_selected
@@ -541,7 +642,7 @@ fn terminal_pane<'a>(
         );
     }
 
-    let actions = super::popout::bar_actions(row![
+    let mut act_row = row![
         label(format!("{cols}×{rows}"), TS_XS, t.text_faint),
         btn_sm(
             &t,
@@ -555,7 +656,50 @@ fn terminal_pane<'a>(
             Btn::Ghost,
             Some(msg(win, FloorWinMsg::TermFindOpen))
         ),
-    ]);
+    ];
+    if a.is_handed_off() {
+        act_row = act_row.push(btn_sm(
+            &t,
+            "▶ Start…",
+            Btn::Default,
+            Some(msg(win, FloorWinMsg::StartHandedOffAsk(a.id.clone()))),
+        ));
+    } else if a.is_sleeping() || a.is_stopped_permanent() {
+        let lbl = if a.wake_failed.is_some() {
+            "▶ Retry start"
+        } else {
+            "▶ Start"
+        };
+        act_row = act_row.push(btn_sm(
+            &t,
+            lbl,
+            Btn::Primary,
+            Some(msg(win, FloorWinMsg::WakeAgent(a.id.clone()))),
+        ));
+    } else if a.can_sleep_manual() {
+        act_row = act_row.push(btn_sm(
+            &t,
+            "☽ Sleep",
+            Btn::Default,
+            Some(msg(win, FloorWinMsg::SleepAgent(a.id.clone()))),
+        ));
+    }
+    if a.can_handoff_lead() {
+        act_row = act_row.push(btn_sm(
+            &t,
+            "↗ Continue on another model",
+            Btn::Default,
+            Some(msg(win, FloorWinMsg::OpenHandoffLead)),
+        ));
+    } else if a.can_handoff_worker() {
+        act_row = act_row.push(btn_sm(
+            &t,
+            "↗ Hand off job",
+            Btn::Default,
+            Some(msg(win, FloorWinMsg::OpenHandoffWorker(a.id.clone()))),
+        ));
+    }
+    let actions = super::popout::bar_actions(act_row);
     let bar = container(
         row![container(who).width(Length::Fill).clip(true), actions]
             .spacing(SP_2)
@@ -585,6 +729,14 @@ fn terminal_pane<'a>(
         Message::TermFindClose => msg(win, FloorWinMsg::TermFindClose),
         Message::TermFindQuery(q) => msg(win, FloorWinMsg::TermFindQuery(q)),
         Message::TermFindStep(fwd) => msg(win, FloorWinMsg::TermFindStep(fwd)),
+        Message::WakeAgent(id) => msg(win, FloorWinMsg::WakeAgent(id)),
+        Message::StartFresh(id) => msg(win, FloorWinMsg::StartFresh(id)),
+        Message::StartHandedOffAsk(id) => msg(win, FloorWinMsg::StartHandedOffAsk(id)),
+        Message::OpenDetail(id) => msg(win, FloorWinMsg::SelectAgent(id)),
+        Message::Nav(Screen::Providers) => msg(
+            win,
+            FloorWinMsg::OpenInMain(OpenInMainTarget::Screen(Screen::Providers)),
+        ),
         other => other,
     });
 
@@ -626,19 +778,31 @@ fn terminal_pane<'a>(
             floor: mw.floor,
             agent: a,
             queue: floor.queues.get(&a.id),
+            prds: &floor.prds,
             win_h: mw.win_size.height,
             composer_drag: mw.composer_drag.is_some(),
             editor_id: iced::widget::Id::from(format!("composer-box-{}", mw.tab_key)),
         },
     )
     .map(move |m| match m {
+        Message::ComposerIn(_, _, crate::composer::ComposerMsg::OpenPrd(opt)) => {
+            msg(win, FloorWinMsg::OpenInMain(OpenInMainTarget::Prd(opt)))
+        }
+        Message::ComposerIn(_, _, crate::composer::ComposerMsg::CreatePrd) => {
+            msg(win, FloorWinMsg::OpenInMain(OpenInMainTarget::PrdCreate))
+        }
         Message::ComposerIn(_, agent, cm) => msg(win, FloorWinMsg::Composer(agent, cm)),
         Message::ComposerResizeStart => msg(win, FloorWinMsg::ComposerResizeStart),
         Message::ComposerResizeReset => msg(win, FloorWinMsg::ComposerResizeReset),
         Message::Restore(id) => msg(win, FloorWinMsg::Restore(id)),
         Message::Restart(id) => msg(win, FloorWinMsg::Restart(id)),
         Message::StartFresh(id) => msg(win, FloorWinMsg::StartFresh(id)),
+        Message::WakeAgent(id) => msg(win, FloorWinMsg::WakeAgent(id)),
         Message::QueuePauseToggle(id) => msg(win, FloorWinMsg::QueuePauseToggle(id)),
+        Message::OpenHandoffLead => msg(win, FloorWinMsg::OpenHandoffLead),
+        Message::OpenHandoffWorker(id) => msg(win, FloorWinMsg::OpenHandoffWorker(id)),
+        Message::StartHandedOffAsk(id) => msg(win, FloorWinMsg::StartHandedOffAsk(id)),
+        Message::OpenDetail(id) => msg(win, FloorWinMsg::SelectAgent(id)),
         other => other,
     });
 
@@ -704,6 +868,7 @@ fn open_in_main_layer<'a>(
             OpenInMainTarget::Screen(Screen::Board)
         ),
         item("Plan".to_string(), OpenInMainTarget::Screen(Screen::Plan)),
+        item("PRDs".to_string(), OpenInMainTarget::Prd(None)),
         item(
             "Workflow".to_string(),
             OpenInMainTarget::Screen(Screen::Workflow)

@@ -222,6 +222,7 @@ pub(crate) enum Job {
         item: QueueItem,
         steer: bool,
         top: bool,
+        wake_note: Option<String>,
     },
     /// An edit: keep `keep`, add the copies, delete the files of `removed`.
     Edit {
@@ -349,6 +350,21 @@ impl Floor {
         None
     }
 
+    /// Refusal reason when a Steer targets a sleeping agent whose queue has a steer-blocking
+    /// pause (`review-m23c.md` S2).
+    pub(crate) fn sleeping_steer_pause_refusal(&self, agent: &str) -> Option<String> {
+        let rt = self.rts.get(agent)?;
+        if rt.queue.blocks_steer() {
+            let why = rt
+                .queue
+                .strongest_pause()
+                .map(|k| k.name())
+                .unwrap_or("paused");
+            return Some(format!("the queue is paused ({why}); resume it first"));
+        }
+        None
+    }
+
     /// The composer's Send (`Idle`) and Steer (`Now`).
     pub(crate) fn composer_send(
         &mut self,
@@ -357,6 +373,7 @@ impl Floor {
         refs: Vec<AttachmentRef>,
         delivery: Delivery,
         top: bool,
+        prd_id: Option<String>,
     ) {
         if self.registry.get(agent).is_none() || self.teardowns.is_tearing_down(agent) {
             self.fault(
@@ -367,13 +384,28 @@ impl Floor {
             return;
         }
         self.ensure_runtime(agent);
-        let steer = delivery == Delivery::Now;
+        let mut delivery = delivery;
+        let mut steer = delivery == Delivery::Now;
+        let mut wake_note: Option<String> = None;
         if text.trim().is_empty() && refs.is_empty() {
             self.composer_refuse(agent, "nothing to send".into(), steer);
             return;
         }
         if steer {
-            if let Some(why) = self.steer_refusal(agent) {
+            if self.is_agent_sleeping(agent) {
+                if let Some(why) = self.sleeping_steer_pause_refusal(agent) {
+                    self.log(
+                        EventKind::Steer,
+                        Some(agent),
+                        json!({ "source": "user", "outcome": "refused", "reason": &why }),
+                    );
+                    self.composer_refuse(agent, why, true);
+                    return;
+                }
+                delivery = Delivery::Idle;
+                steer = false;
+                wake_note = Some("Waking sleeping agent — Steer queued as normal prompt.".into());
+            } else if let Some(why) = self.steer_refusal(agent) {
                 self.log(
                     EventKind::Steer,
                     Some(agent),
@@ -383,6 +415,18 @@ impl Floor {
                 return;
             }
         }
+        let validated_prd_id = if let Some(raw) = prd_id.as_deref().filter(|s| !s.trim().is_empty())
+        {
+            match self.resolve_targetable_prd(raw) {
+                Ok((meta, _)) => Some(meta.id.clone()),
+                Err(why) => {
+                    self.composer_refuse(agent, why, steer);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let limits = self.settings.attachment_limits;
         let prepared = match prepare(&refs, &limits) {
             Ok(p) => p,
@@ -393,6 +437,7 @@ impl Floor {
         };
         let mut item = QueueItem::prompt(QueueSource::User, text);
         item.delivery = delivery;
+        item.prd_id = validated_prd_id;
         if !prepared.iter().any(|p| p.kind != AttachmentKind::Folder) {
             // Nothing to copy: folders are passed as paths.
             let recs = match copy_all(&prepared, &[PathBuf::new()]) {
@@ -411,7 +456,7 @@ impl Floor {
                 }
             };
             item.attachments = recs;
-            self.finish_add(agent, item, steer, top);
+            self.finish_add(agent, item, steer, top, wake_note);
             return;
         }
         let dir = self.layout.agent(agent).attachments_of(&item.id);
@@ -419,15 +464,28 @@ impl Floor {
         self.composer.jobs.push(CopyJob {
             agent: agent.to_owned(),
             dirs: vec![dir],
-            job: Job::Add { item, steer, top },
+            job: Job::Add {
+                item,
+                steer,
+                top,
+                wake_note,
+            },
             rx,
         });
     }
 
     /// The copies are done: put the item into the queue.
-    fn finish_add(&mut self, agent: &str, item: QueueItem, steer: bool, top: bool) {
+    fn finish_add(
+        &mut self,
+        agent: &str,
+        item: QueueItem,
+        steer: bool,
+        top: bool,
+        wake_note: Option<String>,
+    ) {
         let owner = item.id.clone();
         let n = item.attachments.len();
+        let prd_log = item.prd_id.clone();
         let is_user = item.source == QueueSource::User;
         let history_text = (is_user && item.kind == am_core::queue::QueueKind::Prompt)
             .then(|| item.text.clone())
@@ -458,7 +516,7 @@ impl Floor {
                     self.log(
                         EventKind::QueueAdd,
                         Some(agent),
-                        json!({ "item": id, "source": "user", "kind": "prompt", "attachments": n }),
+                        json!({ "item": id, "source": "user", "kind": "prompt", "attachments": n, "prd": prd_log }),
                     );
                 }
                 Err(e) => {
@@ -471,6 +529,17 @@ impl Floor {
         if is_user {
             self.pause_remove(agent, am_core::queue::PauseKind::Cancelled);
         }
+        if !steer && is_user {
+            self.try_wake_for_work(
+                agent,
+                if wake_note.is_some() {
+                    "user-steer"
+                } else {
+                    "user-send"
+                },
+                true,
+            );
+        }
         if let Some(text) = history_text {
             self.record_prompt_history(agent, &text);
         }
@@ -479,6 +548,7 @@ impl Floor {
             item: owner,
             steer,
             attachments: n,
+            wake_note,
         }));
     }
 
@@ -622,11 +692,12 @@ impl Floor {
                     mut item,
                     steer,
                     top,
+                    wake_note,
                 },
                 Ok(mut recs),
             ) => {
                 item.attachments = recs.pop().unwrap_or_default();
-                self.finish_add(&agent, item, steer, top);
+                self.finish_add(&agent, item, steer, top, wake_note);
             }
             (Job::Add { .. }, Err(why)) | (Job::Edit { .. }, Err(why)) => {
                 self.fault(

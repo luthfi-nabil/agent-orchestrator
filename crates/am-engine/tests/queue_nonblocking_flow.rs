@@ -36,7 +36,9 @@ impl am_engine::Provider for TeleStrict {
                 session_id: None,
             }),
             "prompt" => Some(Telemetry::Prompt { text: None }),
-            "stop" => Some(Telemetry::Stop),
+            "stop" => Some(Telemetry::Stop {
+                bg_work: am_core::sleep::BgWorkState::None,
+            }),
             _ => None,
         }
     }
@@ -201,6 +203,7 @@ fn nonblocking_failed_queue_setting_controls_pause_bypass_resume_and_retry() {
                 attachments: vec![],
                 delivery: Delivery::Idle,
                 top: false,
+                prd_id: None,
             },
         );
     }
@@ -277,6 +280,7 @@ fn nonblocking_failed_queue_setting_controls_pause_bypass_resume_and_retry() {
                 attachments: vec![],
                 delivery: Delivery::Idle,
                 top: false,
+                prd_id: None,
             },
         );
     }

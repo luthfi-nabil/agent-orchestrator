@@ -428,6 +428,7 @@ impl App {
                         let open_log = scr == Screen::EventLog;
                         let open_fleet = scr == Screen::Fleet;
                         let open_workflow = scr == Screen::Workflow;
+                        let open_prds = scr == Screen::Prds;
                         self.screen = scr;
                         self.term_focused = false;
                         if open_log {
@@ -439,6 +440,9 @@ impl App {
                         if open_workflow {
                             self.ensure_workflow_screen_loaded();
                         }
+                        if open_prds {
+                            self.ensure_prd_screen_loaded();
+                        }
                         return task;
                     }
                     OpenInMainTarget::DetailTab { agent, tab } => {
@@ -448,6 +452,12 @@ impl App {
                         let _ = self.update_detail(Message::DetailTab(tab));
                         return task;
                     }
+                    OpenInMainTarget::Prd(opt_id) => {
+                        return self.open_prd_in_main(floor, opt_id, false);
+                    }
+                    OpenInMainTarget::PrdCreate => {
+                        return self.open_prd_in_main(floor, None, true);
+                    }
                 }
             }
             FloorWinMsg::StartFresh(id) => self.start_fresh_in(floor, id),
@@ -455,6 +465,47 @@ impl App {
                 self.backend.send(floor, EngineCommand::RestoreAgent(id));
             }
             FloorWinMsg::Restart(id) => self.restart_agent_in(floor, id),
+            FloorWinMsg::SleepAgent(id) => self.sleep_agent_in(floor, id, false),
+            FloorWinMsg::SleepConfirmGo => {
+                let agent = if let Some(mw) = self.moved_windows.get_mut(&win) {
+                    match mw.modal.take() {
+                        Some(MovedModal::SleepConfirm { agent, .. }) => Some(agent),
+                        other => {
+                            mw.modal = other;
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                if let Some(agent) = agent {
+                    self.sleep_agent_in(floor, agent, true);
+                }
+            }
+            FloorWinMsg::WakeAgent(id) => self.wake_agent_in(floor, id),
+            FloorWinMsg::StartAllAgents => {
+                self.backend.send(floor, EngineCommand::StartAllAgents);
+            }
+            FloorWinMsg::OpenHandoffLead => self.open_handoff_lead_in(floor),
+            FloorWinMsg::OpenHandoffWorker(source) => self.open_handoff_worker_in(floor, source),
+            FloorWinMsg::StartHandedOffAsk(agent) => self.open_start_handed_off_in(floor, agent),
+            FloorWinMsg::StartHandedOffConfirmGo => {
+                let confirm = if let Some(mw) = self.moved_windows.get_mut(&win) {
+                    match mw.modal.take() {
+                        Some(MovedModal::StartHandedOffConfirm(c)) => Some(c),
+                        other => {
+                            mw.modal = other;
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                if let Some(c) = confirm {
+                    self.confirm_start_handed_off(c.floor, c.agent);
+                }
+            }
+            FloorWinMsg::Handoff(m) => return self.update_handoff_in_moved(win, m),
             FloorWinMsg::QueuePauseToggle(agent) => self.toggle_queue_pause_in(floor, agent),
             FloorWinMsg::PopOut(id) => return self.pop_out(floor, id),
             FloorWinMsg::TermKey(bytes) => {

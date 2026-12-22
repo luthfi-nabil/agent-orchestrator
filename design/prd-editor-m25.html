@@ -1,0 +1,1051 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRD Creator &amp; Editor (M25.1) — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m10.css">
+<link rel="stylesheet" href="styles-m23a.css">
+<link rel="stylesheet" href="styles-m24.css">
+<link rel="stylesheet" href="styles-m25.css">
+</head>
+<body>
+<div class="shell">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="folder-chip">auth-platform</span>
+    <span class="muted small">PRD Creator &amp; Editor · M25.1</span>
+    <span class="grow"></span>
+    <span class="tag m25-tag">M25 · PRDs</span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle title="Toggle dark / light theme">◐</button>
+  </header>
+
+  <nav class="sidebar">
+    <div class="nav-label">M25 mockups</div>
+    <a class="nav-item active" href="prd-editor-m25.html"><span class="glyph">◫</span><span class="grow">PRD Creator &amp; Editor</span></a>
+    <a class="nav-item" href="composer-prd-mode-m25.html"><span class="glyph">✎</span><span class="grow">Composer PRD Mode</span></a>
+    <a class="nav-item" href="board-plan-prd-m25.html"><span class="glyph">☰</span><span class="grow">Board &amp; Plan Linkage</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#live"><span class="grow">1 · Interactive Screen::Prds</span></a>
+    <a class="nav-item" href="#catalog-ref"><span class="grow">2 · 12-Section Catalog</span></a>
+    <a class="nav-item" href="#rules"><span class="grow">3 · Storage &amp; Safety Rules</span></a>
+    <div class="nav-label">Related mockups</div>
+    <a class="nav-item" href="workflow-editor-m24.html"><span class="glyph">↗</span><span class="grow">Workflow editor (M24)</span></a>
+    <div class="sidebar-foot">Card AMN-110 · M25-D01.<br>Plan: <code>app/docs/plan-m25.md</code></div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>PRD Creator &amp; Editor · Screen::Prds (M25.1)</h1>
+        <span class="muted small">Multiple PRDs per project folder stored in <code>.agentmonitor\prds\</code> (<code>index.json</code> + stable <code>PRD-N.md</code>). Reuses M24's byte-exact structured Markdown editor with <code>###</code> sub-sections, a 12-section industry catalog, custom sections, SHA-256 disk-conflict compare, and safe delete/archive flows.</span>
+      </div>
+      <span class="grow"></span>
+      <a class="btn" href="composer-prd-mode-m25.html">Composer PRD Mode ↗</a>
+    </div>
+
+    <div class="page-body">
+
+      <!-- ============ 1. LIVE INTERACTIVE SCREEN::PRDS ============ -->
+      <section class="col gap-3" id="live">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>1 · State switcher &amp; interactive workspace</h2>
+          <span class="muted small">Switch between all 7 states below, or interact directly: filter/search PRDs, create a new PRD, edit sections/rows, add <code>###</code> sub-sections, open the 12-item catalog popover, inspect <b>Compare</b> diff, or test Delete vs Archive.</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-body col gap-2">
+            <div class="state-sw" id="prd-switcher"></div>
+            <span class="muted small" id="prd-state-note"></span>
+          </div>
+        </div>
+
+        <div class="m25-app-frame" id="prd-frame"></div>
+      </section>
+
+      <!-- ============ 2. 12-SECTION CATALOG REFERENCE ============ -->
+      <section class="col gap-3" id="catalog-ref">
+        <h2>2 · Recommended 12-section PRD catalog</h2>
+        <div class="panel">
+          <table class="table rules">
+            <thead>
+              <tr>
+                <th style="width:44px">#</th>
+                <th style="width:280px">Heading (<code>##</code>)</th>
+                <th style="width:140px">Default mode</th>
+                <th>Starter structure &amp; guidance</th>
+              </tr>
+            </thead>
+            <tbody id="catalog-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ============ 3. STORAGE & SAFETY RULES ============ -->
+      <section class="col gap-3" id="rules">
+        <h2>3 · Storage, round-trip &amp; safety rules (M25.1a–g)</h2>
+        <div class="panel"><table class="table rules"><tbody>
+          <tr><td>On-disk layout</td><td>Stored per project folder in <code>&lt;project&gt;\.agentmonitor\prds\</code>: <code>index.json</code> (monotonic <code>nextId</code>, metadata, persisted composer preferences) and stable <code>PRD-1.md</code>, <code>PRD-2.md</code> files. Deleted IDs are never reused; renaming a title never breaks file paths.</td></tr>
+          <tr><td>Markdown reuse</td><td>Reuses <code>am-core::workflow</code> parser/renderer with zero edits to <code>workflow.rs</code>: byte-exact round-trip for untouched sections, indented <code>###</code> Description sub-sections (subtree reorder &amp; delete), <b>Kept as written</b> chip for tables/code fences/nested lists, and <code>&lt;...&gt;</code> placeholder highlighting.</td></tr>
+          <tr><td>Open &amp; Save guards</td><td>Open enforces 1 MiB max size and valid UTF-8. Save checks SHA-256 against <code>expect_hash</code> before atomic write; on mismatch, pauses Save and offers <b>Reload (lose edits)</b> or <b>Compare</b> line diff.</td></tr>
+          <tr><td>Delete vs Archive</td><td><b>Archive</b> preserves <code>PRD-N.md</code> and linked Board card history while blocking accidental PRD Dev Mode targeting. <b>Delete</b> removes the file &amp; index entry, resets composer prefs to Normal, and clears <code>"prd"</code> on linked <code>tasks.json</code> cards after showing the exact linked card count.</td></tr>
+          <tr><td>Architecture boundary</td><td><code>screens/prd.rs</code> imports zero <code>am_core</code>/<code>am_engine</code> types and does zero disk I/O. <b>Open in editor</b> is guarded under <code>cfg!(test) || AM_DEMO</code> (M24-HF1).</td></tr>
+        </tbody></table></div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script src="mock.js"></script>
+<script>
+(function () {
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function highlightPlaceholders(escapedHtml) {
+    return escapedHtml.replace(/&lt;([^&\n]{2,90})&gt;/g, '<span class="wf-ph">&lt;$1&gt;</span>');
+  }
+
+  function countPlaceholders(text) {
+    var m = String(text || '').match(/<[^>\n]{2,90}>/g);
+    return m ? m.length : 0;
+  }
+
+  var KEPT_TIP = 'This section has content the editor does not model (table, code fence, #### heading, or nested list). It is saved byte-for-byte as you leave it.';
+  var LIST_DISABLED_TIP = 'Text has more than list items';
+
+  var CATALOG = [
+    { key: 'executive_summary', title: 'Executive Summary / Overview', mode: 'Description', desc: 'What we are building, why now, and expected outcome.', body: '<2–3 sentences summarizing what we are building, why now, and the expected outcome.>' },
+    { key: 'background', title: 'Background & Context', mode: 'Description', desc: 'Current state, prior work, user feedback, or technical context.', body: '<Current state, prior work, user feedback, or technical/business context motivating this PRD.>' },
+    { key: 'problem_statement', title: 'Problem Statement', mode: 'Description', desc: 'Who is affected, what fails today, and cost of inaction.', body: '<Who is affected, what fails or hurts today, and the cost of not solving it.>' },
+    { key: 'goals_metrics', title: 'Goals & Success Criteria', mode: 'List (Bullets)', desc: 'Primary goals, measurable KPIs, and guardrails/non-goals.', listKind: 'bullet', items: ['Goal: <primary outcome to achieve>', 'Metric / KPI: <measurable target and baseline>', 'Guardrail / Non-goal: <what must not regress>'] },
+    { key: 'personas', title: 'Target Audience / Personas', mode: 'List (Bullets)', desc: 'Primary and secondary user personas and their core workflows.', listKind: 'bullet', items: ['<Primary persona>: <role, core workflow, and main need>', '<Secondary persona>: <role and touchpoint>'] },
+    { key: 'scope', title: 'Scope', mode: 'Desc + 2 ### subs', desc: 'Delivery boundaries with In Scope (MVP) & Out of Scope sub-sections.', body: '<Brief summary of delivery boundaries.>', subs: [
+      { title: 'In Scope (MVP)', body: '- <Must-have capability for initial release>' },
+      { title: 'Out of Scope / Future Phases', body: '- <Explicitly deferred item and why>' }
+    ]},
+    { key: 'requirements', title: 'User Stories & Functional Requirements', mode: 'Description', desc: 'User stories, priority tiers, and pass/fail acceptance criteria.', body: 'As a <persona>, I want <capability> so that <benefit>.\n- Priority: P1 (Must-have)\n- Acceptance criteria: <verifiable pass/fail condition>' },
+    { key: 'ux_design', title: 'UX & Design Considerations', mode: 'List (Bullets)', desc: 'Entry points, empty/loading/error states, accessibility & themes.', listKind: 'bullet', items: ['Entry points & core user flows: <...>', 'Empty, loading, and error states: <...>', 'Responsiveness, accessibility & theme notes: <...>'] },
+    { key: 'technical_nfr', title: 'Technical Constraints & Non-Functional Requirements', mode: 'List (Bullets)', desc: 'Latency, security, compatibility, storage & architecture limits.', listKind: 'bullet', items: ['Performance & latency: <...>', 'Security, privacy & permissions: <...>', 'Compatibility, storage & migration: <...>', 'Architecture constraints: <...>'] },
+    { key: 'risks_dependencies', title: 'Dependencies, Risks & Assumptions', mode: 'List (Bullets)', desc: 'Upstream dependencies, failure risks with mitigations, assumptions.', listKind: 'bullet', items: ['Dependency: <upstream milestone, service, or team>', 'Risk & mitigation: <failure mode and mitigation plan>', 'Assumption: <condition assumed to hold>'] },
+    { key: 'milestones', title: 'Milestones / Phasing & Delivery Plan', mode: 'List (Numbered)', desc: 'Phased rollout steps from MVP to verification & release.', listKind: 'numbered', items: ['Phase 1 (MVP): <core deliverable>', 'Phase 2 (Follow-up): <enhancements>', 'Verification & rollout: <testing, review, release>'] },
+    { key: 'open_questions', title: 'Open Questions', mode: 'List (Bullets)', desc: 'Unresolved decisions with owner and target resolution date.', listKind: 'bullet', items: ['<Decision needed> — Owner: <name> · Target: <date>'] }
+  ];
+
+  // Fill reference table
+  document.getElementById('catalog-table-body').innerHTML = CATALOG.map(function (c, i) {
+    return '<tr><td class="mono faint">' + (i + 1) + '</td><td><b>' + esc(c.title) + '</b></td>' +
+      '<td><span class="tag">' + esc(c.mode) + '</span></td>' +
+      '<td class="muted small">' + esc(c.desc) + '</td></tr>';
+  }).join('');
+
+  function makeInitialPrds() {
+    return [
+      { id: 'PRD-1', title: 'User Authentication & SSO', status: 'active', owner: 'lead', milestone: 'M26', done: 3, total: 8, doing: 2, blocked: 1, updated: '14 min ago', file: 'PRD-1.md' },
+      { id: 'PRD-2', title: 'Webhook Event Replay & Dead-Letter Queue', status: 'draft', owner: 'backend', milestone: 'M27', done: 1, total: 4, doing: 1, blocked: 0, updated: '2 h ago', file: 'PRD-2.md' },
+      { id: 'PRD-3', title: 'Workspace Export & Audit Bundle', status: 'done', owner: 'lead', milestone: 'M25', done: 5, total: 5, doing: 0, blocked: 0, updated: 'yesterday', file: 'PRD-3.md' },
+      { id: 'PRD-4', title: 'Legacy OAuth1 Migration Notes', status: 'archived', owner: 'platform', milestone: 'M23', done: 2, total: 2, doing: 0, blocked: 0, updated: '6 days ago', file: 'PRD-4.md' }
+    ];
+  }
+
+  function makePrd1Sections() {
+    return [
+      {
+        id: 'sec-0', level: 1, key: null, title: 'PRD-1: User Authentication & SSO',
+        mode: 'desc', kept: false, dirty: false,
+        text: '- **PRD ID:** PRD-1\n- **Status:** Active\n- **Owner:** lead\n- **Target Milestone:** M26'
+      },
+      {
+        id: 'sec-1', level: 2, key: 'executive_summary', title: 'Executive Summary / Overview',
+        mode: 'desc', kept: false, dirty: false,
+        text: 'Introduce unified OIDC Single Sign-On (Google Workspace, Okta, Entra ID) alongside passkey-first local sign-in so enterprise teams can manage access centrally without breaking existing local workspaces.'
+      },
+      {
+        id: 'sec-2', level: 2, key: 'goals_metrics', title: 'Goals & Success Criteria',
+        mode: 'list', listKind: 'bullet', kept: false, dirty: true,
+        items: [
+          'Goal: Enterprise SSO login completes in under 2 seconds with zero manual token copy-paste.',
+          'Metric / KPI: 99.5% OIDC callback success rate across Windows & macOS desktop builds.',
+          'Guardrail / Non-goal: Offline local sessions must continue working with zero API keys.'
+        ],
+        text: ''
+      },
+      {
+        id: 'sec-3', level: 2, key: 'scope', title: 'Scope',
+        mode: 'desc', kept: false, dirty: false,
+        text: 'Covers desktop loopback OIDC flow, encrypted OS keychain refresh tokens, and organization role mapping for M26.'
+      },
+      {
+        id: 'sec-4', level: 3, key: null, title: 'In Scope (MVP)',
+        mode: 'desc', kept: false, dirty: false,
+        text: '- PKCE OAuth2 / OIDC loopback callback on 127.0.0.1\n- Okta, Google Workspace, and Microsoft Entra ID presets\n- Automatic silent token refresh + session revocation banner'
+      },
+      {
+        id: 'sec-5', level: 3, key: null, title: 'Out of Scope / Future Phases',
+        mode: 'desc', kept: false, dirty: false,
+        text: '- SAML 2.0 XML IdP integration (deferred to M28)\n- SCIM directory sync and automated seat deprovisioning'
+      },
+      {
+        id: 'sec-6', level: 2, key: 'requirements', title: 'User Stories & Functional Requirements',
+        mode: 'desc', kept: true, dirty: false,
+        text: 'As a workspace admin, I want to configure an OIDC issuer URL so team members sign in with corporate SSO.\n\n| Requirement | Priority | Acceptance Criteria |\n|---|---|---|\n| PKCE Loopback | P1 | Random ephemeral port on 127.0.0.1; state verified |\n| Keychain Storage | P1 | Tokens stored in Windows Credential Manager |\n| Revoke Session | P2 | Logout invalidates local + remote refresh token |\n\n```json\n{ "issuer": "https://sso.example.com", "pkce": "S256" }\n```'
+      },
+      {
+        id: 'sec-7', level: 2, key: 'milestones', title: 'Milestones / Phasing & Delivery Plan',
+        mode: 'list', listKind: 'numbered', kept: false, dirty: true,
+        items: [
+          'Phase 1 (MVP): OIDC PKCE loopback + Windows Credential Manager storage (M26)',
+          'Phase 2 (Follow-up): Organization role sync & audit events (<target date>)',
+          'Verification & rollout: Integration suite + security review by <reviewer owner>'
+        ],
+        text: ''
+      }
+    ];
+  }
+
+  var STATES = {
+    empty:    { label: '1 · Empty state', note: 'No PRDs in the current folder yet. Shows "Create from template" (12 best-practice sections) and "Start blank" cards. Sidebar ◫ PRDs sits cleanly below ¶ Plan.' },
+    list:     { label: '2 · PRD List + Sidebar', note: 'Folder with 4 PRDs: PRD-1 Active (3/8 done), PRD-2 Draft (1/4 done), PRD-3 Done (5/5 done), PRD-4 Archived. Filter by status, search, change status, or open any PRD.' },
+    create:   { label: '3 · Create modal', note: 'Modal choosing "From template" (12 recommended sections) vs "Blank" (pick from catalog or custom), with Title, Owner, and Target Milestone.' },
+    editor:   { label: '4 · Structured Editor', note: 'Edit PRD-1 with Metadata strip, left section tree (#, ##, indented ### In Scope / Out of Scope, dirty dots, + Sub, 12-item Recommended catalog popover, + Custom section), and right editor (List Bullets/Numbered vs Description, disabled List tooltip, Kept as written, <...> placeholder highlight).' },
+    preview:  { label: '5 · Markdown Preview', note: 'Live rendered Markdown preview of PRD-1 with <...> placeholders highlighted and raw Markdown inspection.' },
+    conflict: { label: '6 · Disk Conflict + Compare', note: 'PRD-1.md was edited externally on disk (SHA-256 mismatch). Save is paused; banner offers Reload (lose edits) and Compare line diff (Disk vs Mine).' },
+    delete:   { label: '7 · Delete modal', note: 'Confirming delete of PRD-1 warns that 8 Board cards are linked and will have their PRD link cleared, offering "Archive instead" to keep history.' }
+  };
+
+  var st = {
+    preset: 'list',
+    prds: makeInitialPrds(),
+    nextId: 5,
+    statusFilter: 'all',
+    search: '',
+    view: 'list', // 'empty' | 'list' | 'editor'
+    modal: null,  // null | 'create' | 'delete'
+    deleteTarget: 'PRD-1',
+    createMode: 'template', // 'template' | 'blank'
+    createTitle: 'Audit Log Export & Retention Policy',
+    createOwner: 'lead',
+    createMilestone: 'M27',
+    openPrdId: 'PRD-1',
+    editorTab: 'edit', // 'edit' | 'preview'
+    sections: makePrd1Sections(),
+    selectedSec: 'sec-7',
+    nextSecNum: 20,
+    catalogOpen: false,
+    customOpen: false,
+    customTitle: '',
+    customAsList: true,
+    conflict: false,
+    compareOpen: false,
+    metaDirty: false,
+    toast: null
+  };
+
+  function getOpenPrd() {
+    return st.prds.find(function (p) { return p.id === st.openPrdId; }) || st.prds[0];
+  }
+
+  function statusLabel(s) {
+    return { draft: 'Draft', active: 'Active', done: 'Done', archived: 'Archived' }[s] || s;
+  }
+
+  function renderMarkdown(secs) {
+    var md = secs.map(function (s) {
+      var hashes = s.level === 1 ? '# ' : (s.level === 3 ? '### ' : '## ');
+      var body = s.mode === 'list'
+        ? s.items.map(function (it, idx) { return (s.listKind === 'numbered' ? (idx + 1) + '. ' : '- ') + it; }).join('\n')
+        : s.text;
+      return hashes + s.title + '\n\n' + body;
+    }).join('\n\n');
+    return md;
+  }
+
+  function mdToHtml(src) {
+    var lines = src.replace(/\r/g, '').split('\n'), out = [], i = 0, list = null;
+    function closeList() { if (list) { out.push('</' + list + '>'); list = null; } }
+    function inline(s) {
+      var e = esc(s);
+      e = highlightPlaceholders(e);
+      return e
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+    }
+    while (i < lines.length) {
+      var l = lines[i], m;
+      if (/^```/.test(l)) {
+        closeList(); var code = []; i++;
+        while (i < lines.length && !/^```/.test(lines[i])) code.push(esc(lines[i++]));
+        out.push('<pre><code>' + code.join('\n') + '</code></pre>'); i++; continue;
+      }
+      if (/^\|/.test(l)) {
+        closeList(); var rows = [];
+        while (i < lines.length && /^\|/.test(lines[i])) { rows.push(lines[i++]); }
+        var th = rows[0].split('|').slice(1, -1).map(function (c) { return '<th>' + inline(c.trim()) + '</th>'; }).join('');
+        var bodyRows = rows.slice(2).map(function (r) {
+          return '<tr>' + r.split('|').slice(1, -1).map(function (c) { return '<td>' + inline(c.trim()) + '</td>'; }).join('') + '</tr>';
+        }).join('');
+        out.push('<table class="table" style="margin:8px 0;border:1px solid var(--border)"><thead><tr>' + th + '</tr></thead><tbody>' + bodyRows + '</tbody></table>');
+        continue;
+      }
+      if (!l.trim()) { closeList(); i++; continue; }
+      if ((m = /^(#{1,3})\s+(.*)$/.exec(l))) { closeList(); out.push('<h' + m[1].length + '>' + inline(m[2]) + '</h' + m[1].length + '>'); i++; continue; }
+      if ((m = /^-\s+(.*)$/.exec(l))) { if (list !== 'ul') { closeList(); out.push('<ul>'); list = 'ul'; } out.push('<li>' + inline(m[1]) + '</li>'); i++; continue; }
+      if ((m = /^\d+\.\s+(.*)$/.exec(l))) { if (list !== 'ol') { closeList(); out.push('<ol>'); list = 'ol'; } out.push('<li>' + inline(m[1]) + '</li>'); i++; continue; }
+      closeList(); out.push('<p>' + inline(l) + '</p>'); i++;
+    }
+    closeList();
+    return out.join('\n');
+  }
+
+  function subtreeRange(idx) {
+    var lv = st.sections[idx].level;
+    if (lv !== 2) return [idx, idx + 1];
+    var end = idx + 1;
+    while (end < st.sections.length && st.sections[end].level === 3) end++;
+    return [idx, end];
+  }
+
+  function findParentTitle(idx) {
+    for (var i = idx - 1; i >= 0; i--) {
+      if (st.sections[i].level === 2) return st.sections[i].title;
+    }
+    return '';
+  }
+
+  function selectPreset(p) {
+    st.preset = p;
+    st.modal = null;
+    st.conflict = false;
+    st.compareOpen = false;
+    st.catalogOpen = false;
+    st.customOpen = false;
+    st.toast = null;
+    st.statusFilter = 'all';
+    st.search = '';
+
+    if (p === 'empty') {
+      st.prds = [];
+      st.view = 'empty';
+    } else if (p === 'list') {
+      st.prds = makeInitialPrds();
+      st.view = 'list';
+    } else if (p === 'create') {
+      st.prds = makeInitialPrds();
+      st.view = 'list';
+      st.modal = 'create';
+      st.createMode = 'template';
+    } else if (p === 'editor') {
+      st.prds = makeInitialPrds();
+      st.openPrdId = 'PRD-1';
+      st.sections = makePrd1Sections();
+      st.selectedSec = 'sec-6'; // Show Kept as written + disabled List tooltip immediately, user can click sec-7 for numbered/placeholders or sec-4 for ### sub
+      st.editorTab = 'edit';
+      st.view = 'editor';
+      st.catalogOpen = true;
+    } else if (p === 'preview') {
+      st.prds = makeInitialPrds();
+      st.openPrdId = 'PRD-1';
+      st.sections = makePrd1Sections();
+      st.editorTab = 'preview';
+      st.view = 'editor';
+    } else if (p === 'conflict') {
+      st.prds = makeInitialPrds();
+      st.openPrdId = 'PRD-1';
+      st.sections = makePrd1Sections();
+      st.selectedSec = 'sec-2';
+      st.editorTab = 'edit';
+      st.view = 'editor';
+      st.conflict = true;
+      st.compareOpen = true;
+    } else if (p === 'delete') {
+      st.prds = makeInitialPrds();
+      st.view = 'list';
+      st.modal = 'delete';
+      st.deleteTarget = 'PRD-1';
+    }
+    render();
+  }
+
+  function renderMiniSidebar() {
+    var count = st.prds.length;
+    var activeDraft = st.prds.filter(function (p) { return p.status === 'active' || p.status === 'draft'; }).length;
+    return '<aside class="m25-mini-sidebar">' +
+      '<div class="nav-label">Floor</div>' +
+      '<a class="nav-item" href="composer-prd-mode-m25.html"><span class="glyph">▦</span><span class="grow">Agents</span><span class="faint xs">5</span></a>' +
+      '<a class="nav-item" href="board-plan-prd-m25.html"><span class="glyph">☰</span><span class="grow">Board</span><span class="faint xs">12</span></a>' +
+      '<a class="nav-item" href="board-plan-prd-m25.html#plan"><span class="glyph">¶</span><span class="grow">Plan</span></a>' +
+      '<a class="nav-item active" href="#live" data-act="nav-prds"><span class="glyph">◫</span><span class="grow">PRDs</span>' +
+        (count > 0 ? '<span class="nav-badge" title="' + activeDraft + ' active/draft · ' + count + ' total">' + count + '</span>' : '') +
+      '</a>' +
+      '<a class="nav-item" href="workflow-editor-m24.html"><span class="glyph">✎</span><span class="grow">Workflow</span><span class="nav-flag-warn" title="Workflow file status">⚑</span></a>' +
+      '<a class="nav-item" href="composer-prd-mode-m25.html#chat-queue"><span class="glyph">✉</span><span class="grow">Chat</span><span class="faint xs">2</span></a>' +
+      '<a class="nav-item" href="ask-me.html"><span class="glyph">?</span><span class="grow">Ask me</span><span class="tb ask">? 1</span></a>' +
+      '<div class="nav-label">Control</div>' +
+      '<a class="nav-item" href="guardrails.html"><span class="glyph">⛨</span><span class="grow">Guardrails</span></a>' +
+      '<a class="nav-item" href="event-log.html"><span class="glyph">≡</span><span class="grow">Event log</span></a>' +
+      '<div class="sidebar-foot" style="padding:8px">Folder: <code>auth-platform</code><br><code>.agentmonitor\\prds\\</code></div>' +
+    '</aside>';
+  }
+
+  function renderEmptyView() {
+    return '<div class="prd-list-head">' +
+      '<h2>PRDs</h2><span class="faint mono xs">.agentmonitor\\prds\\</span><span class="grow"></span>' +
+      '<button class="btn primary sm" type="button" data-act="open-create" data-mode="template">+ New PRD</button>' +
+    '</div>' +
+    '<div class="wf-choice-stage">' +
+      '<div class="col" style="align-items:center;text-align:center;max-width:560px;gap:6px">' +
+        '<span style="font-size:28px;color:var(--prd-accent)">◫</span>' +
+        '<h2>No PRDs in this folder yet</h2>' +
+        '<span class="muted small">Create a Product Requirements Document to define scope and acceptance criteria, prompt agents in <b>PRD development mode</b>, and track linked epic progress on the Board and Plan.</span>' +
+      '</div>' +
+      '<div class="wf-choice-grid">' +
+        '<button type="button" class="wf-choice-card primary-opt" data-act="open-create" data-mode="template">' +
+          '<div class="row"><span class="tag m25-tag">Recommended</span><span class="faint xs">12 sections</span></div>' +
+          '<span class="ttl">Create from template</span>' +
+          '<span class="desc">Starts with all 12 industry best-practice sections pre-filled (Executive Summary, Goals &amp; KPIs, Scope with In/Out sub-sections, Requirements, NFRs, Risks, Milestones, Open Questions).</span>' +
+        '</button>' +
+        '<button type="button" class="wf-choice-card" data-act="open-create" data-mode="blank">' +
+          '<div class="row"><span class="tag">Custom</span><span class="faint xs">Catalog picker</span></div>' +
+          '<span class="ttl">Start blank</span>' +
+          '<span class="desc">Starts with just the PRD header and metadata block. Add any combination of sections from the 12-item recommended catalog or create custom List/Description sections.</span>' +
+        '</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function renderListView() {
+    var q = st.search.trim().toLowerCase();
+    var filtered = st.prds.filter(function (p) {
+      if (st.statusFilter !== 'all' && p.status !== st.statusFilter) return false;
+      if (q && (p.id + ' ' + p.title + ' ' + p.owner + ' ' + p.milestone).toLowerCase().indexOf(q) < 0) return false;
+      return true;
+    });
+    var counts = { all: st.prds.length, draft: 0, active: 0, done: 0, archived: 0 };
+    st.prds.forEach(function (p) { counts[p.status] = (counts[p.status] || 0) + 1; });
+
+    var rowsHtml = filtered.length ? filtered.map(function (p) {
+      var pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+      var fillCls = pct === 100 ? 'done' : (p.blocked > 0 ? 'warn' : (p.total === 0 ? 'zero' : ''));
+      return '<div class="prd-row' + (p.status === 'archived' ? ' archived' : '') + '" data-act="open-prd" data-id="' + p.id + '">' +
+        '<div class="prd-row-main">' +
+          '<div class="prd-row-title">' +
+            '<span class="prd-key ' + p.status + '">' + esc(p.id) + '</span>' +
+            '<span class="ttl">' + esc(p.title) + '</span>' +
+            '<span class="prd-status ' + p.status + '">' + statusLabel(p.status) + '</span>' +
+          '</div>' +
+          '<div class="prd-row-meta">' +
+            '<span>Owner: <b>' + esc(p.owner || '—') + '</b></span>' +
+            '<span>Target: <code class="mono">' + esc(p.milestone || '—') + '</code></span>' +
+            '<span>File: <span class="mono">' + esc(p.file) + '</span></span>' +
+            '<span>Updated ' + esc(p.updated) + '</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="prd-row-prog">' +
+          '<div class="prd-prog block">' +
+            '<span class="track"><span class="fill ' + fillCls + '" style="width:' + pct + '%"></span></span>' +
+            '<span class="txt"><b>' + p.done + '/' + p.total + '</b> done</span>' +
+          '</div>' +
+          '<span class="xs faint">' +
+            (p.total === 0 ? 'No linked cards yet' :
+              (p.doing ? p.doing + ' doing' : '') +
+              (p.doing && p.blocked ? ' · ' : '') +
+              (p.blocked ? '<span style="color:var(--warn)">' + p.blocked + ' blocked</span>' : '') +
+              (!p.doing && !p.blocked && p.done === p.total ? 'All cards complete' : (!p.doing && !p.blocked ? (p.total - p.done) + ' todo' : ''))
+            ) +
+          '</span>' +
+        '</div>' +
+        '<div class="prd-row-acts" data-stop>' +
+          '<button class="btn sm" type="button" data-act="open-prd" data-id="' + p.id + '">Edit</button>' +
+          '<select class="select" style="height:26px;font-size:11px;width:98px;padding:0 22px 0 7px;background-position:calc(100% - 11px) 11px,calc(100% - 6px) 11px" data-act="quick-status" data-id="' + p.id + '" title="Change PRD status">' +
+            ['draft', 'active', 'done', 'archived'].map(function (s) {
+              return '<option value="' + s + '"' + (p.status === s ? ' selected' : '') + '>' + statusLabel(s) + '</option>';
+            }).join('') +
+          '</select>' +
+          '<a class="btn sm ghost" href="board-plan-prd-m25.html" title="View linked cards on Board">Cards ↗</a>' +
+          '<button class="btn sm ghost" type="button" data-act="toggle-archive" data-id="' + p.id + '" title="' + (p.status === 'archived' ? 'Restore to Draft' : 'Archive PRD') + '">' + (p.status === 'archived' ? 'Restore' : 'Archive') + '</button>' +
+          '<button class="btn sm ghost danger" type="button" data-act="ask-delete" data-id="' + p.id + '" title="Delete PRD">✕</button>' +
+        '</div>' +
+      '</div>';
+    }).join('') : '<div class="empty"><span class="big">◫</span><b>No matching PRDs</b><span class="small">Adjust your status filter or search query, or create a new PRD.</span></div>';
+
+    return '<div class="prd-list-head">' +
+      '<h2>PRDs</h2><span class="faint mono xs">.agentmonitor\\prds\\index.json</span>' +
+      '<span class="grow"></span>' +
+      '<button class="btn primary sm" type="button" data-act="open-create" data-mode="template">+ New PRD</button>' +
+    '</div>' +
+    '<div class="prd-list-toolbar">' +
+      '<div class="seg sm">' +
+        ['all', 'draft', 'active', 'done', 'archived'].map(function (k) {
+          var lbl = k === 'all' ? 'All (' + counts.all + ')' : statusLabel(k) + ' (' + counts[k] + ')';
+          return '<button type="button" class="' + (st.statusFilter === k ? 'on' : '') + '" data-act="filter-status" data-v="' + k + '">' + lbl + '</button>';
+        }).join('') +
+      '</div>' +
+      '<span class="grow"></span>' +
+      '<input class="input" id="prd-search" style="width:220px;height:26px;font-size:var(--ts-sm)" placeholder="Search ID, title, owner, milestone…" value="' + esc(st.search) + '">' +
+    '</div>' +
+    (st.toast ? '<div class="wf-toast"><span class="ok-mk">✓</span><span class="grow">' + st.toast + '</span><button class="btn sm ghost" type="button" data-act="dismiss-toast">✕</button></div>' : '') +
+    '<div class="prd-list-body">' + rowsHtml + '</div>';
+  }
+
+  function renderEditorView() {
+    var prd = getOpenPrd();
+    var dirtyCount = st.sections.filter(function (s) { return s.dirty; }).length + (st.metaDirty ? 1 : 0);
+    var sec = st.sections.find(function (s) { return s.id === st.selectedSec; }) || st.sections[0];
+    var secIdx = st.sections.indexOf(sec);
+    var addedKeys = {};
+    st.sections.forEach(function (s) { if (s.key) addedKeys[s.key] = true; });
+
+    var topbar = '<div class="prd-topbar">' +
+      '<button class="btn sm ghost" type="button" data-act="back-list">← All PRDs</button>' +
+      '<span class="prd-key ' + prd.status + '">' + esc(prd.id) + '</span>' +
+      '<span class="wf-meta-chip">UTF-8 · CRLF</span>' +
+      (dirtyCount > 0 ? '<span class="wf-meta-chip warn">' + dirtyCount + ' unsaved</span>' : '<span class="wf-meta-chip ok">Saved · byte-exact</span>') +
+      '<span class="grow"></span>' +
+      '<div class="seg sm">' +
+        '<button type="button" class="' + (st.editorTab === 'edit' ? 'on' : '') + '" data-act="ed-tab" data-v="edit">Edit</button>' +
+        '<button type="button" class="' + (st.editorTab === 'preview' ? 'on' : '') + '" data-act="ed-tab" data-v="preview">Preview</button>' +
+      '</div>' +
+      '<button class="btn sm" type="button" data-act="open-ext" title="Open PRD-1.md in OS default editor (M24-HF1 guarded in tests/demo)">Open in editor ↗</button>' +
+      '<button class="btn sm" type="button" data-act="reload-prd">↻ Reload</button>' +
+      '<button class="btn sm primary" type="button" data-act="save-prd"' + (st.conflict || dirtyCount === 0 ? ' disabled' : '') + '>Save</button>' +
+    '</div>';
+
+    var metaStrip = '<div class="prd-meta-strip">' +
+      '<label class="prd-meta-field title-f"><span>Title</span><input class="input" data-meta="title" value="' + esc(prd.title) + '"></label>' +
+      '<label class="prd-meta-field"><span>Status</span><select class="select" data-meta="status" style="width:104px">' +
+        ['draft', 'active', 'done', 'archived'].map(function (s) {
+          return '<option value="' + s + '"' + (prd.status === s ? ' selected' : '') + '>' + statusLabel(s) + '</option>';
+        }).join('') +
+      '</select></label>' +
+      '<label class="prd-meta-field"><span>Owner</span><input class="input" data-meta="owner" style="width:92px" value="' + esc(prd.owner) + '"></label>' +
+      '<label class="prd-meta-field"><span>Milestone</span><input class="input mono" data-meta="milestone" style="width:76px" value="' + esc(prd.milestone) + '"></label>' +
+      '<a class="prd-link-chip" href="board-plan-prd-m25.html" title="Open Board filtered to ' + esc(prd.id) + '">' +
+        '<b>' + prd.done + '/' + prd.total + '</b> cards done · View on Board ↗' +
+      '</a>' +
+    '</div>';
+
+    var conflictHtml = '';
+    if (st.conflict) {
+      conflictHtml = '<div class="wf-banner danger">' +
+        '<span class="wf-ic">⚠</span>' +
+        '<div class="wf-copy">' +
+          '<span class="wf-main">' + esc(prd.file) + ' changed on disk at 14:18 since you opened it. Saving is paused.</span>' +
+          '<span class="wf-sub">SHA-256 mismatch against <code>expect_hash</code> (<code>8f3a…19c4</code> vs disk <code>c21e…7a02</code>). Zero bytes written.</span>' +
+        '</div>' +
+        '<div class="wf-acts">' +
+          '<button class="btn sm" type="button" data-act="toggle-compare">' + (st.compareOpen ? 'Hide compare' : 'Compare') + '</button>' +
+          '<button class="btn sm danger" type="button" data-act="reload-prd">Reload (lose edits)</button>' +
+        '</div>' +
+      '</div>';
+      if (st.compareOpen) {
+        conflictHtml += '<div style="padding:12px 16px;background:var(--bg-surface);border-bottom:1px solid var(--border)" class="col gap-2">' +
+          '<div class="row"><b class="small">Compare line diff · Disk vs Mine</b><span class="faint xs mono">@@ ## Goals &amp; Success Criteria @@</span><span class="grow"></span><span class="faint xs">6 unchanged sections byte-exact</span></div>' +
+          '<div class="wf-compare-grid">' +
+            '<div class="col gap-1"><span class="xs muted"><b>On disk</b> (modified 14:18 externally)</span><div class="wf-diff">' +
+              '<div class="wf-diff-line hdr">--- disk: .agentmonitor\\prds\\PRD-1.md</div>' +
+              '<div class="wf-diff-line ctx">  ## Goals &amp; Success Criteria</div>' +
+              '<div class="wf-diff-line del">- - Goal: Enterprise SSO login completes in under 3 seconds.</div>' +
+              '<div class="wf-diff-line add">+ - Goal: Enterprise SSO login completes in under 1.5 seconds (updated by reviewer).</div>' +
+              '<div class="wf-diff-line ctx">  - Metric / KPI: 99.5% OIDC callback success rate.</div>' +
+            '</div></div>' +
+            '<div class="col gap-1"><span class="xs muted"><b>Your unsaved buffer</b> (2 dirty sections)</span><div class="wf-diff">' +
+              '<div class="wf-diff-line hdr">+++ buffer: PRD-1.md (in editor)</div>' +
+              '<div class="wf-diff-line ctx">  ## Goals &amp; Success Criteria</div>' +
+              '<div class="wf-diff-line add">+ - Goal: Enterprise SSO login completes in under 2 seconds with zero manual token copy-paste.</div>' +
+              '<div class="wf-diff-line ctx">  - Metric / KPI: 99.5% OIDC callback success rate across Windows &amp; macOS desktop builds.</div>' +
+              '<div class="wf-diff-line add">+ - Guardrail / Non-goal: Offline local sessions must continue working with zero API keys.</div>' +
+            '</div></div>' +
+          '</div>' +
+        '</div>';
+      }
+    }
+
+    var bodyHtml = '';
+    if (st.editorTab === 'preview') {
+      var rawMd = renderMarkdown(st.sections);
+      var totalPh = countPlaceholders(rawMd);
+      bodyHtml = '<div class="wf-preview-wrap" style="background:var(--bg-surface)">' +
+        '<div class="wf-preview-doc">' +
+          '<div class="row" style="margin-bottom:12px">' +
+            '<span class="section-label grow">Rendered Markdown Preview (screens/md.rs)</span>' +
+            (totalPh > 0 ? '<span class="wf-meta-chip warn">' + totalPh + ' &lt;placeholder&gt; remaining</span>' : '<span class="wf-meta-chip ok">0 placeholders</span>') +
+          '</div>' +
+          '<div class="md">' + mdToHtml(rawMd) + '</div>' +
+        '</div>' +
+        '<div class="col gap-2">' +
+          '<div class="row"><span class="section-label grow">Exact serialized file</span><span class="faint xs mono">' + esc(prd.file) + '</span></div>' +
+          '<pre class="wf-raw-pre">' + highlightPlaceholders(esc(rawMd)) + '</pre>' +
+          '<span class="xs muted">Untouched sections preserve exact bytes, CRLF endings, tables, and fenced blocks.</span>' +
+        '</div>' +
+      '</div>';
+    } else {
+      // Left section tree
+      var treeRows = st.sections.map(function (s, idx) {
+        var ph = countPlaceholders(s.mode === 'list' ? s.items.join('\n') : s.text);
+        var isSel = s.id === sec.id;
+        var lvlTxt = s.level === 1 ? '#' : (s.level === 3 ? '###' : '##');
+        var canUp = s.level === 2 ? idx > 1 : (s.level === 3 && idx > 0 && st.sections[idx - 1].level === 3);
+        var range = subtreeRange(idx);
+        var canDown = s.level === 2 ? range[1] < st.sections.length : (s.level === 3 && idx + 1 < st.sections.length && st.sections[idx + 1].level === 3);
+        return '<div class="wf-sec-row' + (s.level === 3 ? ' sub' : '') + (isSel ? ' selected' : '') + '" data-act="sel-sec" data-id="' + s.id + '">' +
+          '<span class="sec-lvl">' + lvlTxt + '</span>' +
+          (s.dirty ? '<span class="dirty-dot" title="Unsaved changes"></span>' : '') +
+          '<span class="sec-nm" title="' + esc(s.title) + '">' + esc(s.title) + '</span>' +
+          (s.kept ? '<span class="sec-kind kept" title="' + esc(KEPT_TIP) + '">Kept</span>' : '') +
+          (!s.kept && ph > 0 ? '<span class="sec-kind ph" title="' + ph + ' placeholder(s)">&lt;' + ph + '&gt;</span>' : '') +
+          '<span class="sec-acts" data-stop>' +
+            (s.level === 2 ? '<button class="sec-sub-btn" type="button" data-act="add-sub" data-idx="' + idx + '" title="Add ### sub-section">+ Sub</button>' : '') +
+            (s.level > 1 ? '<button class="wf-icon-btn" type="button" data-act="mv-sec" data-dir="-1" data-idx="' + idx + '"' + (!canUp ? ' disabled' : '') + ' title="Move up">▲</button>' : '') +
+            (s.level > 1 ? '<button class="wf-icon-btn" type="button" data-act="mv-sec" data-dir="1" data-idx="' + idx + '"' + (!canDown ? ' disabled' : '') + ' title="Move down">▼</button>' : '') +
+            (s.level > 1 ? '<button class="wf-icon-btn del" type="button" data-act="rm-sec" data-idx="' + idx + '" title="Remove section' + (s.level === 2 ? ' (and ### children)' : '') + '">✕</button>' : '') +
+          '</span>' +
+        '</div>';
+      }).join('');
+
+      var catalogPop = st.catalogOpen ? '<div class="prd-cat-pop">' +
+        '<div class="prd-cat-pop-head"><span class="grow">Recommended PRD sections (12)</span><button class="wf-icon-btn" type="button" data-act="close-cat">✕</button></div>' +
+        CATALOG.map(function (c) {
+          var isAdded = !!addedKeys[c.key];
+          return '<button type="button" class="prd-cat-item' + (isAdded ? ' added' : '') + '" data-act="add-cat" data-key="' + c.key + '">' +
+            '<span class="chk">' + (isAdded ? '✓' : '+') + '</span>' +
+            '<span class="grow"><span class="nm">' + esc(c.title) + (isAdded ? ' <span class="faint" style="font-weight:400">· Added</span>' : '') + '</span><span class="ds">' + esc(c.desc) + '</span></span>' +
+          '</button>';
+        }).join('') +
+      '</div>' : '';
+
+      var customForm = st.customOpen ? '<div class="prd-custom-form">' +
+        '<span class="xs" style="font-weight:600">New custom ## section</span>' +
+        '<input class="input" id="custom-sec-title" placeholder="Section title (e.g. Rollout Checklist)" value="' + esc(st.customTitle) + '">' +
+        '<div class="row" style="justify-content:space-between">' +
+          '<div class="seg sm">' +
+            '<button type="button" class="' + (st.customAsList ? 'on' : '') + '" data-act="custom-mode" data-v="list">List</button>' +
+            '<button type="button" class="' + (!st.customAsList ? 'on' : '') + '" data-act="custom-mode" data-v="desc">Description</button>' +
+          '</div>' +
+          '<div class="row gap-1">' +
+            '<button class="btn sm ghost" type="button" data-act="toggle-custom">Cancel</button>' +
+            '<button class="btn sm primary" type="button" data-act="commit-custom">Add</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>' : '';
+
+      // Right editor pane
+      var isSub = sec.level === 3;
+      var parentName = isSub ? findParentTitle(secIdx) : '';
+      var canList = !isSub && !sec.kept && (sec.mode === 'list' || sec.text.split('\n').every(function (l) { return !l.trim() || /^(-|\*|\d+\.)\s+/.test(l); }));
+      var secText = sec.mode === 'list' ? sec.items.join('\n') : sec.text;
+      var phCount = countPlaceholders(secText);
+      var phMatches = secText.match(/<[^>\n]{2,90}>/g) || [];
+
+      var rightBody = '';
+      if (sec.mode === 'list') {
+        rightBody = '<div class="row" style="flex-wrap:wrap">' +
+          '<span class="section-label">List items</span>' +
+          '<div class="seg sm">' +
+            '<button type="button" class="' + (sec.listKind === 'bullet' ? 'on' : '') + '" data-act="list-kind" data-v="bullet">• Bullets</button>' +
+            '<button type="button" class="' + (sec.listKind === 'numbered' ? 'on' : '') + '" data-act="list-kind" data-v="numbered">1. Numbered</button>' +
+          '</div>' +
+          '<span class="grow"></span>' +
+          '<button class="btn sm" type="button" data-act="add-row">+ Add item</button>' +
+        '</div>' +
+        '<div class="wf-list-rows">' +
+          sec.items.map(function (it, rIdx) {
+            var hasP = countPlaceholders(it) > 0;
+            return '<div class="wf-list-row">' +
+              '<span class="bullet-mk">' + (sec.listKind === 'numbered' ? (rIdx + 1) + '.' : '–') + '</span>' +
+              '<input class="input' + (hasP ? ' has-ph' : '') + '" data-row-idx="' + rIdx + '" value="' + esc(it) + '">' +
+              '<button class="wf-icon-btn del" type="button" data-act="rm-row" data-ridx="' + rIdx + '" title="Remove row">✕</button>' +
+            '</div>';
+          }).join('') +
+        '</div>';
+      } else {
+        rightBody = '<div class="col gap-2">' +
+          '<div class="row"><span class="section-label grow">' + (isSub ? 'Sub-section Markdown (### is always Description)' : 'Section Markdown body') + '</span>' +
+          '<span class="faint xs">Monospace editor · preserves exact indentation</span></div>' +
+          '<textarea class="wf-desc-box' + (phCount > 0 ? ' has-ph' : '') + '" id="sec-desc-ta" rows="10">' + esc(sec.text) + '</textarea>' +
+        '</div>';
+      }
+
+      bodyHtml = '<div class="wf-split" style="flex:1 1 auto">' +
+        '<div class="wf-nav">' +
+          '<div class="wf-nav-head"><span class="section-label grow">Sections · ' + st.sections.length + '</span><span class="faint xs">Subtree order</span></div>' +
+          '<div class="wf-nav-list">' + treeRows + '</div>' +
+          '<div class="wf-nav-foot">' +
+            '<div class="prd-cat-wrap">' + catalogPop +
+              '<button class="btn sm" style="width:100%" type="button" data-act="toggle-cat">+ Recommended section (12) ▾</button>' +
+            '</div>' +
+            customForm +
+            (!st.customOpen ? '<button class="btn sm ghost" style="width:100%;border:1px dashed var(--border-strong)" type="button" data-act="toggle-custom">+ Custom section</button>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div class="wf-main">' +
+          '<div class="wf-editor-body">' +
+            (isSub ? '<div class="row"><span class="faint xs">Parent:</span><span class="tag">## ' + esc(parentName) + '</span><span class="faint xs">›</span><span class="prd-key sm">### Sub-section</span></div>' : '') +
+            '<div class="row" style="flex-wrap:wrap;gap:10px">' +
+              '<div class="field grow" style="min-width:200px">' +
+                '<label>Heading (' + (sec.level === 1 ? '#' : (sec.level === 3 ? '###' : '##')) + ')</label>' +
+                '<input class="input" id="sec-title-in" value="' + esc(sec.title) + '"' + (sec.level === 1 ? ' readonly title="Edit Title in the Metadata strip above"' : '') + '>' +
+              '</div>' +
+              '<div class="field">' +
+                '<label>Edit mode</label>' +
+                '<div class="row" style="gap:6px">' +
+                  '<div class="seg sm">' +
+                    '<span class="tip-wrap' + (!canList && sec.kept ? ' show-tip' : '') + '">' +
+                      '<button type="button" class="' + (sec.mode === 'list' ? 'on' : '') + (!canList ? ' disabled' : '') + '" data-act="sec-mode" data-v="list"' + (!canList ? ' disabled' : '') + '>List</button>' +
+                      (!canList ? '<span class="tip-box">' + esc(isSub ? '### sub-sections stay in Description mode' : LIST_DISABLED_TIP) + '</span>' : '') +
+                    '</span>' +
+                    '<button type="button" class="' + (sec.mode === 'desc' ? 'on' : '') + '" data-act="sec-mode" data-v="desc">Description</button>' +
+                  '</div>' +
+                  (sec.kept ? '<span class="tip-wrap"><span class="wf-kept-chip">Kept as written</span><span class="tip-box">' + esc(KEPT_TIP) + '</span></span>' : '') +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+            (phCount > 0 ? '<div class="wf-ph-bar"><span style="color:var(--warn);font-weight:700">✎</span><span><b>' + phCount + ' placeholder' + (phCount > 1 ? 's' : '') + '</b> in this section: ' +
+              phMatches.slice(0, 4).map(function (m) { return '<span class="wf-ph">' + esc(m) + '</span>'; }).join(' ') + '</span></div>' : '') +
+            rightBody +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    }
+
+    return topbar + metaStrip + conflictHtml +
+      (st.toast ? '<div class="wf-toast"><span class="ok-mk">✓</span><span class="grow">' + st.toast + '</span><button class="btn sm ghost" type="button" data-act="dismiss-toast">✕</button></div>' : '') +
+      bodyHtml;
+  }
+
+  function renderModals() {
+    if (st.modal === 'create') {
+      return '<div class="wf-scrim" data-scrim>' +
+        '<div class="dialog">' +
+          '<div class="dialog-head"><h2 class="grow">New PRD</h2><span class="prd-key draft">PRD-' + st.nextId + '</span><span class="faint xs">auto-assigned</span></div>' +
+          '<div class="dialog-body">' +
+            '<div class="field">' +
+              '<label>Starting structure</label>' +
+              '<div class="radio-row">' +
+                '<div class="radio-card' + (st.createMode === 'template' ? ' checked' : '') + '" data-act="create-mode" data-v="template">' +
+                  '<div class="t"><span class="radio"></span>From template</div>' +
+                  '<div class="d">Pre-fills all 12 recommended industry sections including Scope In/Out sub-sections.</div>' +
+                '</div>' +
+                '<div class="radio-card' + (st.createMode === 'blank' ? ' checked' : '') + '" data-act="create-mode" data-v="blank">' +
+                  '<div class="t"><span class="radio"></span>Blank</div>' +
+                  '<div class="d">Header &amp; metadata only; add sections from the 12-item catalog or custom sections.</div>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="field"><label>Title *</label><input class="input" id="cr-title" placeholder="e.g. User Authentication &amp; SSO" value="' + esc(st.createTitle) + '"></div>' +
+            '<div class="grid-2">' +
+              '<div class="field"><label>Owner</label><input class="input" id="cr-owner" placeholder="lead, product, backend…" value="' + esc(st.createOwner) + '"></div>' +
+              '<div class="field"><label>Target Milestone</label><input class="input mono" id="cr-ms" placeholder="M26 or v0.4.0" value="' + esc(st.createMilestone) + '"></div>' +
+            '</div>' +
+            '<div class="callout info"><span>ⓘ</span><span>Creates <code>.agentmonitor\\prds\\PRD-' + st.nextId + '.md</code> atomically and opens it directly in the structured editor as <b>Draft</b>.</span></div>' +
+          '</div>' +
+          '<div class="dialog-foot"><span class="grow"></span><button class="btn" type="button" data-act="close-modal">Cancel</button><button class="btn primary" type="button" data-act="do-create">Create PRD-' + st.nextId + '</button></div>' +
+        '</div>' +
+      '</div>';
+    }
+    if (st.modal === 'delete') {
+      var target = st.prds.find(function (p) { return p.id === st.deleteTarget; }) || st.prds[0];
+      return '<div class="wf-scrim" data-scrim>' +
+        '<div class="dialog narrow">' +
+          '<div class="dialog-head"><span class="prd-key ' + target.status + '">' + esc(target.id) + '</span><h2 class="grow">Delete PRD?</h2></div>' +
+          '<div class="dialog-body">' +
+            '<p style="margin:0">You are about to permanently delete <b>' + esc(target.title) + '</b> (<code>' + esc(target.file) + '</code>).</p>' +
+            '<div class="callout warn">' +
+              '<span>⚠</span>' +
+              '<div class="col gap-1">' +
+                '<b>' + target.total + ' cards on the Board are linked to ' + esc(target.id) + '</b>' +
+                '<span>(' + target.done + ' done, ' + target.doing + ' doing, ' + target.blocked + ' blocked, ' + Math.max(0, target.total - target.done - target.doing - target.blocked) + ' todo). Deleting removes <code>' + esc(target.file) + '</code>, resets any composer targeting it to Normal, and clears <code>"prd"</code> on those cards in <code>tasks.json</code>.</span>' +
+                '<span><b>Archive instead</b> to keep the file and Board epic history intact.</span>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="dialog-foot">' +
+            '<button class="btn" type="button" data-act="archive-instead" data-id="' + target.id + '">Archive instead</button>' +
+            '<span class="grow"></span>' +
+            '<button class="btn ghost" type="button" data-act="close-modal">Cancel</button>' +
+            '<button class="btn danger" type="button" data-act="do-delete" data-id="' + target.id + '">Delete ' + esc(target.id) + '</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    }
+    return '';
+  }
+
+  function render() {
+    document.getElementById('prd-switcher').innerHTML = Object.keys(STATES).map(function (k) {
+      return '<button type="button" class="btn sm' + (st.preset === k ? ' on' : '') + '" data-preset="' + k + '">' + STATES[k].label + '</button>';
+    }).join('');
+    document.getElementById('prd-state-note').textContent = STATES[st.preset].note;
+
+    var mainHtml = st.view === 'empty' ? renderEmptyView() : (st.view === 'editor' ? renderEditorView() : renderListView());
+
+    document.getElementById('prd-frame').innerHTML =
+      '<div class="app-mock-title">' +
+        '<span class="brand-mark" style="width:16px;height:16px;font-size:9px">AM</span>' +
+        '<b>Agent Monitor 0.1.0 — auth-platform</b>' +
+        '<span class="faint mono xs">D:\\Koding\\auth-platform</span>' +
+        '<span class="win-btns">─ ▢ ✕</span>' +
+      '</div>' +
+      '<div class="m25-app-body">' +
+        renderMiniSidebar() +
+        '<div class="m25-stage-main">' + mainHtml + '</div>' +
+      '</div>' +
+      renderModals();
+  }
+
+  // Delegated clicks & inputs
+  document.addEventListener('click', function (e) {
+    var pre = e.target.closest('[data-preset]');
+    if (pre) { selectPreset(pre.dataset.preset); return; }
+
+    if (e.target.hasAttribute('data-scrim')) { st.modal = null; render(); return; }
+
+    var actEl = e.target.closest('[data-act]');
+    if (!actEl) return;
+    if (actEl.closest('[data-stop]') && actEl.dataset.act === 'open-prd' && actEl.classList.contains('prd-row')) return;
+    var act = actEl.dataset.act;
+
+    if (act === 'nav-prds') { e.preventDefault(); st.view = st.prds.length ? 'list' : 'empty'; st.modal = null; render(); return; }
+    if (act === 'filter-status') { st.statusFilter = actEl.dataset.v; render(); return; }
+    if (act === 'open-create') { st.createMode = actEl.dataset.mode || 'template'; st.modal = 'create'; render(); return; }
+    if (act === 'create-mode') { st.createMode = actEl.dataset.v; render(); return; }
+    if (act === 'close-modal') { st.modal = null; render(); return; }
+    if (act === 'dismiss-toast') { st.toast = null; render(); return; }
+    if (act === 'do-create') {
+      var title = (document.getElementById('cr-title').value || '').trim() || 'Untitled PRD';
+      var owner = (document.getElementById('cr-owner').value || '').trim();
+      var ms = (document.getElementById('cr-ms').value || '').trim();
+      var id = 'PRD-' + st.nextId++;
+      st.prds.unshift({ id: id, title: title, status: 'draft', owner: owner, milestone: ms, done: 0, total: 0, doing: 0, blocked: 0, updated: 'just now', file: id + '.md' });
+      st.openPrdId = id;
+      var headerSec = { id: 'sec-new-0', level: 1, key: null, title: id + ': ' + title, mode: 'desc', kept: false, dirty: false,
+        text: '- **PRD ID:** ' + id + '\n- **Status:** Draft\n- **Owner:** ' + (owner || '<owner>') + '\n- **Target Milestone:** ' + (ms || '<milestone>') };
+      if (st.createMode === 'template') {
+        st.sections = [headerSec];
+        CATALOG.forEach(function (c, i) {
+          st.sections.push({
+            id: 'sec-tpl-' + i, level: 2, key: c.key, title: c.title,
+            mode: c.items ? 'list' : 'desc', listKind: c.listKind || 'bullet',
+            items: c.items ? c.items.slice() : [], text: c.body || '', kept: false, dirty: false
+          });
+          if (c.subs) {
+            c.subs.forEach(function (sb, j) {
+              st.sections.push({ id: 'sec-tpl-' + i + '-' + j, level: 3, key: null, title: sb.title, mode: 'desc', text: sb.body, kept: false, dirty: false });
+            });
+          }
+        });
+        st.selectedSec = st.sections[1].id;
+      } else {
+        st.sections = [headerSec];
+        st.selectedSec = headerSec.id;
+        st.catalogOpen = true;
+      }
+      st.modal = null; st.view = 'editor'; st.editorTab = 'edit'; st.conflict = false;
+      st.toast = 'Created <b>' + esc(id) + '</b> (' + (st.createMode === 'template' ? 'from 12-section template' : 'blank') + ') at <code>.agentmonitor\\prds\\' + esc(id) + '.md</code>.';
+      render(); return;
+    }
+    if (act === 'open-prd') {
+      if (e.target.closest('[data-stop]') && !actEl.matches('button')) return;
+      st.openPrdId = actEl.dataset.id;
+      st.sections = makePrd1Sections();
+      var p = getOpenPrd();
+      st.sections[0].title = p.id + ': ' + p.title;
+      st.selectedSec = 'sec-2';
+      st.view = 'editor'; st.editorTab = 'edit'; st.conflict = false; st.catalogOpen = false;
+      render(); return;
+    }
+    if (act === 'back-list') { st.view = st.prds.length ? 'list' : 'empty'; st.conflict = false; st.catalogOpen = false; render(); return; }
+    if (act === 'ed-tab') { st.editorTab = actEl.dataset.v; render(); return; }
+    if (act === 'sel-sec') {
+      if (e.target.closest('[data-stop]')) return;
+      st.selectedSec = actEl.dataset.id; render(); return;
+    }
+    if (act === 'toggle-cat') { st.catalogOpen = !st.catalogOpen; st.customOpen = false; render(); return; }
+    if (act === 'close-cat') { st.catalogOpen = false; render(); return; }
+    if (act === 'add-cat') {
+      var c = CATALOG.find(function (x) { return x.key === actEl.dataset.key; });
+      if (!c) return;
+      var nid = 'sec-' + (st.nextSecNum++);
+      st.sections.push({
+        id: nid, level: 2, key: c.key, title: c.title,
+        mode: c.items ? 'list' : 'desc', listKind: c.listKind || 'bullet',
+        items: c.items ? c.items.slice() : [], text: c.body || '', kept: false, dirty: true
+      });
+      if (c.subs) {
+        c.subs.forEach(function (sb) {
+          st.sections.push({ id: 'sec-' + (st.nextSecNum++), level: 3, key: null, title: sb.title, mode: 'desc', text: sb.body, kept: false, dirty: true });
+        });
+      }
+      st.selectedSec = nid; st.catalogOpen = false; render(); return;
+    }
+    if (act === 'toggle-custom') { st.customOpen = !st.customOpen; st.catalogOpen = false; st.customTitle = ''; render(); return; }
+    if (act === 'custom-mode') { st.customAsList = actEl.dataset.v === 'list'; render(); return; }
+    if (act === 'commit-custom') {
+      var t = (document.getElementById('custom-sec-title').value || '').trim() || 'Custom Section';
+      var cid = 'sec-' + (st.nextSecNum++);
+      st.sections.push({
+        id: cid, level: 2, key: null, title: t,
+        mode: st.customAsList ? 'list' : 'desc', listKind: 'bullet',
+        items: st.customAsList ? ['<First item>'] : [], text: st.customAsList ? '' : '<Write details here.>',
+        kept: false, dirty: true
+      });
+      st.selectedSec = cid; st.customOpen = false; render(); return;
+    }
+    if (act === 'add-sub') {
+      var pIdx = +actEl.dataset.idx;
+      var range = subtreeRange(pIdx);
+      var sid = 'sec-' + (st.nextSecNum++);
+      st.sections.splice(range[1], 0, {
+        id: sid, level: 3, key: null, title: 'New Sub-section', mode: 'desc', kept: false, dirty: true, text: '- <Detail>'
+      });
+      st.selectedSec = sid; render(); return;
+    }
+    if (act === 'mv-sec') {
+      var idx = +actEl.dataset.idx, dir = +actEl.dataset.dir;
+      var s = st.sections[idx];
+      if (s.level === 3) {
+        var swap = idx + dir;
+        if (st.sections[swap] && st.sections[swap].level === 3) {
+          st.sections[idx] = st.sections[swap]; st.sections[swap] = s; s.dirty = true;
+        }
+      } else if (s.level === 2) {
+        var r = subtreeRange(idx);
+        var chunk = st.sections.splice(r[0], r[1] - r[0]);
+        if (dir < 0) {
+          var prev = r[0] - 1;
+          while (prev > 1 && st.sections[prev].level === 3) prev--;
+          st.sections.splice(prev, 0, ...chunk);
+        } else {
+          var nextEnd = subtreeRange(r[0])[1];
+          st.sections.splice(nextEnd, 0, ...chunk);
+        }
+        chunk[0].dirty = true;
+      }
+      render(); return;
+    }
+    if (act === 'rm-sec') {
+      var rIdx = +actEl.dataset.idx;
+      var rr = subtreeRange(rIdx);
+      st.sections.splice(rr[0], rr[1] - rr[0]);
+      if (!st.sections.find(function (x) { return x.id === st.selectedSec; })) {
+        st.selectedSec = st.sections[Math.max(0, rIdx - 1)].id;
+      }
+      render(); return;
+    }
+    if (act === 'sec-mode') {
+      var cur = st.sections.find(function (x) { return x.id === st.selectedSec; });
+      if (!cur || actEl.disabled) return;
+      if (actEl.dataset.v === 'desc' && cur.mode === 'list') {
+        cur.text = cur.items.map(function (it, i) { return (cur.listKind === 'numbered' ? (i + 1) + '. ' : '- ') + it; }).join('\n');
+        cur.mode = 'desc'; cur.dirty = true;
+      } else if (actEl.dataset.v === 'list' && cur.mode === 'desc') {
+        cur.items = cur.text.split('\n').filter(Boolean).map(function (l) { return l.replace(/^(-|\*|\d+\.)\s+/, ''); });
+        if (!cur.items.length) cur.items = [''];
+        cur.mode = 'list'; cur.listKind = 'bullet'; cur.dirty = true;
+      }
+      render(); return;
+    }
+    if (act === 'list-kind') {
+      var cur2 = st.sections.find(function (x) { return x.id === st.selectedSec; });
+      if (cur2) { cur2.listKind = actEl.dataset.v; cur2.dirty = true; render(); }
+      return;
+    }
+    if (act === 'add-row') {
+      var cur3 = st.sections.find(function (x) { return x.id === st.selectedSec; });
+      if (cur3) { cur3.items.push(''); cur3.dirty = true; render(); }
+      return;
+    }
+    if (act === 'rm-row') {
+      var cur4 = st.sections.find(function (x) { return x.id === st.selectedSec; });
+      if (cur4 && cur4.items.length > 1) { cur4.items.splice(+actEl.dataset.ridx, 1); cur4.dirty = true; render(); }
+      return;
+    }
+    if (act === 'save-prd') {
+      st.sections.forEach(function (s) { s.dirty = false; });
+      st.metaDirty = false;
+      st.toast = 'Saved <b>' + esc(getOpenPrd().file) + '</b> atomically (SHA-256 updated, untouched sections byte-exact).';
+      render(); return;
+    }
+    if (act === 'reload-prd') {
+      st.conflict = false; st.compareOpen = false; st.metaDirty = false;
+      st.sections = makePrd1Sections();
+      st.sections.forEach(function (s) { s.dirty = false; });
+      st.toast = 'Reloaded <b>' + esc(getOpenPrd().file) + '</b> from disk.';
+      render(); return;
+    }
+    if (act === 'toggle-compare') { st.compareOpen = !st.compareOpen; render(); return; }
+    if (act === 'open-ext') { st.toast = 'Would open <code>.agentmonitor\\prds\\' + esc(getOpenPrd().file) + '</code> in OS default editor (guarded under <code>cfg!(test) || AM_DEMO</code>).'; render(); return; }
+    if (act === 'toggle-archive') {
+      var ap = st.prds.find(function (x) { return x.id === actEl.dataset.id; });
+      if (ap) {
+        ap.status = ap.status === 'archived' ? 'draft' : 'archived';
+        st.toast = ap.status === 'archived' ? 'Archived <b>' + esc(ap.id) + '</b>. File and linked Board cards preserved.' : 'Restored <b>' + esc(ap.id) + '</b> to Draft.';
+        render();
+      }
+      return;
+    }
+    if (act === 'ask-delete') { st.deleteTarget = actEl.dataset.id; st.modal = 'delete'; render(); return; }
+    if (act === 'archive-instead') {
+      var dp = st.prds.find(function (x) { return x.id === actEl.dataset.id; });
+      if (dp) dp.status = 'archived';
+      st.modal = null;
+      st.toast = 'Archived <b>' + esc(dp.id) + '</b> instead of deleting — ' + dp.total + ' linked Board cards kept.';
+      render(); return;
+    }
+    if (act === 'do-delete') {
+      var tid = actEl.dataset.id;
+      var removed = st.prds.find(function (x) { return x.id === tid; });
+      st.prds = st.prds.filter(function (x) { return x.id !== tid; });
+      st.modal = null;
+      st.view = st.prds.length ? 'list' : 'empty';
+      st.toast = 'Deleted <b>' + esc(tid) + '</b> and cleared <code>"prd"</code> on ' + (removed ? removed.total : 0) + ' cards in <code>tasks.json</code>.';
+      render(); return;
+    }
+  });
+
+  document.addEventListener('change', function (e) {
+    if (e.target.dataset.act === 'quick-status') {
+      var p = st.prds.find(function (x) { return x.id === e.target.dataset.id; });
+      if (p) { p.status = e.target.value; st.toast = 'Updated <b>' + esc(p.id) + '</b> status to <b>' + statusLabel(p.status) + '</b>.'; render(); }
+      return;
+    }
+    if (e.target.dataset.meta) {
+      var op = getOpenPrd();
+      op[e.target.dataset.meta] = e.target.value;
+      st.metaDirty = true;
+      st.sections[0].title = op.id + ': ' + op.title;
+      st.sections[0].text = '- **PRD ID:** ' + op.id + '\n- **Status:** ' + statusLabel(op.status) + '\n- **Owner:** ' + op.owner + '\n- **Target Milestone:** ' + op.milestone;
+      render(); return;
+    }
+  });
+
+  document.addEventListener('input', function (e) {
+    if (e.target.id === 'prd-search') { st.search = e.target.value; render(); document.getElementById('prd-search').focus(); return; }
+    if (e.target.id === 'sec-title-in') {
+      var s = st.sections.find(function (x) { return x.id === st.selectedSec; });
+      if (s && s.level > 1) { s.title = e.target.value; s.dirty = true; }
+      return;
+    }
+    if (e.target.id === 'sec-desc-ta') {
+      var s2 = st.sections.find(function (x) { return x.id === st.selectedSec; });
+      if (s2) { s2.text = e.target.value; s2.dirty = true; }
+      return;
+    }
+    if (e.target.dataset.rowIdx != null) {
+      var s3 = st.sections.find(function (x) { return x.id === st.selectedSec; });
+      if (s3) { s3.items[+e.target.dataset.rowIdx] = e.target.value; s3.dirty = true; }
+      return;
+    }
+  });
+
+  selectPreset('editor');
+})();
+</script>
+</body>
+</html>

@@ -397,6 +397,7 @@ impl Floor {
                     priority: Some(json!(2)),
                     deps: vec![],
                     human_qa: vec![qa.clone()],
+                    prd: None,
                     extra,
                 });
             }

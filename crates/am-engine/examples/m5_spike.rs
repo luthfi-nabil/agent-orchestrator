@@ -69,7 +69,7 @@ fn main() {
         "[{:.1}s] idle after brief id={id}",
         t0.elapsed().as_secs_f32()
     );
-    h.send(EngineCommand::QueueAdd { top: false, attachments: vec![], delivery: am_core::queue::Delivery::Idle, agent: id.clone(), text: "Use the Bash tool to run: ls /no-such-dir-zz . Then use the Bash tool to run: python -c \"import time; time.sleep(30)\" . Then answer with the single word FINISHED.".into() });
+    h.send(EngineCommand::QueueAdd { top: false, attachments: vec![], delivery: am_core::queue::Delivery::Idle, agent: id.clone(), text: "Use the Bash tool to run: ls /no-such-dir-zz . Then use the Bash tool to run: python -c \"import time; time.sleep(30)\" . Then answer with the single word FINISHED.".into(), prd_id: None });
     let t1 = Instant::now();
     let mut typed = false;
     let mut seen_active = false;

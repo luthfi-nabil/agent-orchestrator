@@ -227,6 +227,12 @@ fn tabs_order_and_active_tab_survive_a_restart_and_the_active_floor_starts_first
         &std::fs::canonicalize(&pa).unwrap().to_string_lossy()
     ));
 
+    // Opt out of sleep_background_tabs_on_start so this test verifies legacy eager background boot.
+    {
+        let mut st = AppState::load(&app).unwrap();
+        st.sleep_background_tabs_on_start = false;
+        st.save(&app).unwrap();
+    }
     let mut r = Rig::new(&app);
     let back = r.e.restore_tabs();
     assert_eq!(back.len(), 3);
@@ -371,6 +377,7 @@ fn f14_2_three_floors_no_queue_item_or_temp_crosses_and_closing_one_leaves_the_o
             delivery: am_core::queue::Delivery::Idle,
             agent: "ann".into(),
             text: "echo ONLY_ON_A_QUEUE".into(),
+            prd_id: None,
         },
     );
     let reqs = pa.join(".agentmonitor").join("spawn-requests");
@@ -530,4 +537,351 @@ fn tab_store_save_preserves_moved_windows() {
         Some(expected)
     );
     assert_eq!(after.tabs.len(), 1);
+}
+
+#[test]
+fn background_floor_ticks_continuously_before_sessions_boot() {
+    use am_core::automation::Schedule;
+    use am_core::fleet::FleetSnapshot;
+    use am_core::lifecycle::StopReason;
+    use am_core::message;
+    use am_core::registry::{AgentRecord, PermissionMode, Registry};
+    use am_core::FloorLayout;
+    use am_engine::automations::MissionSave;
+    use am_engine::floor::Floor;
+    use chrono::{DateTime, Duration as CDuration, Utc};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    let p = named_project("bg-tick");
+    let layout = FloorLayout::new(&p);
+    let mut reg = Registry::load(&layout).unwrap();
+    let ann = AgentRecord {
+        id: "ann".into(),
+        name: "Ann".into(),
+        cwd: p.clone(),
+        provider: "fake".into(),
+        model: "m".into(),
+        role: "dev".into(),
+        goal: "work".into(),
+        permission_mode: PermissionMode::Ask,
+        created_at: "2026-12-20T00:00:00Z".into(),
+        ..Default::default()
+    };
+    am_core::registry::create_agent_files(&layout, &ann).unwrap();
+    reg.agents.push(ann);
+    reg.save(&layout).unwrap();
+
+    let t0: DateTime<Utc> = "2026-12-20T10:00:00Z".parse().unwrap();
+    let now = Arc::new(Mutex::new(t0));
+    let clock_now = now.clone();
+    let app_json = tmp("bg-app").join("app.json");
+    let auto_dir = tmp("bg-auto");
+
+    let mut cfg = floor_cfg();
+    cfg.sleep_background_tabs_on_start = false;
+    cfg.scan_every = 1;
+    cfg.fleet_every = Duration::from_millis(0);
+    cfg.app_json = Some(app_json);
+    cfg.automations_dir = Some(auto_dir);
+    cfg.clock = Some(Arc::new(move || *clock_now.lock().unwrap()));
+    let events: Arc<Mutex<Vec<am_engine::FloorEvent>>> = Arc::default();
+    let ev2 = events.clone();
+    let sink: am_engine::floor::EventSink = Arc::new(move |e| ev2.lock().unwrap().push(e));
+    let terminals = Arc::new(Mutex::new(HashMap::new()));
+    let index = Arc::default();
+
+    let mut f = Floor::open(
+        "bg-1".into(),
+        p.clone(),
+        cfg,
+        sink,
+        terminals.clone(),
+        index,
+        false,
+    )
+    .unwrap();
+
+    // Before start_all(): background floor reports BackgroundDeferred / sleeping, no PTYs.
+    let v0 = f.view();
+    assert!(v0.agents.iter().all(|a| !a.running));
+    assert!(v0
+        .agents
+        .iter()
+        .all(|a| a.stop_reason == Some(StopReason::BackgroundDeferred)));
+    let snap: FleetSnapshot = am_core::fsutil::read_json(&layout.fleet()).unwrap();
+    assert!(snap.agents.iter().all(|a| a.state == "sleeping"));
+    assert!(snap
+        .agents
+        .iter()
+        .all(|a| a.stop_reason == Some(StopReason::BackgroundDeferred)));
+
+    // Schedule a 15-minute mission targeting ann while the floor stays in the background, then
+    // advance the clock past its due time and write an outbox message.
+    f.handle(EngineCommand::MissionSave(MissionSave {
+        id: None,
+        label: "Hourly check".into(),
+        to: "ann".into(),
+        body: "check bg floor".into(),
+        schedule: Schedule::Interval { every_minutes: 15 },
+        enabled: true,
+    }));
+    *now.lock().unwrap() = t0 + CDuration::minutes(16);
+
+    std::fs::write(
+        layout.agent("lead").outbox().join("bg-msg.json"),
+        r#"{"to":"ann","act":"inform","subject":"bg work"}"#,
+    )
+    .unwrap();
+
+    for _ in 0..4 {
+        f.tick();
+    }
+
+    // Outbox was routed to inbox, mission fired, and both queued in ann's queue — with ZERO spawns.
+    assert!(
+        message::list_inbox(&layout, "ann")
+            .unwrap()
+            .iter()
+            .any(|m| m.subject == "bg work"),
+        "background Floor::tick must route outboxes"
+    );
+    let q = am_core::queue::Queue::load(&layout, "ann").unwrap();
+    assert!(
+        q.items
+            .iter()
+            .any(|i| i.kind == am_core::queue::QueueKind::Messages),
+        "background Floor::tick must reconcile inboxes into queue.json"
+    );
+    assert!(
+        q.items
+            .iter()
+            .any(|i| i.source == am_core::queue::QueueSource::Automation),
+        "background Floor::tick must run scheduled missions"
+    );
+    assert!(
+        terminals.lock().unwrap().is_empty(),
+        "background tick must not spawn sessions prematurely"
+    );
+
+    f.close();
+}
+
+#[test]
+fn activate_and_start_floor_honor_should_auto_start() {
+    use am_core::queue::{PauseKind, Queue};
+    use am_core::registry::{AgentRecord, PermissionMode, Registry};
+    use am_core::FloorLayout;
+
+    let app = tmp("m23b-autostart").join("app.json");
+    let (pa, pb, pc) = (
+        named_project("as-a"),
+        named_project("as-b"),
+        named_project("as-c"),
+    );
+
+    // Seed pb (for start_floor) and pc (for activate) with sleeping, handed-off, archived, and
+    // BreakerStop agents alongside lead.
+    let seed = |p: &Path| {
+        let layout = FloorLayout::new(p);
+        let mut reg = Registry::load(&layout).unwrap();
+        let mk = |id: &str| AgentRecord {
+            id: id.into(),
+            name: id.into(),
+            cwd: p.to_path_buf(),
+            provider: "fake".into(),
+            model: "m".into(),
+            role: "dev".into(),
+            goal: "work".into(),
+            permission_mode: PermissionMode::Ask,
+            created_at: "2026-12-20T00:00:00Z".into(),
+            ..Default::default()
+        };
+        let mut arch = mk("arch");
+        arch.archived = true;
+        am_core::registry::create_agent_files(&layout, &arch).unwrap();
+
+        let mut sleeper = mk("sleeper");
+        sleeper.sleeping = true;
+        sleeper.sleep_at = Some("2026-12-20T10:00:00Z".into());
+        am_core::registry::create_agent_files(&layout, &sleeper).unwrap();
+
+        let mut handed = mk("handed");
+        handed.handed_off_to = Some("lead".into());
+        am_core::registry::create_agent_files(&layout, &handed).unwrap();
+
+        let breaker = mk("breaker");
+        am_core::registry::create_agent_files(&layout, &breaker).unwrap();
+        let mut q = Queue::default();
+        q.add_pause(PauseKind::BreakerStop, Some("loop".into()), None);
+        q.save(&layout, "breaker").unwrap();
+
+        reg.agents.extend([arch, sleeper, handed, breaker]);
+        reg.save(&layout).unwrap();
+    };
+    seed(&pb);
+    seed(&pc);
+
+    // Record tabs pa (active), pb, pc in app.json.
+    {
+        let r = Rig::new(&app);
+        let fa = r.e.open_folder(&pa).unwrap();
+        r.e.open_folder(&pb).unwrap();
+        r.e.open_folder(&pc).unwrap();
+        r.e.activate(&fa);
+        r.e.shutdown();
+    }
+
+    let mut cfg = floor_cfg();
+    cfg.tick = Duration::from_secs(2);
+    let (e, rx) = Engine::start_with_state(cfg, app).unwrap();
+    let mut r = Rig {
+        e,
+        rx,
+        events: vec![],
+    };
+    let back = r.e.restore_tabs();
+    assert!(back.iter().all(|b| b.floor.is_ok()));
+    let tabs = r.e.floors();
+    let fb = tabs[1].floor.clone();
+    let fc = tabs[2].floor.clone();
+
+    r.e.start_floor(&fb);
+    r.e.activate(&fc);
+
+    r.wait("lead booted on start_floor and activate", |r| {
+        r.running(&fb, "lead") && r.running(&fc, "lead")
+    });
+    std::thread::sleep(Duration::from_millis(200));
+
+    for floor in [&fb, &fc] {
+        for skip in ["arch", "sleeper", "handed", "breaker"] {
+            assert!(
+                !r.running(floor, skip),
+                "{skip} on {floor} must be skipped by should_auto_start"
+            );
+            assert!(r.e.terminal(floor, skip).is_none());
+        }
+    }
+    r.e.shutdown();
+}
+
+#[test]
+fn background_tabs_stay_asleep_on_restore_and_selective_work_or_activate_or_start_floor_wakes() {
+    use am_core::lifecycle::StopReason;
+    use am_core::registry::{AgentRecord, PermissionMode, Registry};
+    use am_core::FloorLayout;
+
+    let app = tmp("m23c-bg-tabs").join("app.json");
+    let (pa, pb, pc) = (
+        named_project("bgs-a"),
+        named_project("bgs-b"),
+        named_project("bgs-c"),
+    );
+
+    // Seed B (ann, bob, sleeper, handed) and C (sleeper, handed).
+    let seed = |p: &Path, with_workers: bool| {
+        let layout = FloorLayout::new(p);
+        let mut reg = Registry::load(&layout).unwrap();
+        let mk = |id: &str| AgentRecord {
+            id: id.into(),
+            name: id.into(),
+            cwd: p.to_path_buf(),
+            provider: "fake".into(),
+            model: "m".into(),
+            role: "dev".into(),
+            goal: "work".into(),
+            permission_mode: PermissionMode::Ask,
+            created_at: "2026-12-20T00:00:00Z".into(),
+            ..Default::default()
+        };
+        if with_workers {
+            let ann = mk("ann");
+            am_core::registry::create_agent_files(&layout, &ann).unwrap();
+            let bob = mk("bob");
+            am_core::registry::create_agent_files(&layout, &bob).unwrap();
+            reg.agents.extend([ann, bob]);
+        }
+        let mut sleeper = mk("sleeper");
+        sleeper.sleeping = true;
+        sleeper.sleep_at = Some("2026-12-20T10:00:00Z".into());
+        am_core::registry::create_agent_files(&layout, &sleeper).unwrap();
+
+        let mut handed = mk("handed");
+        handed.handed_off_to = Some("lead".into());
+        am_core::registry::create_agent_files(&layout, &handed).unwrap();
+
+        reg.agents.extend([sleeper, handed]);
+        reg.save(&layout).unwrap();
+    };
+    seed(&pb, true);
+    seed(&pc, false);
+
+    {
+        let r = Rig::new(&app);
+        let fa = r.e.open_folder(&pa).unwrap();
+        r.e.open_folder(&pb).unwrap();
+        r.e.open_folder(&pc).unwrap();
+        r.e.activate(&fa);
+        r.e.shutdown();
+    }
+
+    // Default sleep_background_tabs_on_start == true: only active tab A boots; B and C stay asleep.
+    let mut r = Rig::new(&app);
+    assert!(r.e.sleep_background_tabs_on_start());
+    let back = r.e.restore_tabs();
+    assert!(back.iter().all(|b| b.floor.is_ok()));
+    let tabs = r.e.floors();
+    let (fa, fb, fc) = (
+        tabs[0].floor.clone(),
+        tabs[1].floor.clone(),
+        tabs[2].floor.clone(),
+    );
+
+    r.wait("active tab A lead running", |r| r.running(&fa, "lead"));
+    std::thread::sleep(Duration::from_millis(350));
+
+    for bg in [&fb, &fc] {
+        assert!(!r.running(bg, "lead"), "bg tab {bg} lead must stay asleep");
+        assert!(r.e.terminal(bg, "lead").is_none());
+    }
+    assert!(!r.running(&fb, "ann") && !r.running(&fb, "bob"));
+
+    // Incoming message on background tab B wakes ONLY target `ann`, leaving `lead` & `bob` asleep.
+    let out_b = r.e.layout(&fb).unwrap().agent("lead").outbox();
+    std::fs::create_dir_all(&out_b).unwrap();
+    std::fs::write(
+        out_b.join("wake-ann.json"),
+        r#"{"to":"ann","act":"inform","subject":"BG_SELECTIVE_WAKE"}"#,
+    )
+    .unwrap();
+    r.wait("only ann woke on background tab B", |r| {
+        r.running(&fb, "ann")
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!r.running(&fb, "lead"));
+    assert!(!r.running(&fb, "bob"));
+
+    // M24b Engine::start_floor(&fc) wakes BackgroundDeferred lead on C while skipping sleeper & handed,
+    // and preserves active_floor / saved.active on A.
+    r.e.start_floor(&fc);
+    r.wait("start_floor woke C lead", |r| r.running(&fc, "lead"));
+    assert!(!r.running(&fc, "sleeper"));
+    assert!(!r.running(&fc, "handed"));
+    assert_eq!(r.e.active_floor().as_deref(), Some(fa.as_str()));
+    let saved = AppState::load(&app).unwrap();
+    assert!(am_core::appstate::same_folder(
+        saved.active.as_deref().unwrap(),
+        &std::fs::canonicalize(&pa).unwrap().to_string_lossy()
+    ));
+
+    // Activating B wakes remaining BackgroundDeferred agents (lead, bob) while skipping sleeper & handed.
+    r.e.activate(&fb);
+    r.wait("activate B woke lead and bob", |r| {
+        r.running(&fb, "lead") && r.running(&fb, "bob") && r.running(&fb, "ann")
+    });
+    assert!(!r.running(&fb, "sleeper"));
+    assert!(!r.running(&fb, "handed"));
+    let _ = StopReason::BackgroundDeferred;
+    r.e.shutdown();
 }

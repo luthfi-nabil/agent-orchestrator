@@ -164,3 +164,12 @@ Realtime transcribes while the meeting runs and an assistant agent posts suggest
 
 **Tests without hardware:** `cargo test -p am-engine --test live_flow --test assist_flow --test assist_updates_flow --test assist_intake_flow -- --test-threads=1` (a WAV file stands in for the sound, a fake worker for Whisper, a plain shell for the assistant). Not covered by tests: a real model on the card, real CLI answers, the delay from sentence to suggestion, the window on a real screen (M11-T02, M11-T03).
 
+## Codex models (hotfix HF-Codex-Models, 2026-12-21)
+
+The Codex model list is live, not fixed. Source: `am-engine/src/codex_models.rs`, `am-core/src/models.rs`; verified in `test-report-hf-codex.md` and `review-hf-codex.md` (second review MERGE-READY).
+
+- **Re-check:** Providers > "↻ Check all" or "Test login" runs `codex debug models` (20 s timeout) and updates the Codex model list. Results are cached for 10 minutes; a check inside that window reuses them.
+- **Default model:** if `~/.codex/config.toml` (or `$CODEX_HOME`) has a top-level `model = "..."` that is in the live list, that model is the default. Otherwise the first live model is used. The built-in `gpt-5.1-codex` is used only when no live model is known.
+- **Override:** a default you pick and save in Providers is kept across refreshes and restarts. "Reset to defaults" removes it and returns to the dynamic default.
+- **Offline fallback:** if `codex debug models` fails or prints nothing, the last `~/.codex/models_cache.json` is used. With no cache, the built-in list applies.
+

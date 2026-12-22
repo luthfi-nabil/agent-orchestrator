@@ -4,6 +4,9 @@
 //! safe open (1 MiB cap, UTF-8 check, SHA-256 hash), conflict-checked atomic save, local-only
 //! `@AGENTS.md` bridge writes, and queued re-read notes to running agents.
 
+#[path = "workflow_drift.rs"]
+pub(crate) mod drift;
+
 use crate::api::{
     EngineConfig, EngineEvent, ReplicatedFile, WorkflowConflict, WorkflowEvent, WorkflowFileEntry,
     WorkflowLoaded, WorkflowOpenResult, WorkflowSaveRequest, WorkflowSaveResult, WorkflowStatus,
@@ -42,6 +45,9 @@ pub(crate) struct WorkflowState {
     pub last_scan: Option<Instant>,
     pub status: WorkflowStatus,
     pub scanned: ScannedPaths,
+    pub master_changed: bool,
+    pub previous_master: Option<String>,
+    pub observed_master: Option<String>,
 }
 
 impl WorkflowState {
@@ -64,11 +70,14 @@ impl WorkflowState {
                 ..Default::default()
             },
             scanned: ScannedPaths::default(),
+            master_changed: false,
+            previous_master: None,
+            observed_master: None,
         }
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(digest.len() * 2);
     for b in digest {
@@ -139,7 +148,7 @@ fn find_parent_named_file(
     pick_named_file(dir, matcher, canonical).map(|(_, p)| p)
 }
 
-fn scan_project_paths(root: &Path) -> ScannedPaths {
+pub(crate) fn scan_project_paths(root: &Path) -> ScannedPaths {
     let mut out = ScannedPaths::default();
     let saved_path = FloorLayout::new(root).saved_config_md();
     if saved_path.is_file() {
@@ -215,38 +224,36 @@ fn scan_project_paths(root: &Path) -> ScannedPaths {
         cur = dir.parent();
     }
 
-    if let Some(p) = &out.claude_md {
-        if let Some(text) = read_text_within_cap(p) {
-            out.facts.claude_imports_agents = has_agents_import(&text);
-        }
-    }
-    if let Some(p) = &out.dot_claude_md {
-        if let Some(text) = read_text_within_cap(p) {
-            out.facts.claude_imports_agents |= has_agents_import(&text);
-        }
-    }
-    if let Some(p) = &out.gemini_md {
-        if let Some(text) = read_text_within_cap(p) {
-            out.facts.gemini_imports_agents = has_agents_import(&text);
-        }
-    }
-
-    let ref_bytes = out
-        .saved_config_md
-        .as_deref()
-        .and_then(read_bytes_within_cap)
-        .or_else(|| out.agents_md.as_deref().and_then(read_bytes_within_cap));
-    if let Some(ref_b) = ref_bytes {
-        let claude_path = out.claude_md.as_deref().or(out.dot_claude_md.as_deref());
-        if let Some(cp) = claude_path {
-            out.facts.claude_matches_agents = read_bytes_within_cap(cp).is_some_and(|b| b == ref_b);
-        }
-        if let Some(gp) = out.gemini_md.as_deref() {
-            out.facts.gemini_matches_agents = read_bytes_within_cap(gp).is_some_and(|b| b == ref_b);
-        }
-    }
-
     out
+}
+
+/// Derive reach from the same safe local bytes used for revision and drift detection.
+fn populate_content_facts(
+    scanned: &mut ScannedPaths,
+    candidates: &[(crate::api::WorkflowRevision, String)],
+) {
+    let text = |target| {
+        candidates
+            .iter()
+            .find(|(r, _)| r.target == target && r.hash.is_some())
+            .map(|(_, text)| text.as_str())
+    };
+    let claude = text(WorkflowTarget::ClaudeMd);
+    let dot_claude = text(WorkflowTarget::DotClaudeMd);
+    let gemini = scanned.gemini_md.as_deref().and_then(read_text_within_cap);
+    scanned.facts.claude_imports_agents =
+        claude.is_some_and(has_agents_import) || dot_claude.is_some_and(has_agents_import);
+    scanned.facts.gemini_imports_agents = gemini.as_deref().is_some_and(has_agents_import);
+    let reference = text(WorkflowTarget::SavedConfigMd).or_else(|| text(WorkflowTarget::AgentsMd));
+    if let Some(reference) = reference {
+        let preferred = if scanned.claude_md.is_some() {
+            claude
+        } else {
+            dot_claude
+        };
+        scanned.facts.claude_matches_agents = preferred == Some(reference);
+        scanned.facts.gemini_matches_agents = gemini.as_deref() == Some(reference);
+    }
 }
 
 impl Floor {
@@ -446,6 +453,7 @@ impl Floor {
     pub(crate) fn scan_workflow(&mut self, force_emit: bool) {
         let root = self.layout.project().to_path_buf();
         let mut scanned = scan_project_paths(&root);
+        let mut candidates = drift::scan_candidates(&root, &scanned);
 
         let floor_providers: Vec<String> = self
             .registry
@@ -464,7 +472,20 @@ impl Floor {
             .or_else(|| scanned.claude_md.clone())
             .or_else(|| scanned.dot_claude_md.clone());
         if let Some(src_path) = source_path {
-            if let Some(src_bytes) = read_bytes_within_cap(&src_path) {
+            let source_target = if scanned.saved_config_md.as_ref() == Some(&src_path) {
+                WorkflowTarget::SavedConfigMd
+            } else if scanned.agents_md.as_ref() == Some(&src_path) {
+                WorkflowTarget::AgentsMd
+            } else if scanned.claude_md.as_ref() == Some(&src_path) {
+                WorkflowTarget::ClaudeMd
+            } else {
+                WorkflowTarget::DotClaudeMd
+            };
+            if let Some((_, src_text)) = candidates
+                .iter()
+                .find(|(r, _)| r.target == source_target && r.hash.is_some())
+            {
+                let src_bytes = src_text.as_bytes();
                 let needed = needed_replica_targets(&floor_providers, false);
                 let mut did_replicate = false;
                 for target in needed {
@@ -487,10 +508,15 @@ impl Floor {
                         continue;
                     }
                     let dest = root.join(target.default_name());
-                    if !dest.starts_with(&root) {
+                    if !dest.starts_with(&root)
+                        || std::fs::symlink_metadata(&dest).is_ok()
+                        || dest
+                            .parent()
+                            .is_none_or(|parent| drift::safe_metadata(parent).is_err())
+                    {
                         continue;
                     }
-                    match fsutil::atomic_write(&dest, &src_bytes) {
+                    match fsutil::atomic_write(&dest, src_bytes) {
                         Ok(()) => {
                             self.log(
                                 EventKind::Workflow,
@@ -514,10 +540,12 @@ impl Floor {
                 }
                 if did_replicate {
                     scanned = scan_project_paths(&root);
+                    candidates = drift::scan_candidates(&root, &scanned);
                 }
             }
         }
 
+        populate_content_facts(&mut scanned, &candidates);
         let facts = &scanned.facts;
         let has_any_file = facts.saved_config_md.is_some()
             || facts.agents_md.is_some()
@@ -570,6 +598,8 @@ impl Floor {
         let reach = compute_reach(&floor_providers, facts, GEMINI_IMPORT_VERIFIED);
         let half_covered = is_half_covered(facts, &reach);
 
+        let drift = drift::drift_scan(&self.layout, &scanned, &candidates);
+        let master_revision = drift::observe_master(&self.layout, &candidates, &mut self.workflow);
         let new_status = WorkflowStatus {
             summary: WorkflowSummary {
                 flagged,
@@ -580,8 +610,16 @@ impl Floor {
                 parent_file: facts.parent_file.clone(),
                 half_covered,
                 reach,
+                drift_count: drift.len(),
             },
             files,
+            drift,
+            revisions: candidates
+                .into_iter()
+                .map(|(revision, _)| revision)
+                .collect(),
+            master_revision,
+            master_changed: self.workflow.master_changed,
             has_gemini_agent,
             gemini_import_verified: GEMINI_IMPORT_VERIFIED,
         };
@@ -754,6 +792,13 @@ impl Floor {
     pub(crate) fn workflow_save(&mut self, req: WorkflowSaveRequest) {
         self.scan_workflow(false);
         let path = self.resolve_workflow_path(req.target);
+        if let Err(reason) = drift::check_write_target(self.layout.project(), &path, req.target) {
+            self.emit(EngineEvent::Workflow(WorkflowEvent::SaveFailed {
+                target: req.target,
+                reason,
+            }));
+            return;
+        }
 
         // Conflict check BEFORE writing a single byte.
         match req.expect_hash.as_deref() {
@@ -864,11 +909,21 @@ impl Floor {
         let mut seen_targets = Vec::new();
         let root = self.layout.project().to_path_buf();
         for t in req.replicate_targets {
+            if self.workflow.status.drift.iter().any(|d| d.target == t) {
+                replicate_warning.get_or_insert_with(|| {
+                    format!("Resolve drift in {} before replication.", t.default_name())
+                });
+                continue;
+            }
             if t == req.target || seen_targets.contains(&t) {
                 continue;
             }
             seen_targets.push(t);
             let rpath = self.resolve_workflow_path(t);
+            if let Err(reason) = drift::check_write_target(&root, &rpath, t) {
+                replicate_warning.get_or_insert(reason);
+                continue;
+            }
             if !rpath.starts_with(&root) {
                 let warn = format!(
                     "refused to replicate outside project root: {}",

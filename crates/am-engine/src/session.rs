@@ -4,7 +4,7 @@ use crate::api::*;
 use crate::brief::{self, BriefPlan, BriefTracker};
 use crate::floor::{now_iso, Floor};
 use crate::protocol;
-use crate::provider::{env_to_remove, inherited_env_to_remove, BriefAtLaunch, LaunchCtx};
+use crate::provider::{inherited_env_to_remove, is_api_credential_var, BriefAtLaunch, LaunchCtx};
 use crate::provider_login::{LoginState, SystemRunner};
 use crate::runtime::*;
 use am_core::eventlog::EventKind;
@@ -73,6 +73,12 @@ impl Floor {
     /// Start the CLI of an agent. `boot` is the first prompt (None = the default start brief,
     /// but only when not resuming).
     pub(crate) fn start_session(&mut self, id: &str, boot: Option<String>) {
+        if self.stops.is_stopping(id) {
+            return;
+        }
+        if self.rts.get(id).is_some_and(|r| r.alive()) {
+            return;
+        }
         let Some(rec) = self.registry.get(id).cloned() else {
             return;
         };
@@ -333,13 +339,10 @@ impl Floor {
         }
         for (i, ok, detail) in finished.into_iter().rev() {
             let (id, provider, _) = self.brief_tests.remove(i);
-            self.stop_session(&id);
-            self.rts.remove(&id);
-            self.qdirty.remove(&id);
-            if self.registry.remove(&self.layout, &id).is_ok() {
-                // harmless: cleanup of a file or folder of ours; a leftover is swept at the next start
-                let _ = std::fs::remove_dir_all(self.layout.agent(&id).dir());
-            }
+            self.stop_session_async(
+                &id,
+                crate::stop::AfterStop::FinalizeRemove { log_remove: false },
+            );
             self.emit(EngineEvent::BriefTested(BriefTestResult {
                 provider,
                 ok,
@@ -360,7 +363,8 @@ impl Floor {
             .ok()
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty());
-        let resume = provider.uses_telemetry() && saved_session.is_some() && boot.is_none();
+        let resume =
+            provider.supports_session_resume() && saved_session.is_some() && boot.is_none();
         // The start brief carries a one-time code (F15.4). A CLI that takes a first prompt at
         // launch gets it on the launch line; otherwise it is the first queue item.
         let mut plan: Option<BriefPlan> = None;
@@ -454,15 +458,17 @@ impl Floor {
         sc.args = spec.args.clone();
         sc.cwd = Some(rec.cwd.clone());
         sc.env = spec.env.clone();
-        sc.env_remove = if rec.allow_api_keys || self.providers.allows_api_keys(&rec.provider) {
-            env_to_remove(true)
-        } else if spec.env_remove.is_empty() {
-            inherited_env_to_remove()
-        } else {
-            spec.env_remove.clone()
-        };
-        sc.env
-            .retain(|(k, _)| !sc.env_remove.iter().any(|r| r.eq_ignore_ascii_case(k)));
+        let allow_explicit_keys =
+            rec.allow_api_keys || self.providers.allows_api_keys(&rec.provider);
+        sc.env_remove = inherited_env_to_remove();
+        sc.env_remove.extend(spec.env_remove.iter().cloned());
+        sc.env.retain(|(k, _)| {
+            if is_api_credential_var(k) {
+                allow_explicit_keys
+            } else {
+                !sc.env_remove.iter().any(|r| r.eq_ignore_ascii_case(k))
+            }
+        });
         sc.rows = self.cfg.term_rows;
         sc.cols = self.cfg.term_cols;
         sc.notify = Some(Arc::new(move |e| {
@@ -519,6 +525,9 @@ impl Floor {
                 ));
                 rt.login_checking = false;
                 rt.not_logged_in = None;
+                self.sleep.wake_failed.remove(id);
+                self.sleep.deferred_awake.insert(id.to_owned());
+                self.sleep.note_activity(id);
                 if let Some(p) = plan {
                     if at_launch {
                         let mut t = BriefTracker::with_timeout(p.code.clone(), brief_timeout);
@@ -545,6 +554,7 @@ impl Floor {
         }
     }
 
+    #[cfg_attr(not(feature = "media"), allow(dead_code))]
     pub(crate) fn stop_session(&mut self, id: &str) {
         let _ = self.stop_session_inner(id, false);
     }

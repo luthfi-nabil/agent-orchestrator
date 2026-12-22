@@ -1150,3 +1150,343 @@ fn level3_subsections_open_save_roundtrip_byte_exact() {
     assert_eq!(saved.hash, loaded.hash);
     assert_eq!(std::fs::read(p.join("AGENTS.md")).unwrap(), src.as_bytes());
 }
+
+#[test]
+fn review_refuses_unverified_isolation_without_launching() {
+    use am_engine::{WorkflowReviewPhase, WorkflowReviewTarget};
+    let p = project();
+    let mut rig = Rig::open_with(&p, fast_wf_cfg());
+    let mut cursor = 0;
+    for provider in [
+        "claude",
+        "antigravity",
+        "opencode",
+        "opencode-go",
+        "codex",
+        "gemini",
+        "cursor",
+        "custom",
+    ] {
+        let request = format!("unverified-{provider}");
+        rig.h.send(EngineCommand::WorkflowReviewStart {
+            request: request.clone(),
+            target: WorkflowReviewTarget::File(WorkflowTarget::SavedConfigMd),
+            expected_hashes: Vec::new(),
+            draft: None,
+            provider: provider.into(),
+            model: "test-model".into(),
+        });
+        let result = wait_wf_event(
+            &mut rig,
+            &mut cursor,
+            "review unavailable",
+            |event| match event {
+                WorkflowEvent::Review(result) if result.run_id == request => Some(result.clone()),
+                _ => None,
+            },
+        );
+        assert_eq!(result.phase, WorkflowReviewPhase::Unavailable, "{provider}");
+        assert!(result.report.is_none());
+    }
+    assert!(!FloorLayout::new(&p).workflow_review().exists());
+}
+
+#[test]
+fn drift_dismissal_survives_restart_and_changes_restore_alert() {
+    use am_engine::{WorkflowResolveAction, WorkflowResolveRequest};
+    let p = project();
+    let layout = FloorLayout::new(&p);
+    let master = layout.saved_config_md();
+    let root = p.join("AGENTS.md");
+    std::fs::create_dir_all(master.parent().unwrap()).unwrap();
+    std::fs::write(&master, "# Master\n").unwrap();
+    std::fs::write(&root, "# Root\n").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&master)
+        .unwrap()
+        .set_times(
+            std::fs::FileTimes::new()
+                .set_modified(std::time::SystemTime::now() - Duration::from_secs(60)),
+        )
+        .unwrap();
+    let config = fast_wf_cfg();
+    let mut rig = Rig::open_with(&p, config.clone());
+    let mut cursor = 0;
+    rig.h.send(EngineCommand::WorkflowStatus);
+    let drift = wait_wf_event(&mut rig, &mut cursor, "drift", |event| match event {
+        WorkflowEvent::Status(status) => status
+            .drift
+            .iter()
+            .find(|d| d.target == WorkflowTarget::AgentsMd)
+            .cloned(),
+        _ => None,
+    });
+    rig.h.send(EngineCommand::WorkflowResolve(Box::new(
+        WorkflowResolveRequest {
+            action: WorkflowResolveAction::Dismiss,
+            source: WorkflowTarget::SavedConfigMd,
+            destinations: vec![WorkflowTarget::AgentsMd],
+            expected: vec![drift.master, drift.root],
+        },
+    )));
+    let result = wait_wf_event(&mut rig, &mut cursor, "dismiss", |event| match event {
+        WorkflowEvent::Resolved(result) => Some(result.clone()),
+        _ => None,
+    });
+    assert!(result.error.is_none());
+    assert_eq!(std::fs::read_to_string(&root).unwrap(), "# Root\n");
+    drop(rig);
+    let mut rig = Rig::open_with(&p, config);
+    assert_eq!(rig.view().workflow.drift_count, 0);
+    std::fs::write(&root, "# Changed\n").unwrap();
+    rig.h.send(EngineCommand::WorkflowStatus);
+    let mut cursor = 0;
+    wait_wf_event(&mut rig, &mut cursor, "changed root", |event| match event {
+        WorkflowEvent::Status(status)
+            if status
+                .drift
+                .iter()
+                .any(|d| d.target == WorkflowTarget::AgentsMd) =>
+        {
+            Some(())
+        }
+        _ => None,
+    });
+}
+
+#[test]
+fn drift_resolution_adopts_selected_bytes_and_refuses_stale_replica() {
+    use am_engine::{WorkflowResolveAction, WorkflowResolveRequest};
+    let p = project();
+    let layout = FloorLayout::new(&p);
+    std::fs::create_dir_all(layout.saved_config_md().parent().unwrap()).unwrap();
+    std::fs::create_dir_all(p.join(".claude")).unwrap();
+    let master = layout.saved_config_md();
+    std::fs::write(&master, "old\n").unwrap();
+    for (file, text) in [
+        ("AGENTS.md", "new\r\n"),
+        ("CLAUDE.md", "claude\n"),
+        (".claude/CLAUDE.md", "dot\n"),
+    ] {
+        std::fs::write(p.join(file), text).unwrap();
+    }
+    std::fs::File::options()
+        .write(true)
+        .open(&master)
+        .unwrap()
+        .set_times(
+            std::fs::FileTimes::new()
+                .set_modified(std::time::SystemTime::now() - Duration::from_secs(60)),
+        )
+        .unwrap();
+    let mut rig = Rig::open_with(&p, fast_wf_cfg());
+    let mut cursor = 0;
+    rig.h.send(EngineCommand::WorkflowStatus);
+    let drift = wait_wf_event(
+        &mut rig,
+        &mut cursor,
+        "three drift candidates",
+        |event| match event {
+            WorkflowEvent::Status(status) if status.drift.len() == 3 => Some(status.drift.clone()),
+            _ => None,
+        },
+    );
+    let mut revisions = vec![drift[0].master.clone()];
+    revisions.extend(drift.iter().map(|d| d.root.clone()));
+    let req = WorkflowResolveRequest {
+        action: WorkflowResolveAction::UseNew,
+        source: WorkflowTarget::AgentsMd,
+        destinations: vec![WorkflowTarget::ClaudeMd],
+        expected: revisions,
+    };
+    std::fs::write(p.join("CLAUDE.md"), "concurrent\n").unwrap();
+    rig.h
+        .send(EngineCommand::WorkflowResolve(Box::new(req.clone())));
+    let stale = wait_wf_event(
+        &mut rig,
+        &mut cursor,
+        "stale resolution",
+        |event| match event {
+            WorkflowEvent::Resolved(result) => Some(result.clone()),
+            _ => None,
+        },
+    );
+    assert!(stale.error.is_some());
+    assert_eq!(std::fs::read(&master).unwrap(), b"old\n");
+    let mut req = req;
+    req.destinations.clear();
+    rig.h.send(EngineCommand::WorkflowResolve(Box::new(req)));
+    let done = wait_wf_event(&mut rig, &mut cursor, "adoption", |event| match event {
+        WorkflowEvent::Resolved(result) => Some(result.clone()),
+        _ => None,
+    });
+    assert!(done.error.is_none());
+    assert!(done.outcomes.iter().all(|o| o.error.is_none()));
+    assert_eq!(std::fs::read(&master).unwrap(), b"new\r\n");
+    assert_eq!(std::fs::read(p.join("CLAUDE.md")).unwrap(), b"concurrent\n");
+    assert_eq!(
+        std::fs::read(p.join(".claude/CLAUDE.md")).unwrap(),
+        b"dot\n"
+    );
+}
+
+#[test]
+fn observes_master_modified_while_floor_closed() {
+    let p = project();
+    let master = FloorLayout::new(&p).saved_config_md();
+    std::fs::create_dir_all(master.parent().unwrap()).unwrap();
+    std::fs::write(&master, "original\n").unwrap();
+    let config = fast_wf_cfg();
+    let mut rig = Rig::open_with(&p, config.clone());
+    let mut cursor = 0;
+    rig.h.send(EngineCommand::WorkflowStatus);
+    wait_wf_event(
+        &mut rig,
+        &mut cursor,
+        "original master",
+        |event| match event {
+            WorkflowEvent::Status(status)
+                if status.master_revision.is_some() && !status.master_changed =>
+            {
+                Some(())
+            }
+            _ => None,
+        },
+    );
+    drop(rig);
+    std::fs::write(&master, "offline edit\n").unwrap();
+    let mut rig = Rig::open_with(&p, config);
+    let mut cursor = 0;
+    rig.h.send(EngineCommand::WorkflowStatus);
+    wait_wf_event(
+        &mut rig,
+        &mut cursor,
+        "offline change",
+        |event| match event {
+            WorkflowEvent::Status(status) if status.master_changed => Some(()),
+            _ => None,
+        },
+    );
+    assert!(!FloorLayout::new(&p).workflow_review().exists());
+}
+
+#[test]
+fn last_review_restores_local_report_and_refuses_malformed_data() {
+    use am_engine::{WorkflowReviewPhase, WorkflowReviewReport, WorkflowReviewTarget};
+    let p = project();
+    let path = FloorLayout::new(&p).workflow_review();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let report = WorkflowReviewReport {
+        target: WorkflowReviewTarget::File(WorkflowTarget::SavedConfigMd),
+        expected_hashes: Vec::new(),
+        draft_hash: None,
+        provider: "fixture".into(),
+        model: "fixture".into(),
+        time: "2026-12-21T00:00:00Z".into(),
+        markdown: "# Issues\nLocal fixture".into(),
+    };
+    am_core::fsutil::atomic_write_json(&path, &report).unwrap();
+    let mut rig = Rig::open_with(&p, fast_wf_cfg());
+    let mut cursor = 0;
+    rig.h.send(EngineCommand::WorkflowReviewLast);
+    let state = wait_wf_event(&mut rig, &mut cursor, "last report", |event| match event {
+        WorkflowEvent::Review(state) => Some(state.clone()),
+        _ => None,
+    });
+    assert_eq!(state.phase, WorkflowReviewPhase::Completed);
+    assert_eq!(state.report, Some(report));
+    std::fs::write(&path, "invalid JSON").unwrap();
+    rig.h.send(EngineCommand::WorkflowReviewLast);
+    let state = wait_wf_event(
+        &mut rig,
+        &mut cursor,
+        "invalid report",
+        |event| match event {
+            WorkflowEvent::Review(state) => Some(state.clone()),
+            _ => None,
+        },
+    );
+    assert_eq!(state.phase, WorkflowReviewPhase::Unavailable);
+    assert!(state.reason.is_some());
+    assert!(state.report.is_none());
+}
+
+#[test]
+fn revisions_are_emitted_for_non_drift_edits_and_safe_missing_files() {
+    use sha2::Digest;
+    use std::fs::{self, File, FileTimes};
+    use std::time::SystemTime;
+    let p = project();
+    let mut config = fast_wf_cfg();
+    config.start_sessions = false;
+    let mut rig = Rig::open_with(&p, config);
+    let mut cursor = 0;
+    let mut wait = |rig: &mut Rig, target, hash: Option<&str>| {
+        wait_wf_event(rig, &mut cursor, "revision change", |event| match event {
+            WorkflowEvent::Status(status)
+                if status.drift.is_empty()
+                    && status
+                        .revisions
+                        .iter()
+                        .any(|r| r.target == target && r.hash.as_deref() == hash) =>
+            {
+                Some(status.clone())
+            }
+            _ => None,
+        })
+    };
+    let initial = wait(&mut rig, WorkflowTarget::DotClaudeMd, None);
+    assert_eq!(initial.revisions.len(), 4);
+    assert!(initial
+        .revisions
+        .iter()
+        .all(|r| r.hash.is_none() && r.modified.is_none()));
+    let master = FloorLayout::new(&p).saved_config_md();
+    fs::write(&master, "master").unwrap();
+    let agents = p.join("AGENTS.md");
+    fs::write(&agents, "first").unwrap();
+    let older = SystemTime::now() - Duration::from_secs(600);
+    File::options()
+        .write(true)
+        .open(&agents)
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(older))
+        .unwrap();
+    let first_hash = format!("{:x}", sha2::Sha256::digest(b"first"));
+    let first = wait(&mut rig, WorkflowTarget::AgentsMd, Some(&first_hash));
+    assert!(first.drift.is_empty());
+    fs::write(&agents, "second").unwrap();
+    File::options()
+        .write(true)
+        .open(&agents)
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(older))
+        .unwrap();
+    let second_hash = format!("{:x}", sha2::Sha256::digest(b"second"));
+    let second = wait(&mut rig, WorkflowTarget::AgentsMd, Some(&second_hash));
+    assert!(second.drift.is_empty());
+    fs::write(p.join("CLAUDE.md"), "master").unwrap();
+    let master_hash = format!("{:x}", sha2::Sha256::digest(b"master"));
+    let claude = wait(&mut rig, WorkflowTarget::ClaudeMd, Some(&master_hash));
+    assert!(claude
+        .revisions
+        .iter()
+        .any(|r| r.target == WorkflowTarget::SavedConfigMd
+            && r.hash.as_deref() == Some(&master_hash)));
+    fs::create_dir(p.join(".claude")).unwrap();
+    let dot = p.join(".claude/CLAUDE.md");
+    fs::write(&dot, "master").unwrap();
+    wait(&mut rig, WorkflowTarget::DotClaudeMd, Some(&master_hash));
+    fs::remove_file(&dot).unwrap();
+    fs::remove_dir(p.join(".claude")).unwrap();
+    wait(&mut rig, WorkflowTarget::DotClaudeMd, None);
+}
+
+#[test]
+fn workflow_status_deserializes_without_revisions() {
+    let mut old = serde_json::to_value(am_engine::WorkflowStatus::default()).unwrap();
+    old.as_object_mut().unwrap().remove("revisions");
+    let status: am_engine::WorkflowStatus = serde_json::from_value(old).unwrap();
+    assert!(status.revisions.is_empty());
+}

@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Sleep &amp; Wake (M23c) — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m10.css">
+<link rel="stylesheet" href="styles-m23a.css">
+<link rel="stylesheet" href="styles-m24.css">
+<link rel="stylesheet" href="styles-m23bd.css">
+</head>
+<body>
+<div class="shell">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="folder-chip">invoice-service</span>
+    <span class="grow"></span>
+    <span class="tag m23c-tag">M23c · Sleep &amp; Wake</span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle title="Toggle dark / light theme">◐</button>
+  </header>
+
+  <nav class="sidebar">
+    <div class="nav-label">M23c / M23d mockups</div>
+    <a class="nav-item active" href="sleep-wake-m23c.html"><span class="glyph">☽</span><span class="grow">Sleep &amp; Wake (M23c)</span></a>
+    <a class="nav-item" href="handoff-m23d.html"><span class="glyph">↗</span><span class="grow">Job Handoff (M23d)</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#floor-live"><span class="grow">1 · Floor &amp; Moved Window</span></a>
+    <a class="nav-item" href="#detail-confirm"><span class="grow">2 · Detail &amp; Confirm Modal</span></a>
+    <a class="nav-item" href="#composer-states"><span class="grow">3 · Composer &amp; Failed Wake</span></a>
+    <a class="nav-item" href="#guardrails-sleep"><span class="grow">4 · Guardrails: Sleep</span></a>
+    <a class="nav-item" href="#rules"><span class="grow">5 · Rules &amp; Open Questions</span></a>
+    <div class="nav-label">Related mockups</div>
+    <a class="nav-item" href="composer-m23a.html"><span class="glyph">↗</span><span class="grow">Composer &amp; Cancel (M23a)</span></a>
+    <a class="nav-item" href="window-move-m24.html"><span class="glyph">↗</span><span class="grow">Moved Window (M24b)</span></a>
+    <a class="nav-item" href="guardrails.html"><span class="glyph">↗</span><span class="grow">Guardrails (M5)</span></a>
+    <div class="sidebar-foot">Card AMN-111 · M23c (M23.5 Agent Sleep &amp; Wake). Decisions 3 &amp; 4.</div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Agent Sleep &amp; Wake · M23c</h1>
+        <span class="muted small">Manual sleep for permanent workers, automatic idle sleep for the orchestrator (<code>lead</code>) only (Decision 3), background tabs kept asleep at app start while still ticking missions &amp; webhooks (Decision 4 + M24b <code>start_floor</code>), fail-closed safety guards, and non-waking app notes.</span>
+      </div>
+      <span class="grow"></span>
+      <a class="btn" href="handoff-m23d.html">Job Handoff (M23d) ↗</a>
+    </div>
+
+    <div class="page-body">
+
+      <!-- ============ 1. FLOOR & MOVED FLOOR WINDOW ============ -->
+      <section class="col gap-3" id="floor-live">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>1 · Floor &amp; Moved Floor Window (interactive states)</h2>
+          <span class="muted small">Switch scenarios, select any row to inspect its terminal &amp; composer, or click <b>☽ Sleep</b>, <b>▶ Start</b>, and <b>▶ Start all</b>.</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-body col gap-3">
+            <div class="state-sw" id="sw-floor"></div>
+            <span class="muted small" id="sw-floor-note"></span>
+          </div>
+        </div>
+
+        <div id="floor-toast" hidden></div>
+        <div id="floor-stage" style="overflow-x:auto"></div>
+      </section>
+
+      <!-- ============ 2. DETAIL HEADER & NON-RESUMABLE CONFIRMATION ============ -->
+      <section class="col gap-3" id="detail-confirm">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>2 · Detail header &amp; non-resumable conversation-loss confirmation</h2>
+          <span class="muted small">Providers without verified resume-by-session-id require explicit confirmation before manual sleep. Memory, handoff, queue, inbox, and cards are always kept.</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-body col gap-3">
+            <div class="state-sw" id="sw-detail"></div>
+            <span class="muted small" id="sw-detail-note"></span>
+          </div>
+        </div>
+
+        <div id="detail-stage"></div>
+      </section>
+
+      <!-- ============ 3. COMPOSER SLEEPING & FAILED-WAKE NOTICES ============ -->
+      <section class="col gap-3" id="composer-states">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>3 · Composer sleeping &amp; failed-wake states</h2>
+          <span class="muted small">Sending wakes automatically. <b>Steer</b> on a sleeping agent converts to a normal queued wake (never refused). <b>Cancel</b> stays disabled while sleeping. Failed wakes show their reason and never retry in a loop.</span>
+        </div>
+
+        <div class="m23bd-grid" id="composer-gallery"></div>
+      </section>
+
+      <!-- ============ 4. GUARDRAILS: SLEEP PANEL ============ -->
+      <section class="col gap-3" id="guardrails-sleep">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>4 · Guardrails: Sleep panel</h2>
+          <span class="muted small">Sits in <span class="mono">screens/guardrails.rs</span>. Folder-level auto-sleep saves to <span class="mono">.agentmonitor/settings.json</span>; startup background-tab policy saves to <span class="mono">app.json</span>.</span>
+        </div>
+
+        <div class="panel" id="guardrails-panel"></div>
+
+        <div class="col gap-2">
+          <span class="section-label">Persisted settings preview</span>
+          <pre class="gr-json-pre" id="guardrails-json"></pre>
+        </div>
+      </section>
+
+      <!-- ============ 5. RULES & OPEN QUESTIONS ============ -->
+      <section class="col gap-3" id="rules">
+        <h2>5 · Sleep safety guards, wake triggers &amp; open questions</h2>
+        <div class="panel">
+          <table class="table rules">
+            <tbody>
+              <tr>
+                <td>Who sleeps automatically</td>
+                <td><b>Only the orchestrator (<code>lead</code>)</b> sleeps automatically after the idle timer (default 30 min, or Off), counted from the latest of spawn, turn end, prompt delivery, or terminal keypress — including in the front tab (Decision 3). Permanent workers sleep by hand only. Temps and meeting assistants <b>never</b> sleep.</td>
+              </tr>
+              <tr>
+                <td>Background tabs at start (Decision 4)</td>
+                <td>Background tabs restore with <code>sessions_booted = false</code> (0 CLI processes, agents badged <code>☽ sleeping · background tab</code>) while <code>Floor::tick()</code> keeps running so missions, webhooks, outboxes, inboxes, and limit pollers stay live. Incoming work wakes <b>only the target agent</b>. Visiting the tab or moving it to a window (<code>Engine::start_floor</code>) wakes <code>BackgroundDeferred</code> agents while still respecting persisted <code>sleeping: true</code>, <code>handedOffTo</code>, and <code>BreakerStop</code>.</td>
+              </tr>
+              <tr>
+                <td>Fail-closed safety guards (G2)</td>
+                <td>Never auto-sleep (and refuse manual sleep for active/busy): active turns, queued/waking items, waiting on a running temp, serving a meeting, open permission/question/startup/modal dialogs, or Claude <code>Stop</code> events with non-empty <code>background_tasks</code> / <code>session_crons</code>. If safety state is unknown, fail closed (do not auto-sleep). Paused agents never auto-sleep or auto-wake.</td>
+              </tr>
+              <tr>
+                <td>What wakes vs stays silent (G10)</td>
+                <td><b>Wakes automatically:</b> user Composer Send or Steer (converted to normal queued wake), Chat post, Ask-me answer, agent non-<code>note</code> message, scheduled mission, inbound webhook, temp <code>done</code> report, and Clear (wakes first, then runs summary-first clear).<br><b>Does NOT wake:</b> app status notes (<code>send_app_note</code>), <code>Act::Note</code>, 30m <code>note_wake_after</code> aging, and 5m <code>limit_check_tick</code> when <code>lead</code> is asleep — they wait in <code>inbox/</code> and arrive once on next wake.</td>
+              </tr>
+              <tr>
+                <td><code>▶ Start all</code> scope</td>
+                <td>Wakes all sleeping or <code>BackgroundDeferred</code> permanent agents in the folder. Explicitly excludes temps, archived, handed-off (<code>handedOffTo</code>), breaker-stopped, and paused agents.</td>
+              </tr>
+              <tr>
+                <td>Failed wake anti-loop</td>
+                <td>If waking fails (not logged in, bad binary, spawn error), the reason is shown in the Composer &amp; Detail header and automatic retries stop immediately until the user clicks <b>▶ Retry start</b> / <b>Restart</b> or sends a new prompt after fixing the cause.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout info">
+          <span>?</span>
+          <div class="col gap-1">
+            <b>Open questions for the user review gate (from plan-m23b-d.md §8)</b>
+            <ol class="q-list">
+              <li><b>OQ1 — Non-resumable <code>lead</code> auto-sleep (Decision 3):</b> When <code>lead</code> runs on a provider without verified resume-by-session-id, should <code>lead</code> still auto-sleep after idle and wake with a compact brief from <code>handoff.md</code> + <code>memory.md</code> (recommended), or auto-sleep only on verified-resume providers?</li>
+              <li><b>OQ2 — Clicking or moving a background tab (Decision 4):</b> When you click a background-restored tab or move it to its own window (<code>M24b</code>), should its non-sleeping (<code>BackgroundDeferred</code>) agents wake automatically (recommended), or remain asleep until a message arrives or you click <b>▶ Start</b> / <b>▶ Start all</b>?</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script src="mock.js"></script>
+<script src="sleep-wake-m23c.js"></script>
+</body>
+</html>

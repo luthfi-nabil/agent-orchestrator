@@ -143,6 +143,7 @@ fn f17_3f_cancelling_the_queue_item_marks_that_recipient_cancelled_and_keeps_the
         attachments: vec![],
         in_reply_to: None,
         chosen: vec![],
+        prd_id: None,
     });
     r.wait("item queued", |r| {
         r.queue("ann")

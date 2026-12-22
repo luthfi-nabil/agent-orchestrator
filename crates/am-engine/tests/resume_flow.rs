@@ -61,12 +61,17 @@ impl Provider for Cli {
                 name: "Read".into(),
                 input: "{}".into(),
             }),
-            "stop" => Some(Telemetry::Stop),
+            "stop" => Some(Telemetry::Stop {
+                bg_work: am_core::sleep::BgWorkState::None,
+            }),
             _ => None,
         }
     }
     fn clear_text(&self) -> Option<&'static str> {
         None
+    }
+    fn supports_session_resume(&self) -> bool {
+        true
     }
 }
 

@@ -11,6 +11,7 @@ use crate::workflow::{
 pub fn summary(s: &am_engine::WorkflowSummary) -> WorkflowSummary {
     WorkflowSummary {
         flagged: s.flagged,
+        drift_count: s.drift_count,
         dismissed: s.dismissed,
         has_any_file: s.has_any_file,
         primary_target: s.primary_target.map(WorkflowTarget::from_core),
@@ -24,6 +25,10 @@ pub fn summary(s: &am_engine::WorkflowSummary) -> WorkflowSummary {
 pub fn status(s: &am_engine::WorkflowStatus) -> WorkflowStatus {
     WorkflowStatus {
         summary: summary(&s.summary),
+        drift: s.drift.clone(),
+        master_revision: s.master_revision.clone(),
+        revisions: s.revisions.clone(),
+        master_changed: s.master_changed,
         files: s
             .files
             .iter()
@@ -41,6 +46,9 @@ pub fn status(s: &am_engine::WorkflowStatus) -> WorkflowStatus {
 pub fn event(ev: am_engine::WorkflowEvent) -> WorkflowNote {
     match ev {
         am_engine::WorkflowEvent::Status(s) => WorkflowNote::Status(status(&s)),
+        am_engine::WorkflowEvent::DriftPreview(p) => WorkflowNote::DriftPreview(p),
+        am_engine::WorkflowEvent::Resolved(r) => WorkflowNote::Resolved(r),
+        am_engine::WorkflowEvent::Review(r) => WorkflowNote::Review(r),
         am_engine::WorkflowEvent::Opened(res) => match res {
             am_engine::WorkflowOpenResult::Loaded(loaded) => WorkflowNote::Loaded {
                 target: WorkflowTarget::from_core(loaded.target),

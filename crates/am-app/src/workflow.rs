@@ -11,6 +11,13 @@ use std::path::PathBuf;
 use iced::widget::text_editor;
 
 use am_core::workflow as core;
+pub use am_engine::WorkflowReviewReport;
+
+pub use am_engine::{
+    WorkflowDrift, WorkflowDriftPreview, WorkflowResolveAction, WorkflowResolveRequest,
+    WorkflowResolved, WorkflowReviewDraft, WorkflowReviewEvent, WorkflowReviewPhase,
+    WorkflowReviewTarget, WorkflowRevision,
+};
 
 /// Allowed root/dot-claude/saved workflow targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -288,6 +295,7 @@ impl ProviderReach {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkflowSummary {
     pub flagged: bool,
+    pub drift_count: usize,
     pub dismissed: bool,
     pub has_any_file: bool,
     pub primary_target: Option<WorkflowTarget>,
@@ -307,6 +315,10 @@ pub struct WorkflowFileEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkflowStatus {
     pub summary: WorkflowSummary,
+    pub drift: Vec<WorkflowDrift>,
+    pub master_revision: Option<WorkflowRevision>,
+    pub revisions: Vec<WorkflowRevision>,
+    pub master_changed: bool,
     pub files: Vec<WorkflowFileEntry>,
     pub has_gemini_agent: bool,
     pub gemini_import_verified: bool,
@@ -422,6 +434,9 @@ pub struct ReplicatedFile {
 #[derive(Debug, Clone)]
 pub enum WorkflowNote {
     Status(WorkflowStatus),
+    DriftPreview(Result<WorkflowDriftPreview, String>),
+    Resolved(WorkflowResolved),
+    Review(WorkflowReviewEvent),
     Loaded {
         target: WorkflowTarget,
         path: PathBuf,
@@ -474,7 +489,11 @@ pub fn doc_render(doc: &WorkflowDoc) -> String {
 }
 
 pub fn doc_diff_hunks(old: &str, new: &str, context: usize) -> Vec<DiffHunk> {
-    core::diff_hunks(old, new, context)
+    diff_from_core(core::diff_hunks(old, new, context))
+}
+
+pub fn diff_from_core(hunks: Vec<core::DiffHunk>) -> Vec<DiffHunk> {
+    hunks
         .into_iter()
         .map(|h| DiffHunk {
             header: h.header,
@@ -801,8 +820,38 @@ pub struct SaveReviewState {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct ReviewFileInput {
+    pub revision: WorkflowRevision,
+    pub text: String,
+}
+
 pub struct WorkflowUi {
     pub status: WorkflowStatus,
+    pub drift_preview: Option<WorkflowDriftPreview>,
+    pub drift_pending: Option<WorkflowRevision>,
+    pub drift_resume: Option<core::WorkflowTarget>,
+    pub drift_action: Option<WorkflowResolveAction>,
+    pub drift_result: Option<WorkflowResolved>,
+    pub drift_siblings: Vec<WorkflowDriftPreview>,
+    pub drift_selected: Vec<core::WorkflowTarget>,
+    pub drift_resolving: bool,
+    pub drift_error: Option<String>,
+    pub review_open: bool,
+    pub review_choice: Option<(crate::model::Provider, String)>,
+    pub review_target: Option<WorkflowReviewTarget>,
+    pub review_file: Option<ReviewFileInput>,
+    pub review_file_pending: Option<WorkflowTarget>,
+    pub review_input_error: Option<String>,
+    pub review_event: Option<WorkflowReviewEvent>,
+    pub review_report: Option<WorkflowReviewReport>,
+    pub review_run: Option<String>,
+    pub review_rewrite_open: bool,
+    pub review_rewrite_pending: Option<WorkflowTarget>,
+    pub review_stale_source: bool,
+    pub review_rewrite_destination: Option<WorkflowTarget>,
+    pub previous_master_text: Option<String>,
+    pub review_undo: Option<(WorkflowDoc, String)>,
     pub stage: WorkflowStage,
     pub target: Option<WorkflowTarget>,
     pub is_new: bool,
@@ -832,6 +881,30 @@ impl Default for WorkflowUi {
     fn default() -> Self {
         Self {
             status: WorkflowStatus::default(),
+            drift_preview: None,
+            drift_pending: None,
+            drift_resume: None,
+            drift_action: None,
+            drift_result: None,
+            drift_siblings: Vec::new(),
+            drift_selected: Vec::new(),
+            drift_resolving: false,
+            drift_error: None,
+            review_open: false,
+            review_choice: None,
+            review_target: None,
+            review_file: None,
+            review_file_pending: None,
+            review_input_error: None,
+            review_event: None,
+            review_report: None,
+            review_run: None,
+            review_rewrite_open: false,
+            review_rewrite_pending: None,
+            review_stale_source: false,
+            review_rewrite_destination: None,
+            previous_master_text: None,
+            review_undo: None,
             stage: WorkflowStage::Idle,
             target: None,
             is_new: false,
@@ -859,7 +932,220 @@ impl Default for WorkflowUi {
     }
 }
 
+/// A review uses an explicitly selected, currently listed subscription model.
+pub fn reviewer_valid(
+    provider: crate::model::Provider,
+    model: &str,
+    providers: &[crate::model::ProviderInfo],
+) -> bool {
+    providers.iter().any(|p| {
+        p.cfg.provider == provider
+            && p.login == crate::model::LoginState::LoggedIn
+            && p.models.iter().any(|m| m == model)
+    })
+}
 impl WorkflowUi {
+    /// Every reviewed file must have a known current byte revision. Missing or
+    /// unsafe coverage invalidates the selection until a new snapshot is available.
+    fn review_revisions_current(&self, expected: &[WorkflowRevision]) -> bool {
+        !expected.is_empty()
+            && expected.iter().all(|revision| {
+                revision.hash.is_some()
+                    && self.status.revisions.iter().any(|current| {
+                        current.target == revision.target && current.hash == revision.hash
+                    })
+            })
+    }
+    pub fn review_input(
+        &self,
+    ) -> Option<(
+        WorkflowReviewTarget,
+        Vec<WorkflowRevision>,
+        Option<WorkflowReviewDraft>,
+    )> {
+        let target = self.review_target?;
+        if self.review_file_pending.is_some() {
+            return None;
+        }
+        let input = match target {
+            WorkflowReviewTarget::File(t) => {
+                let file = self
+                    .review_file
+                    .as_ref()
+                    .filter(|f| f.revision.target == t)?;
+                if t == core::WorkflowTarget::SavedConfigMd
+                    && self
+                        .status
+                        .master_revision
+                        .as_ref()
+                        .is_some_and(|r| r.hash != file.revision.hash)
+                {
+                    return None;
+                }
+                Some((target, vec![file.revision.clone()], None))
+            }
+            WorkflowReviewTarget::Draft => {
+                if self.target != Some(WorkflowTarget::SavedConfigMd) {
+                    return None;
+                }
+                let revision = WorkflowRevision {
+                    target: core::WorkflowTarget::SavedConfigMd,
+                    hash: self.hash.clone(),
+                    modified: self
+                        .modified_iso
+                        .as_deref()
+                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                        .map(std::time::SystemTime::from),
+                };
+                if self
+                    .status
+                    .master_revision
+                    .as_ref()
+                    .is_some_and(|r| r.hash != revision.hash)
+                {
+                    return None;
+                }
+                Some((
+                    target,
+                    vec![revision],
+                    Some(WorkflowReviewDraft {
+                        base: self.raw_text.clone(),
+                        text: doc_render(self.doc.as_ref()?),
+                    }),
+                ))
+            }
+            WorkflowReviewTarget::Drift(t) => {
+                let p = self
+                    .drift_preview
+                    .as_ref()
+                    .filter(|p| p.drift.target == t)?;
+                if self
+                    .status
+                    .master_revision
+                    .as_ref()
+                    .is_some_and(|r| r != &p.drift.master)
+                {
+                    return None;
+                }
+                Some((
+                    target,
+                    vec![p.drift.master.clone(), p.drift.root.clone()],
+                    None,
+                ))
+            }
+        }?;
+        self.review_revisions_current(&input.1).then_some(input)
+    }
+
+    /// Exact input sent by the engine, including both complete sides of a review diff.
+    pub fn review_outbound_text(&self) -> Option<String> {
+        let (target, _, draft) = self.review_input()?;
+        let text = match target {
+            WorkflowReviewTarget::File(_) => self.review_file.as_ref()?.text.clone(),
+            WorkflowReviewTarget::Draft => {
+                let draft = draft?;
+                serde_json::to_string(
+                    &serde_json::json!({"before": draft.base, "after": draft.text}),
+                )
+                .ok()?
+            }
+            WorkflowReviewTarget::Drift(_) => {
+                let preview = self.drift_preview.as_ref()?;
+                serde_json::to_string(
+                    &serde_json::json!({"before": preview.master_text, "after": preview.root_text}),
+                )
+                .ok()?
+            }
+        };
+        (text.len() as u64 <= core::MAX_FILE_BYTES).then_some(text)
+    }
+    pub fn review_matches_editor(&self, report: &WorkflowReviewReport) -> bool {
+        if self.review_stale_source || !self.review_revisions_current(&report.expected_hashes) {
+            return false;
+        }
+        let target = match report.target {
+            WorkflowReviewTarget::File(t) => t,
+            WorkflowReviewTarget::Draft => core::WorkflowTarget::SavedConfigMd,
+            WorkflowReviewTarget::Drift(root) => {
+                let Some(dest) = self.review_rewrite_destination else {
+                    return false;
+                };
+                let dest = dest.to_core();
+                if dest != root && dest != core::WorkflowTarget::SavedConfigMd {
+                    return false;
+                }
+                let Some(drift) = self.status.drift.iter().find(|d| d.target == root) else {
+                    return false;
+                };
+                if !report.expected_hashes.contains(&drift.master)
+                    || !report.expected_hashes.contains(&drift.root)
+                {
+                    return false;
+                }
+                dest
+            }
+        };
+        if self.target.map(WorkflowTarget::to_core) != Some(target) || self.conflict.is_some() {
+            return false;
+        }
+        if target == core::WorkflowTarget::SavedConfigMd
+            && self
+                .status
+                .master_revision
+                .as_ref()
+                .is_some_and(|r| r.hash != self.hash)
+        {
+            return false;
+        }
+        if let Some(drift) = self.status.drift.iter().find(|d| d.target == target) {
+            if drift.root.hash != self.hash {
+                return false;
+            }
+        }
+        let source_matches = report
+            .expected_hashes
+            .iter()
+            .any(|r| r.target == target && r.hash == self.hash);
+        let draft_matches = match report.target {
+            WorkflowReviewTarget::Draft => self.doc.as_ref().is_some_and(|doc| {
+                report.draft_hash.as_deref()
+                    == Some(am_core::prd_template::sha(doc_render(doc).as_bytes()).as_str())
+            }),
+            _ => !self.is_dirty(),
+        };
+        source_matches && draft_matches
+    }
+
+    pub fn apply_confirmed_rewrite(&mut self) {
+        if !self.review_rewrite_open {
+            return;
+        }
+        if let Some(text) = self.suggested_rewrite() {
+            self.review_undo = self.doc.take().map(|doc| (doc, text.clone()));
+            let doc = WorkflowDoc::from_core(&core::parse(&text));
+            self.selected_sec = doc.sections.first().map(|s| s.id.clone());
+            self.doc = Some(doc);
+            self.structure_dirty = true;
+            self.review_open = false;
+            self.review_rewrite_open = false;
+            self.sync_desc_editor();
+        }
+    }
+    pub fn can_undo_rewrite(&self) -> bool {
+        self.review_undo.as_ref().is_some_and(|(_, applied)| {
+            self.doc
+                .as_ref()
+                .is_some_and(|doc| doc_render(doc) == *applied)
+        })
+    }
+
+    pub fn suggested_rewrite(&self) -> Option<String> {
+        let report = self.review_report.as_ref()?;
+        self.review_matches_editor(report)
+            .then(|| extract_rewrite(&report.markdown))
+            .flatten()
+    }
+
     /// True when the editor holds unsaved changes (or a newly created draft).
     pub fn is_dirty(&self) -> bool {
         if !matches!(self.stage, WorkflowStage::Editing) {
@@ -952,6 +1238,25 @@ impl WorkflowUi {
 pub enum WorkflowMsg {
     /// Open the workflow screen (smart: keeps unsaved draft, else opens primary or creator).
     OpenScreen,
+    PreviewDrift(WorkflowDrift),
+    ChooseDriftAction(WorkflowResolveAction),
+    PreviewSibling(WorkflowRevision),
+    ToggleDriftSibling(core::WorkflowTarget),
+    ConfirmDrift,
+    DiscardDraftForDrift,
+    SaveDraftForDrift,
+    CloseDrift,
+    OpenReview,
+    CloseReview,
+    CancelReview,
+    SelectReviewer(crate::model::Provider, String),
+    SelectReviewTarget(WorkflowReviewTarget),
+    SelectReviewFile(WorkflowTarget),
+    StartReview,
+    PreviewRewrite,
+    SelectRewriteDestination(WorkflowTarget),
+    ConfirmRewrite,
+    UndoRewrite,
     /// Open the creator choice for `.agentmonitor/savedconfig.md`.
     OpenCreator,
     /// Open a specific target (`savedconfig.md`, `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`, `GEMINI.md`).
@@ -998,4 +1303,11 @@ pub enum WorkflowMsg {
     ConfirmSave,
     DismissToast,
     DismissSaveError,
+}
+
+/// Extract one full rewrite, sharing the engine's validation rule.
+pub fn extract_rewrite(markdown: &str) -> Option<String> {
+    core::review_rewrite(markdown)
+        .filter(|text| !text.contains('\0'))
+        .map(str::to_owned)
 }

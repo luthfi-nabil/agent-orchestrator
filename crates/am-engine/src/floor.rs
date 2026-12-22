@@ -64,8 +64,8 @@ pub struct Floor {
     pub(crate) orch_banner_card: Option<(String, am_core::queue::PauseKind)>,
     pub(crate) last_guard: Option<GuardView>,
     pub(crate) last_fleet_write: Option<Instant>,
-    /// Sessions have been started (a floor opened in the background starts later).
-    pub(crate) started: bool,
+    /// Sessions have been started on this floor (a background floor boots lazily on activate).
+    pub(crate) sessions_booted: bool,
     pub(crate) last_view: Option<FloorView>,
     /// Missions and the floor copy of the automations (milestone 8).
     pub(crate) automations: crate::automations::Automations,
@@ -77,8 +77,17 @@ pub struct Floor {
     pub(crate) assist: crate::assist::Assist,
     /// Non-blocking temp teardown state across ticks (AMN-68, review-m11 S4).
     pub(crate) teardowns: crate::teardown::Teardowns,
+    /// Non-blocking ordinary agent stop state across ticks (M23b-B02).
+    pub(crate) stops: crate::stop::PendingStops,
+    /// Agent sleep & wake state (M23c-B03).
+    pub(crate) sleep: crate::sleep::SleepState,
+    /// Orchestrator model switch & worker/temp job handoff state (M23d).
+    pub(crate) handoffs: crate::handoff::Handoffs,
     /// Project workflow file (`AGENTS.md` / `CLAUDE.md`) scan & dismiss state (M24a).
     pub(crate) workflow: crate::workflow::WorkflowState,
+    pub(crate) workflow_review: crate::workflow_review::ReviewState,
+    /// Product Requirements Documents (PRDs) & composer PRD prefs (M25).
+    pub(crate) prds: crate::prd::PrdState,
     pub(crate) tick_n: u64,
     /// When memory and handoff files were last trimmed (`None`: not yet since open).
     pub(crate) last_memory_check: Option<Instant>,
@@ -128,9 +137,17 @@ impl Floor {
         let settings =
             FloorSettings::load(&layout).map_err(|e| OpenError::Failed(e.to_string()))?;
         let mut registry = Registry::load(&layout).map_err(|e| OpenError::Failed(e.to_string()))?;
+        // Rule 2 proof runs BEFORE Rule 11 recover_handoff so queue.json's pre-crash mtime is
+        // still intact when matching UserPromptSubmit hook lines, while recover_handoff keeps
+        // Delivering items intact via Queue::load_raw.
         recovery
             .steps
             .extend(crate::recovery::prove_interrupted(&layout, &registry).steps);
+        // M23d Rule 11: resolve any interrupted handoff journal AFTER Registry::load and
+        // prove_interrupted, and BEFORE sweep_orphan_copies and start_all.
+        recovery
+            .steps
+            .extend(crate::recovery::recover_handoff(&layout, &mut registry).steps);
         recovery
             .steps
             .extend(crate::recovery::count_interrupted(&layout, &registry).steps);
@@ -179,13 +196,18 @@ impl Floor {
             orch_banner_card: None,
             last_guard: None,
             last_fleet_write: None,
-            started: false,
+            sessions_booted: false,
             last_view: None,
             automations,
             meetings: Default::default(),
             assist: Default::default(),
             teardowns: Default::default(),
+            stops: Default::default(),
+            sleep: Default::default(),
+            handoffs: Default::default(),
             workflow,
+            workflow_review: Default::default(),
+            prds: Default::default(),
             tick_n: 0,
             last_memory_check: None,
             _lock: Some(lock),
@@ -266,6 +288,7 @@ impl Floor {
             f.qdirty.insert(id);
         }
         f.scan_workflow(false);
+        f.scan_prds(false);
         if start {
             f.start_all();
         }
@@ -277,20 +300,31 @@ impl Floor {
         Ok(f)
     }
 
-    /// Start the sessions of every non-archived agent (once).
+    /// Start the sessions of eligible non-archived agents (once).
     pub fn start_all(&mut self) {
-        if self.started {
+        if self.sessions_booted {
             return;
         }
-        self.started = true;
-        let ids: Vec<String> = self
-            .registry
-            .agents
-            .iter()
-            .filter(|a| !a.archived)
-            .map(|a| a.id.clone())
-            .collect();
+        self.sessions_booted = true;
+        let ids: Vec<String> =
+            self.registry
+                .agents
+                .iter()
+                .filter(|a| {
+                    let has_breaker_stop = self.rts.get(&a.id).is_some_and(|rt| {
+                        rt.queue.has_pause(am_core::queue::PauseKind::BreakerStop)
+                    });
+                    let already_up = self
+                        .rts
+                        .get(&a.id)
+                        .is_some_and(|rt| rt.alive() || rt.login_checking);
+                    am_core::lifecycle::should_auto_start(a, has_breaker_stop) && !already_up
+                })
+                .map(|a| a.id.clone())
+                .collect();
         for id in ids {
+            self.sleep.deferred_awake.insert(id.clone());
+            self.sleep.note_activity(&id);
             self.ensure_runtime(&id);
             self.start_session(&id, None);
         }
@@ -300,12 +334,16 @@ impl Floor {
     /// Stop every agent process, save the queues, release the floor lock. Sessions stay
     /// resumable (the saved session ids are kept).
     pub fn close(&mut self) {
+        self.workflow_review_close();
         self.meetings_close();
         let ids: Vec<String> = self.rts.keys().cloned().collect();
         for id in &ids {
-            self.stop_session(id);
+            if self.rts.get(id).is_some_and(|r| r.alive()) || self.stops.has_start_session(id) {
+                self.stop_session_async(id, crate::stop::AfterStop::None);
+            }
             self.qdirty.insert(id.clone());
         }
+        self.drain_stops_on_close();
         self.drain_teardowns_on_close();
         self.flush_queues();
         self.flush_budgets(true);
@@ -316,7 +354,7 @@ impl Floor {
             json!({ "floor": self.floor_id }),
         );
         self._lock = None;
-        self.started = false;
+        self.sessions_booted = false;
     }
 
     /// Log each recovery step, show the files kept as corrupt as errors, and tell the UI once.
@@ -427,6 +465,21 @@ impl Floor {
             .map(|rec| {
                 let rt = self.rts.get(&rec.id);
                 let running = rt.is_some_and(|r| r.alive());
+                let stopping = self.stops.is_stopping(&rec.id);
+                let has_breaker_stop =
+                    rt.is_some_and(|r| r.queue.has_pause(am_core::queue::PauseKind::BreakerStop));
+                let limit_refused = self.limits.refused.contains_key(&rec.id);
+                let not_logged_in = rt.is_some_and(|r| r.not_logged_in.is_some());
+                let has_start_error = rt.is_some_and(|r| r.start_error.is_some());
+                let stop_reason = am_core::lifecycle::derive_stop_reason(
+                    rec,
+                    running,
+                    self.sessions_booted || self.sleep.deferred_awake.contains(&rec.id),
+                    has_breaker_stop,
+                    limit_refused,
+                    not_logged_in,
+                    has_start_error,
+                );
                 let state = if rec.archived {
                     AgentState::Archived
                 } else if !running {
@@ -445,6 +498,13 @@ impl Floor {
                         None
                     },
                     cancelling: self.cancels.is_pending(&rec.id),
+                    stopping,
+                    stop_reason,
+                    sleep_at: rec.sleep_at.clone(),
+                    wake_failed: self.sleep.wake_failed.get(&rec.id).cloned(),
+                    handed_off_to: rec.handed_off_to.clone(),
+                    handed_off_at: rec.handed_off_at.clone(),
+                    handed_off_from: rec.handed_off_from.clone(),
                     record: rec.clone(),
                     state,
                     running,
@@ -482,12 +542,23 @@ impl Floor {
             chat_unread: self.chat.unread(),
             meeting: self.assist_meeting_view(),
             workflow: self.workflow.status.summary.clone(),
+            prds: self.prd_summary_list(),
+            auto_sleep_minutes: self.settings.auto_sleep_minutes,
+            sleep_background_tabs_on_start: self.cfg.sleep_background_tabs_on_start,
         }
     }
 
     /// Delete an archived, non-lead agent for good (M18). Every refusal leaves record and
     /// folder untouched. `tasks.json` cards keep their assignee.
     pub(crate) fn remove_agent(&mut self, id: &str) {
+        if self.stops.has_finalize_remove(id) {
+            self.fault(
+                "floor.agent_remove",
+                Some(id),
+                format!("cannot remove {id}: removal is already in progress"),
+            );
+            return;
+        }
         let refuse = if id == am_core::layout::LEAD_ID {
             Some("the orchestrator cannot be removed")
         } else {
@@ -505,49 +576,10 @@ impl Floor {
             );
             return;
         }
-        self.stop_session(id);
-        if let Err(e) = self.registry.remove(&self.layout, id) {
-            self.fault(
-                "floor.agent_remove",
-                Some(id),
-                format!("cannot remove {id}: {e}"),
-            );
-            return;
-        }
-        if let Some(rt) = self.rts.remove(id) {
-            let open = rt.queue.open_count();
-            if open > 0 {
-                self.log(
-                    EventKind::QueueCancel,
-                    Some(id),
-                    json!({ "dropped": open, "why": "agent removed" }),
-                );
-            }
-        }
-        self.qdirty.remove(id);
-        self.cancels.remove_agent(id);
-        self.index_drop_agent(id);
-        self.terminals.lock().unwrap().remove(id);
-        self.activity.watched.remove(id);
-        self.breaker.reset_agent(id);
-        self.limits.refused.remove(id);
-        self.budgets.file.agent_limits.remove(id);
-        self.budgets.file.resume_overrides.remove(id);
-        self.budgets.dirty = true;
-        self.flush_budgets(true);
-        self.board.forget_telemetry_offset(id);
-        let dir = self.layout.agent(id).dir().to_path_buf();
-        if let Err(e) = std::fs::remove_dir_all(&dir) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                self.fault(
-                    "floor.agent_remove",
-                    Some(id),
-                    format!("removed {id} from the floor but its folder could not be deleted: {e}"),
-                );
-            }
-        }
-        self.log(EventKind::Remove, Some(id), json!({}));
-        self.emit_view(true);
+        self.stop_session_async(
+            id,
+            crate::stop::AfterStop::FinalizeRemove { log_remove: true },
+        );
     }
 
     pub(crate) fn emit_view(&mut self, force: bool) {
@@ -567,6 +599,7 @@ impl Floor {
     ) {
         self.cfg.provider_settings = m.clone();
         self.providers = ProviderRegistry::new(m);
+        self.invalidate_lead_backup_models_cache();
     }
 
     /// New skip-permissions setting: used by the next start or resume of each agent (F21.3).
@@ -587,17 +620,63 @@ impl Floor {
         self.providers.get(&key)
     }
 
-    /// The model an agent gets when none is named: the provider's default setting, or empty for
-    /// the CLI's own default (L9; never the temp model).
+    /// The model an agent gets when none is named: the provider's default setting, or for Codex
+    /// the resolved live/config default when available, else empty for the CLI's own default
+    /// (L9; never the temp model).
     pub(crate) fn default_model_for(&self, provider: &str) -> String {
+        self.default_model_for_with(
+            provider,
+            crate::codex_models::live_models,
+            crate::codex_models::read_default_model,
+        )
+    }
+
+    pub(crate) fn default_model_for_with(
+        &self,
+        provider: &str,
+        codex_live: impl FnOnce(&str) -> Vec<String>,
+        codex_cfg_default: impl FnOnce() -> Option<String>,
+    ) -> String {
         let key = crate::provider_screen::canonical(provider);
-        self.providers
-            .infos()
-            .into_iter()
-            .find(|i| i.name == key)
-            .map(|i| i.default_model)
-            .filter(|m| !m.trim().is_empty())
-            .unwrap_or_default()
+        let setting = self.cfg.provider_settings.get(&key).or_else(|| {
+            self.cfg
+                .provider_settings
+                .iter()
+                .find(|(k, _)| crate::provider_screen::canonical(k) == key)
+                .map(|(_, v)| v)
+        });
+        if let Some(m) = setting
+            .map(|s| s.default_model.trim())
+            .filter(|m| !m.is_empty())
+        {
+            return m.to_owned();
+        }
+        if key == "codex" {
+            let custom: Vec<String> = setting
+                .map(|s| {
+                    s.models
+                        .iter()
+                        .map(|m| m.trim().to_owned())
+                        .filter(|m| !m.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let live = if custom.is_empty() {
+                let cmd = setting
+                    .map(|s| s.command.as_str())
+                    .filter(|c| !c.trim().is_empty())
+                    .unwrap_or("codex");
+                codex_live(cmd)
+            } else {
+                Vec::new()
+            };
+            let pool = if !custom.is_empty() { &custom } else { &live };
+            let cfg_def = codex_cfg_default();
+            if !pool.is_empty() || cfg_def.is_some() {
+                return am_core::models::resolve_codex_default_model(pool, cfg_def.as_deref());
+            }
+        }
+        String::new()
     }
 
     /// The skip-permissions value of an agent now, and where it comes from (F21.3).
@@ -697,9 +776,9 @@ impl Floor {
                 if self.teardowns.is_tearing_down(&id) {
                     return;
                 }
-                self.stop_session(&id);
                 match self.registry.archive(&self.layout, &id) {
                     Ok(()) => {
+                        self.stop_session_async(&id, crate::stop::AfterStop::None);
                         self.log(EventKind::Archive, Some(&id), json!({}));
                         self.scan_workflow(false);
                     }
@@ -714,55 +793,100 @@ impl Floor {
                 self.remove_agent(&id);
                 self.scan_workflow(false);
             }
-            EngineCommand::RestoreAgent(id) => match self.registry.restore(&self.layout, &id) {
-                Ok(()) => {
-                    self.log(EventKind::Restore, Some(&id), json!({}));
-                    self.ensure_runtime(&id);
-                    self.start_session(&id, None);
-                    self.scan_workflow(false);
+            EngineCommand::RestoreAgent(id) => {
+                if self.stops.has_finalize_remove(&id) {
+                    self.fault(
+                        "floor.agent_restore",
+                        Some(&id),
+                        format!("cannot restore {id}: removal is already in progress"),
+                    );
+                    return;
                 }
-                Err(e) => self.fault(
-                    "floor.agent_restore",
-                    Some(&id),
-                    format!("cannot restore {id}: {e}"),
-                ),
-            },
+                match self.registry.restore(&self.layout, &id) {
+                    Ok(()) => {
+                        if self.registry.get(&id).is_some_and(|r| r.sleeping) {
+                            let _ = self.registry.set_sleeping(&self.layout, &id, false, None);
+                        }
+                        self.sleep.wake_failed.remove(&id);
+                        self.sleep.deferred_awake.insert(id.clone());
+                        self.log(EventKind::Restore, Some(&id), json!({}));
+                        self.ensure_runtime(&id);
+                        if self.stops.is_stopping(&id) {
+                            self.stop_session_async(
+                                &id,
+                                crate::stop::AfterStop::StartSession {
+                                    boot: None,
+                                    forget_session: false,
+                                    apply_lead_defaults: false,
+                                    clear_breaker_and_budget: false,
+                                    clear_session_missing: false,
+                                    mark_clear_brief_wait: false,
+                                    spawn_log_event: None,
+                                },
+                            );
+                        } else {
+                            self.start_session(&id, None);
+                        }
+                        self.scan_workflow(false);
+                    }
+                    Err(e) => self.fault(
+                        "floor.agent_restore",
+                        Some(&id),
+                        format!("cannot restore {id}: {e}"),
+                    ),
+                }
+            }
             EngineCommand::RestartAgent(id) => {
                 if self.assist_owns_agent(&id) {
                     self.assist_restart();
                 } else if !self.teardowns.is_tearing_down(&id)
+                    && !self.stops.has_finalize_remove(&id)
                     && self.registry.get(&id).is_some_and(|r| !r.archived)
                 {
-                    self.stop_session(&id);
-                    if id == am_core::layout::LEAD_ID {
-                        self.apply_lead_defaults();
+                    if self.registry.get(&id).is_some_and(|r| r.sleeping) {
+                        let _ = self.registry.set_sleeping(&self.layout, &id, false, None);
                     }
-                    self.pause_remove(&id, am_core::queue::PauseKind::BreakerStop);
-                    self.reset_budget_counter(&id);
-                    self.start_session(&id, None);
+                    self.sleep.wake_failed.remove(&id);
+                    self.sleep.deferred_awake.insert(id.clone());
+                    self.stop_session_async(
+                        &id,
+                        crate::stop::AfterStop::StartSession {
+                            boot: None,
+                            forget_session: false,
+                            apply_lead_defaults: id == am_core::layout::LEAD_ID,
+                            clear_breaker_and_budget: true,
+                            clear_session_missing: false,
+                            mark_clear_brief_wait: false,
+                            spawn_log_event: None,
+                        },
+                    );
                 }
             }
             EngineCommand::StartFreshAgent(id) => {
                 if self.assist_owns_agent(&id) {
                     self.assist_restart();
                 } else if !self.teardowns.is_tearing_down(&id)
+                    && !self.stops.has_finalize_remove(&id)
                     && self.registry.get(&id).is_some_and(|r| !r.archived)
                 {
-                    self.stop_session(&id);
-                    // Without the delete the next start would resume the same session.
-                    if !self.forget_session(&id) {
-                        return;
+                    if self.registry.get(&id).is_some_and(|r| r.sleeping) {
+                        let _ = self.registry.set_sleeping(&self.layout, &id, false, None);
                     }
-                    self.ensure_runtime(&id);
-                    if let Some(rt) = self.rts.get_mut(&id) {
-                        rt.session_missing = false;
-                    }
-                    self.log(
-                        EventKind::Spawn,
-                        Some(&id),
-                        json!({ "event": "manual-fresh-start" }),
+                    self.sleep.wake_failed.remove(&id);
+                    self.sleep.deferred_awake.insert(id.clone());
+                    let _ = self.forget_session(&id);
+                    self.stop_session_async(
+                        &id,
+                        crate::stop::AfterStop::StartSession {
+                            boot: None,
+                            forget_session: true,
+                            apply_lead_defaults: false,
+                            clear_breaker_and_budget: false,
+                            clear_session_missing: true,
+                            mark_clear_brief_wait: false,
+                            spawn_log_event: Some("manual-fresh-start"),
+                        },
                     );
-                    self.start_session(&id, None);
                 }
             }
             EngineCommand::ClearAgent(id) => {
@@ -949,7 +1073,8 @@ impl Floor {
                 attachments,
                 in_reply_to,
                 chosen,
-            } => self.chat_post(to, text, attachments, in_reply_to, chosen),
+                prd_id,
+            } => self.chat_post(to, text, attachments, in_reply_to, chosen, prd_id),
             EngineCommand::ChatClose { post } => self.chat_close(&post),
             EngineCommand::ChatMarkRead { box_, upto } => self.chat_mark_read(box_, &upto),
             EngineCommand::ChatLoad {
@@ -964,7 +1089,8 @@ impl Floor {
                 attachments,
                 delivery,
                 top,
-            } => self.composer_send(&agent, &text, attachments, delivery, top),
+                prd_id,
+            } => self.composer_send(&agent, &text, attachments, delivery, top, prd_id),
             EngineCommand::QueueEdit {
                 agent,
                 item,
@@ -995,12 +1121,14 @@ impl Floor {
                 assignee,
                 priority,
                 deps,
+                prd,
             } => self.board_create(am_core::board::NewCard {
                 title,
                 status,
                 assignee,
                 priority,
                 deps,
+                prd,
             }),
             EngineCommand::BoardMove { card, to } => self.board_move(&card, to),
             EngineCommand::MissionSave(m) => self.mission_save(m),
@@ -1057,11 +1185,169 @@ impl Floor {
             }
             EngineCommand::WorkflowOpen { target } => self.workflow_open(target),
             EngineCommand::WorkflowSave(req) => self.workflow_save(*req),
+            EngineCommand::WorkflowDriftPreview { target, revision } => {
+                self.workflow_drift_preview(target, revision)
+            }
+            EngineCommand::WorkflowResolve(req) => self.workflow_resolve(*req),
+            EngineCommand::WorkflowReviewStart {
+                request,
+                target,
+                expected_hashes,
+                draft,
+                provider,
+                model,
+            } => {
+                self.workflow_review_start(request, target, expected_hashes, draft, provider, model)
+            }
+            EngineCommand::WorkflowReviewCancel { run_id } => self.workflow_review_cancel(run_id),
+            EngineCommand::WorkflowReviewLast => self.workflow_review_last(),
+            EngineCommand::PrdTemplateList { request_id } => self.prd_template_list(request_id),
+            EngineCommand::PrdTemplateOpen { request_id, id } => {
+                self.prd_template_open(request_id, &id)
+            }
+            EngineCommand::PrdTemplatePreview { request_id, text } => {
+                self.emit(EngineEvent::Prd(crate::api::PrdEvent::TemplatePreview {
+                    request_id,
+                    preview: am_core::prd_template::preview(&text),
+                }))
+            }
+            EngineCommand::PrdTemplateSave {
+                request_id,
+                id,
+                expected_revision,
+                name,
+                text,
+            } => self.prd_template_save(
+                request_id,
+                id.as_deref(),
+                expected_revision.as_deref(),
+                &name,
+                &text,
+            ),
+            EngineCommand::PrdTemplateRename {
+                request_id,
+                id,
+                expected_revision,
+                name,
+            } => self.prd_template_rename(request_id, &id, &expected_revision, &name),
+            EngineCommand::PrdTemplateDelete {
+                request_id,
+                id,
+                expected_revision,
+            } => self.prd_template_delete(request_id, &id, &expected_revision),
+            EngineCommand::PrdCreateCustom {
+                request_id,
+                template_id,
+                expected_revision,
+                title,
+                owner,
+                target_milestone,
+            } => self.prd_create_custom(
+                request_id,
+                &template_id,
+                &expected_revision,
+                title,
+                owner,
+                target_milestone,
+            ),
+            EngineCommand::PrdDuplicate {
+                request_id,
+                id,
+                expect_hash,
+                expected_revision,
+            } => self.prd_duplicate(request_id, &id, &expect_hash, &expected_revision),
+            EngineCommand::PrdAssetImport {
+                request_id,
+                id,
+                sources,
+            } => self.prd_asset_import(request_id, &id, sources),
+            EngineCommand::PrdAssetList { request_id, id } => self.prd_asset_list(request_id, &id),
+            EngineCommand::PrdAssetRead {
+                request_id,
+                id,
+                key,
+                size,
+            } => self.prd_asset_read(request_id, &id, &key, size),
+            EngineCommand::PrdAssetRenameAlt {
+                request_id,
+                id,
+                key,
+                revision,
+                alt,
+            } => self.prd_asset_change(request_id, &id, &key, &revision, Some(alt)),
+            EngineCommand::PrdAssetDelete {
+                request_id,
+                id,
+                key,
+                revision,
+            } => self.prd_asset_change(request_id, &id, &key, &revision, None),
+            EngineCommand::PrdList => self.scan_prds(true),
+            EngineCommand::PrdCreate {
+                title,
+                owner,
+                target_milestone,
+                from_template,
+            } => self.prd_create(title, owner, target_milestone, from_template),
+            EngineCommand::PrdOpen { id } => self.prd_open(&id),
+            EngineCommand::PrdSave(req) => self.prd_save(*req),
+            EngineCommand::PrdUpdateMeta {
+                id,
+                title,
+                status,
+                owner,
+                target_milestone,
+            } => self.prd_update_meta(&id, title, status, owner, target_milestone),
+            EngineCommand::PrdDelete { id } => self.prd_delete(&id),
+            EngineCommand::PrdSetComposerPref {
+                target,
+                mode,
+                prd_id,
+            } => self.prd_set_composer_pref(&target, mode, prd_id),
+            EngineCommand::SleepAgent {
+                id,
+                force_non_resumable,
+            } => {
+                let _ = self.sleep_agent(&id, "user", force_non_resumable);
+            }
+            EngineCommand::WakeAgent(id) => {
+                let _ = self.wake_agent_manual(&id);
+            }
+            EngineCommand::StartAllAgents => self.start_all_sleeping(),
+            EngineCommand::SetAutoSleep(minutes) => self.set_auto_sleep(minutes),
+            EngineCommand::SetSleepBackgroundTabs(enabled) => {
+                self.set_sleep_background_tabs_on_floor(enabled)
+            }
+            EngineCommand::HandoffLead {
+                provider,
+                model,
+                note,
+                summarize,
+            } => self.handoff_lead(&provider, &model, &note, summarize),
+            EngineCommand::HandoffWorker {
+                source,
+                target,
+                carry_queue,
+                carry_cards,
+                summarize,
+                note,
+            } => {
+                let _ = self.handoff_worker(
+                    &source,
+                    target,
+                    carry_queue,
+                    carry_cards,
+                    summarize,
+                    &note,
+                );
+            }
+            EngineCommand::HandoffPreview(source) => self.handoff_preview(&source),
+            EngineCommand::ClearHandedOffAndStart(id) => self.clear_handed_off_and_start(&id),
             EngineCommand::Refresh => {
                 for id in self.rts.keys().cloned().collect::<Vec<_>>() {
                     self.qdirty.insert(id);
                 }
                 self.scan_workflow(true);
+                self.scan_prds(true);
                 self.emit_board();
                 self.emit_view(true);
                 self.emit_guard(true);
@@ -1097,13 +1383,21 @@ impl Floor {
         chosen: &[usize],
         asked_at: Option<&str>,
     ) {
-        let is_banner_card = self
+        let banner_kind = self
             .orch_banner_card
             .as_ref()
-            .is_some_and(|(cid, _)| cid == card);
+            .filter(|(cid, _)| cid == card)
+            .map(|(_, k)| *k);
+        let is_banner_card = banner_kind.is_some();
         if self.automations.approvals.by_card(card).is_some() {
             self.answer_approval_card(card, index, text, chosen, asked_at);
             return;
+        }
+        if let (Some(kind), Some(&opt)) = (banner_kind, chosen.first()) {
+            if Self::is_orch_banner_handoff_option(kind, opt) {
+                self.handle_orch_banner_answer(opt, false);
+                return;
+            }
         }
         self.answer_ask_checked(card, index, text, chosen, asked_at);
         if is_banner_card {
@@ -1116,15 +1410,13 @@ impl Floor {
     // ---- the tick ---------------------------------------------------------------------------
 
     pub fn tick(&mut self) {
-        if !self.started {
-            return;
-        }
         self.tick_n += 1;
         self.limits.refresh();
         self.poll_login();
         self.poll_brief_tests();
         self.poll_copies();
         self.teardown_tick();
+        self.stop_tick();
         self.chat_sweep();
         self.meetings_tick();
         self.assist_tick();
@@ -1175,8 +1467,10 @@ impl Floor {
         self.tick_automations();
         self.emit_automations(false);
         self.tick_workflow();
+        self.workflow_review_tick();
+        self.tick_prds();
         for id in &ids {
-            if self.teardowns.is_tearing_down(id) {
+            if self.teardowns.is_tearing_down(id) || self.stops.is_stopping(id) {
                 continue;
             }
             self.try_deliver(id);
@@ -1191,6 +1485,8 @@ impl Floor {
         self.flush_queues();
         self.tick_limits();
         self.tick_breaker();
+        self.sleep_tick();
+        self.tick_handoffs();
         self.flush_activity();
         self.poll_activity_search();
         self.flush_budgets(false);
@@ -1207,10 +1503,120 @@ impl Floor {
     }
 
     pub(crate) fn running_temp_count(&self) -> usize {
-        // The meeting assistant (milestone 11) and temps currently tearing down do not hold slots.
+        // The meeting assistant (milestone 11) and temps currently tearing down or handed off do not hold slots.
         self.registry
             .active_temps()
-            .filter(|a| !a.is_assist() && !self.teardowns.is_tearing_down(&a.id))
+            .filter(|a| {
+                !a.is_assist()
+                    && !self.teardowns.is_tearing_down(&a.id)
+                    && a.handed_off_to.is_none()
+            })
             .count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ProviderSetting;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn default_model_for_codex_honors_custom_models_and_explicit_default() {
+        let dir = std::env::temp_dir().join(format!(
+            "am-floor-codex-def-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".agentmonitor")).unwrap();
+        std::fs::write(
+            dir.join(".agentmonitor").join("settings.json"),
+            r#"{"leadProvider":"fake","leadModel":"m","defaultProvider":"fake","defaultTempModel":"m"}"#,
+        )
+        .unwrap();
+
+        let sink: EventSink = Arc::new(|_| {});
+        let cfg = EngineConfig {
+            start_sessions: false,
+            ..EngineConfig::default()
+        };
+        let mut f = Floor::open(
+            "f1".into(),
+            dir.clone(),
+            cfg,
+            sink,
+            Arc::new(Mutex::new(HashMap::new())),
+            Arc::default(),
+            true,
+        )
+        .expect("open floor");
+
+        // Custom models pool wins over live cache and resolves without querying live models.
+        let mut settings = BTreeMap::new();
+        settings.insert(
+            "codex".to_owned(),
+            ProviderSetting {
+                models: vec!["  custom-codex-a ".into(), "custom-codex-b".into()],
+                ..Default::default()
+            },
+        );
+        f.set_provider_settings(settings);
+        assert_eq!(f.default_model_for("codex"), "custom-codex-a");
+        assert_eq!(
+            f.default_model_for_with(
+                "codex",
+                |_| panic!("live_models should not be called when custom models are set"),
+                || Some("custom-codex-b".into()),
+            ),
+            "custom-codex-b"
+        );
+        assert_eq!(
+            f.default_model_for_with(
+                "codex",
+                |_| panic!("live_models should not be called when custom models are set"),
+                || Some("not-in-custom".into()),
+            ),
+            "custom-codex-a"
+        );
+
+        // Explicit default_model overrides custom pool and live models.
+        let mut settings2 = BTreeMap::new();
+        settings2.insert(
+            "codex".to_owned(),
+            ProviderSetting {
+                default_model: "  explicit-codex  ".into(),
+                models: vec!["custom-codex-a".into()],
+                ..Default::default()
+            },
+        );
+        f.set_provider_settings(settings2);
+        assert_eq!(
+            f.default_model_for_with(
+                "codex",
+                |_| panic!("live_models should not be called"),
+                || panic!("config_default should not be called"),
+            ),
+            "explicit-codex"
+        );
+
+        // Empty custom models falls back to live models + config default.
+        f.set_provider_settings(BTreeMap::new());
+        assert_eq!(
+            f.default_model_for_with(
+                "codex",
+                |cmd| {
+                    assert_eq!(cmd, "codex");
+                    vec!["gpt-6.3-astra".into(), "gpt-6-luna".into()]
+                },
+                || Some("gpt-6-luna".into()),
+            ),
+            "gpt-6-luna"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

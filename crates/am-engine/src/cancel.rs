@@ -127,6 +127,10 @@ impl Floor {
             self.refuse_cancel(agent, "cancel is already in progress");
             return;
         }
+        if self.stops.is_stopping(agent) {
+            self.refuse_cancel(agent, "the agent is stopping");
+            return;
+        }
         let Some(rt) = self.rts.get(agent) else {
             self.refuse_cancel(agent, "the agent is not running");
             return;
@@ -721,6 +725,7 @@ impl Floor {
                 };
                 let mut new_item = QueueItem::prompt(found.source, found.text.unwrap_or_default());
                 new_item.attachments = existing_attachments(&found.attachments);
+                new_item.prd_id = found.prd_id;
                 let n = new_item.attachments.len();
                 let new_id = {
                     let Some(rt) = self.rts.get_mut(agent) else {
@@ -743,6 +748,7 @@ impl Floor {
                     let _ = self.restore_messages_item(agent, c.source, &c.message_ids, true);
                 }
                 self.pause_remove(agent, PauseKind::Cancelled);
+                self.try_wake_for_work(agent, "resend", true);
                 self.qdirty.insert(agent.to_owned());
                 self.log(
                     EventKind::Cancel,
@@ -754,6 +760,7 @@ impl Floor {
                     item: new_id,
                     steer: false,
                     attachments: n,
+                    wake_note: None,
                 }));
             }
             QueueKind::Messages => {
@@ -781,6 +788,7 @@ impl Floor {
                     let _ = self.restore_messages_item(agent, c.source, &c.message_ids, true);
                 }
                 self.pause_remove(agent, PauseKind::Cancelled);
+                self.try_wake_for_work(agent, "resend", true);
                 self.qdirty.insert(agent.to_owned());
                 self.log(
                     EventKind::Cancel,
@@ -792,6 +800,7 @@ impl Floor {
                     item: new_id,
                     steer: false,
                     attachments: 0,
+                    wake_note: None,
                 }));
             }
             QueueKind::Brief | QueueKind::Clear | QueueKind::Meeting => {

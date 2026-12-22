@@ -679,6 +679,19 @@ pub fn post_row<'a>(
                 .on_press(m(ChatMsg::Card(w.clone()))),
         );
     }
+    if let Some(pid) = &p.prd_id {
+        let status = app
+            .floor
+            .as_ref()
+            .and_then(|f| f.prds.find(pid))
+            .map(|s| s.status);
+        hd = hd.push(
+            button(super::prd::prd_key_chip(&t, pid, status))
+                .padding(0)
+                .style(|_, _| button::Style::default())
+                .on_press(Message::Prd(crate::prd::PrdMsg::Open(pid.clone()))),
+        );
+    }
     if !p.subject.is_empty() {
         hd = hd.push(bold(p.subject.clone(), TS_SM, t.text));
     }
@@ -1075,6 +1088,34 @@ fn composer<'a>(app: &'a App, key: &str, thread: bool) -> Element<'a, Message> {
     ));
 
     let mut col = column![].spacing(6);
+    let mut prd_blocks_send = false;
+    let mut prd_why: Option<&'static str> = None;
+    let mut active_prd_id: Option<String> = None;
+    if !thread {
+        let fid = app.active_floor_id().unwrap_or(0);
+        let prds = app
+            .floor_snapshot_by_id(fid)
+            .map(|f| &f.prds)
+            .unwrap_or(&app.composer.empty_prds);
+        let k_mode = key_s.clone();
+        let k_pick = key_s.clone();
+        let k_open = key_s.clone();
+        let k_create = key_s.clone();
+        let (strip, blocks, why, pid) = super::composer::prd_context_strip(
+            &t,
+            prds,
+            "chat",
+            sending,
+            move |cm| cmp(&k_mode, ComposerMsg::SetPrdMode(cm)),
+            move |id| cmp(&k_pick, ComposerMsg::PickPrd(id)),
+            move |opt| cmp(&k_open, ComposerMsg::OpenPrd(opt)),
+            cmp(&k_create, ComposerMsg::CreatePrd),
+        );
+        prd_blocks_send = blocks;
+        prd_why = why;
+        active_prd_id = pid;
+        col = col.push(strip).push(hline(&t));
+    }
     // ---- picker (above the address row)
     if draft.picker {
         let mut pk = column![].spacing(2);
@@ -1238,11 +1279,11 @@ fn composer<'a>(app: &'a App, key: &str, thread: bool) -> Element<'a, Message> {
     col = col.push(editor);
 
     // ---- bar
-    let can = !sending && draft.can_send();
+    let can = !sending && !prd_blocks_send && draft.can_send();
     let has_voice = app.voice_shown();
     let has_hist = !hist.is_empty();
     let history_open = draft.history_open;
-    let why_not = draft.why_not();
+    let why_not = prd_why.unwrap_or_else(|| draft.why_not());
     let key_tools = key_s.clone();
     let key_controls = key_s.clone();
     // M23.4: responsive toolbar (wide: tools flush left, Post/Reply flush right; narrow: wraps cleanly).
@@ -1316,7 +1357,13 @@ fn composer<'a>(app: &'a App, key: &str, thread: bool) -> Element<'a, Message> {
             row![send].align_y(Alignment::Center)
         },
     ));
-    col = col.push(container(bold("delivers when idle", TS_SM, t.text)).width(Length::Fill));
+    let mut effect_row = row![bold("delivers when idle", TS_SM, t.text)]
+        .spacing(SP_1)
+        .align_y(Alignment::Center);
+    if let Some(pid) = active_prd_id {
+        effect_row = effect_row.push(label(format!("· wraps with {pid}"), TS_XS, t.accent));
+    }
+    col = col.push(container(effect_row).width(Length::Fill));
     let inner = container(col)
         .padding(Padding::from([SP_2, SP_3]))
         .width(Length::Fill)

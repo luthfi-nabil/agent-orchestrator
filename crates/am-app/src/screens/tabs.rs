@@ -118,8 +118,26 @@ pub(crate) fn tab_title_max_chars(has_notify: bool, ready: bool) -> usize {
     }
 }
 
+/// True when `a` should count toward a tab's failure badge (M23b.2d).
+/// Intentional stop reasons (`Sleeping`, `HandedOff`, `BreakerStop`, `LimitRefused`,
+/// `BackgroundDeferred`) never count as tab failures, while genuine failures (`NotLoggedIn`,
+/// `StartFailed`, queue failures, or start errors without an intentional stop reason) do.
+pub(crate) fn is_tab_failure(a: &AgentInfo) -> bool {
+    if a.is_archived() {
+        return false;
+    }
+    if a.queue.failed > 0 || a.queue.pause == QueuePause::AfterFailure {
+        return !matches!(a.stop_reason, Some(StopReason::HandedOff));
+    }
+    if a.stop_reason.is_some_and(StopReason::is_intentional) {
+        return false;
+    }
+    a.stop_reason.is_some_and(StopReason::is_failure)
+        || !matches!(a.health, Health::Ok | Health::LoginChecking)
+}
+
 /// Counts for the badges of tab `i`: active agents in a turn, open questions (milestone 3) and things
-/// that need the user: a failed queue item, brief unconfirmed, not logged in.
+/// that need the user: a failed queue item, brief unconfirmed, not logged in, or start failure.
 fn stats(app: &App, i: usize) -> TabStats {
     let Some(f) = app.tab_snapshot(i) else {
         return TabStats::default();
@@ -129,15 +147,7 @@ fn stats(app: &App, i: usize) -> TabStats {
         .iter()
         .filter(|a| !a.is_archived() && a.state == AgentState::Active)
         .count();
-    let failed = f
-        .agents
-        .iter()
-        .filter(|a| {
-            a.queue.failed > 0
-                || a.queue.pause == QueuePause::AfterFailure
-                || !matches!(a.health, Health::Ok | Health::LoginChecking)
-        })
-        .count();
+    let failed = f.agents.iter().filter(|a| is_tab_failure(a)).count();
     TabStats {
         running,
         ask: f.board.open_asks(),
@@ -165,17 +175,35 @@ pub(crate) fn tab_status_summary(app: &App, i: usize) -> String {
             .filter(|a| a.state == AgentState::Active)
             .map(|a| a.name.as_str())
             .collect();
+        let sleeping_n = non_archived
+            .iter()
+            .filter(|a| a.kind != AgentKind::Temp && !a.assist && a.is_sleeping())
+            .count();
         if !active.is_empty() {
-            parts.push(format!(
+            let mut s = format!(
                 "Working · {} of {} agents in a turn ({})",
                 active.len(),
                 non_archived.len(),
                 active.join(", ")
-            ));
+            );
+            if sleeping_n > 0 {
+                s.push_str(&format!(" · {sleeping_n} sleeping"));
+            }
+            parts.push(s);
         } else if tab.is_working() {
             parts.push("Working · holding after last turn (anti-flicker)".to_string());
         } else if non_archived.is_empty() {
             parts.push("Idle · no agents".to_string());
+        } else if sleeping_n > 0 {
+            let awake_n = non_archived.len().saturating_sub(sleeping_n);
+            if awake_n == 0 {
+                parts.push(format!(
+                    "Idle · {sleeping_n} sleeping (all {} agents asleep)",
+                    non_archived.len()
+                ));
+            } else {
+                parts.push(format!("Idle · {sleeping_n} sleeping · {awake_n} idle"));
+            }
         } else {
             parts.push(format!("Idle · all {} agents idle", non_archived.len()));
         }
@@ -225,8 +253,16 @@ fn badges<'a>(app: &'a App, i: usize, with_notify_tip: bool) -> iced::widget::Ro
         }
     }
     let s = stats(app, i);
+    let sleeping_n = app.tab_snapshot(i).map_or(0, |f| {
+        f.agents
+            .iter()
+            .filter(|a| a.kind != AgentKind::Temp && !a.assist && a.is_sleeping())
+            .count()
+    });
     r = r.push(if tab.is_working() {
         pill("● working".into(), t.state_active, t.state_active_weak)
+    } else if sleeping_n > 0 && !front {
+        pill(format!("☽ {sleeping_n}"), t.state_sleep, t.state_sleep_weak)
     } else if front {
         faint_pill("idle".into(), t.state_idle, t.state_idle_weak)
     } else {
@@ -1115,6 +1151,9 @@ mod tests {
             chat_unread: (4, 0),
             chat_confirm: false,
             workflow: Default::default(),
+            prds: Default::default(),
+            auto_sleep_minutes: 30,
+            sleep_background_tabs_on_start: true,
         };
         snap.agents.push(AgentInfo {
             id: "api-dev".into(),
@@ -1148,6 +1187,13 @@ mod tests {
             health: Health::Ok,
             session_missing: false,
             cancelling: false,
+            stopping: false,
+            stop_reason: None,
+            sleep_at: None,
+            wake_failed: None,
+            handed_off_to: None,
+            handed_off_at: None,
+            handed_off_from: None,
         });
         snap.board.asks.push(AskItem {
             card: "APP-1".into(),
@@ -1264,6 +1310,13 @@ mod tests {
             health: Health::Ok,
             session_missing: false,
             cancelling: false,
+            stopping: false,
+            stop_reason: None,
+            sleep_at: None,
+            wake_failed: None,
+            handed_off_to: None,
+            handed_off_at: None,
+            handed_off_from: None,
         }
     }
 
@@ -1288,6 +1341,9 @@ mod tests {
             chat_unread: (0, 0),
             chat_confirm: false,
             workflow: Default::default(),
+            prds: Default::default(),
+            auto_sleep_minutes: 30,
+            sleep_background_tabs_on_start: true,
         }
     }
 
@@ -1398,5 +1454,59 @@ mod tests {
         assert_eq!(stats(&app, 1).failed, 0);
         let _ = bar(&app);
         let _ = menu_layer(&app, TabMenu::More);
+    }
+
+    #[test]
+    fn m23b_tab_failure_count_ignores_intentional_stops_and_counts_real_failures() {
+        let (mut app, _) = App::new(Box::new(FakeBackend::new()));
+        let mut t0 = Tab::new(1, std::path::PathBuf::from("proj"));
+        t0.id = Some(10);
+        t0.ready = true;
+        app.tabs = vec![t0];
+        app.active = 0;
+
+        let mk_stopped = |id: &str, reason: StopReason, health: Health| -> AgentInfo {
+            let mut a = mk_agent(id, AgentKind::Agent, AgentState::Idle, false);
+            a.stop_reason = Some(reason);
+            a.health = health;
+            a
+        };
+
+        // Intentional stop reasons (including LimitRefused with Health::LimitReached) never
+        // count as tab failures, nor does a clean Exited agent with Health::Ok.
+        let intentional_snap = mk_floor(
+            "proj",
+            vec![
+                mk_stopped("sleep-1", StopReason::Sleeping, Health::Ok),
+                mk_stopped("handoff-1", StopReason::HandedOff, Health::Ok),
+                mk_stopped("bg-1", StopReason::BackgroundDeferred, Health::Ok),
+                mk_stopped("brk-1", StopReason::BreakerStop, Health::Ok),
+                mk_stopped("lim-1", StopReason::LimitRefused, Health::LimitReached),
+                mk_stopped("exit-1", StopReason::Exited, Health::Ok),
+            ],
+        );
+        app.apply_floor(10, intentional_snap);
+        let s = stats(&app, 0);
+        assert_eq!(s.failed, 0);
+        assert_eq!(combine_notifications(s), None);
+
+        // Genuine failures: NotLoggedIn, StartFailed (even if health == Ok), and real start errors
+        // without an intentional stop reason.
+        let failure_snap = mk_floor(
+            "proj",
+            vec![
+                mk_stopped("sleep-1", StopReason::Sleeping, Health::Ok),
+                mk_stopped("nli-1", StopReason::NotLoggedIn, Health::NotLoggedIn),
+                mk_stopped("start-fail-1", StopReason::StartFailed, Health::Ok),
+                mk_stopped("brief-1", StopReason::Exited, Health::BriefUnconfirmed),
+            ],
+        );
+        app.apply_floor(10, failure_snap);
+        let s2 = stats(&app, 0);
+        assert_eq!(s2.failed, 3);
+        let badge = combine_notifications(s2).expect("failure badge");
+        assert_eq!(badge.severity, NotifySeverity::Danger);
+        assert_eq!(badge.badge_text, "! 3");
+        assert_eq!(badge.tooltip, "3 failed");
     }
 }

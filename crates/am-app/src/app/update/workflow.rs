@@ -69,6 +69,282 @@ impl App {
             return Task::none();
         };
         match msg {
+            WorkflowMsg::PreviewDrift(drift) => {
+                let ui = self.workflow_ui.entry(fid).or_default();
+                if ui.drift_resolving || ui.drift_pending.is_some() {
+                    return Task::none();
+                }
+                ui.drift_preview = None;
+                ui.drift_siblings.clear();
+                ui.drift_selected.clear();
+                ui.drift_action = None;
+                ui.drift_error = None;
+                ui.drift_pending = Some(drift.root.clone());
+                self.backend.send(
+                    fid,
+                    EngineCommand::WorkflowDriftPreview {
+                        target: drift.target,
+                        revision: drift.root,
+                    },
+                );
+            }
+            WorkflowMsg::ChooseDriftAction(action) => {
+                let ui = self.workflow_ui.entry(fid).or_default();
+                ui.drift_action = Some(action);
+                ui.drift_selected.clear();
+            }
+            WorkflowMsg::PreviewSibling(revision) => {
+                let ui = self.workflow_ui.entry(fid).or_default();
+                if ui.drift_pending.is_none() && !ui.drift_resolving {
+                    ui.drift_pending = Some(revision.clone());
+                    self.backend.send(
+                        fid,
+                        EngineCommand::WorkflowDriftPreview {
+                            target: revision.target,
+                            revision,
+                        },
+                    );
+                }
+            }
+            WorkflowMsg::ToggleDriftSibling(target) => {
+                let ui = self.workflow_ui.entry(fid).or_default();
+                if let Some(index) = ui.drift_selected.iter().position(|t| *t == target) {
+                    ui.drift_selected.remove(index);
+                } else if ui.drift_siblings.iter().any(|p| p.drift.target == target) {
+                    ui.drift_selected.push(target);
+                }
+            }
+            WorkflowMsg::SaveDraftForDrift => {
+                let ui = self.workflow_ui.entry(fid).or_default();
+                if ui.can_save() && ui.drift_pending.is_none() && !ui.drift_resolving {
+                    if let Some(preview) = ui.drift_preview.take() {
+                        ui.drift_resume = Some(preview.drift.target);
+                        ui.drift_action = None;
+                        ui.drift_selected.clear();
+                        ui.drift_siblings.clear();
+                        ui.drift_error = None;
+                        return self.update_workflow(WorkflowMsg::OpenSaveReview);
+                    }
+                }
+            }
+            WorkflowMsg::DiscardDraftForDrift => {
+                let ui = self.workflow_ui.entry(fid).or_default();
+                if ui.is_dirty() {
+                    if let Some(target) = ui.target {
+                        ui.doc = None;
+                        ui.structure_dirty = false;
+                        ui.review_undo = None;
+                        ui.drift_action = None;
+                        ui.drift_selected.clear();
+                        ui.drift_siblings.clear();
+                        ui.drift_resume = ui.drift_preview.as_ref().map(|p| p.drift.target);
+                        ui.drift_preview = None;
+                        ui.drift_error = None;
+                        self.backend.send(
+                            fid,
+                            EngineCommand::WorkflowOpen {
+                                target: target.to_core(),
+                            },
+                        );
+                        self.backend.send(fid, EngineCommand::WorkflowStatus);
+                    }
+                }
+            }
+            WorkflowMsg::ConfirmDrift => {
+                use crate::workflow::{WorkflowResolveAction, WorkflowResolveRequest};
+                let ui = self.workflow_ui.entry(fid).or_default();
+                if ui.drift_pending.is_some() || ui.drift_resolving {
+                    return Task::none();
+                }
+                if let (Some(preview), Some(action)) = (&ui.drift_preview, ui.drift_action) {
+                    if ui.is_dirty() && action != WorkflowResolveAction::Dismiss {
+                        ui.drift_error = Some(
+                            "Save or discard the dirty draft, then refresh the preview.".into(),
+                        );
+                    } else {
+                        let source = preview.drift.target;
+                        let mut destinations = ui.drift_selected.clone();
+                        if action != WorkflowResolveAction::UseNew {
+                            destinations.push(source);
+                        }
+                        let request = WorkflowResolveRequest {
+                            action,
+                            source,
+                            destinations,
+                            expected: preview.expected.clone(),
+                        };
+                        ui.drift_action = None;
+                        ui.drift_preview = None;
+                        ui.drift_resolving = true;
+                        self.backend
+                            .send(fid, EngineCommand::WorkflowResolve(Box::new(request)));
+                    }
+                }
+            }
+            WorkflowMsg::CloseDrift => {
+                let ui = self.workflow_ui.entry(fid).or_default();
+                ui.drift_preview = None;
+                ui.drift_pending = None;
+                ui.drift_resume = None;
+                ui.drift_action = None;
+                ui.drift_error = None;
+                ui.drift_result = None;
+                ui.drift_siblings.clear();
+                ui.drift_selected.clear();
+            }
+            WorkflowMsg::OpenReview => {
+                let ui = self.workflow_ui.entry(fid).or_default();
+                ui.review_open = true;
+                ui.review_rewrite_open = false;
+                ui.review_target =
+                    if ui.is_dirty() && ui.target == Some(WorkflowTarget::SavedConfigMd) {
+                        Some(crate::workflow::WorkflowReviewTarget::Draft)
+                    } else {
+                        ui.target
+                            .map(|t| crate::workflow::WorkflowReviewTarget::File(t.to_core()))
+                    };
+                if ui.review_choice.is_none() {
+                    ui.review_choice = self.backend.workflow_review_choice();
+                }
+                if let Some(crate::workflow::WorkflowReviewTarget::File(t)) = ui.review_target {
+                    if ui.review_file_pending.is_none() {
+                        ui.review_file = None;
+                        ui.review_input_error = None;
+                        ui.review_file_pending = Some(WorkflowTarget::from_core(t));
+                        self.backend
+                            .send(fid, EngineCommand::WorkflowOpen { target: t });
+                    }
+                }
+                self.backend.send(fid, EngineCommand::WorkflowReviewLast);
+            }
+            WorkflowMsg::CloseReview => {
+                let ui = self.workflow_ui.entry(fid).or_default();
+                ui.review_open = false;
+                ui.review_rewrite_open = false;
+            }
+            WorkflowMsg::SelectReviewer(provider, model) => {
+                self.backend.save_workflow_review_choice(provider, &model);
+                self.workflow_ui.entry(fid).or_default().review_choice = Some((provider, model));
+            }
+            WorkflowMsg::SelectReviewFile(target) => {
+                let ui = self.workflow_ui.entry(fid).or_default();
+                if ui.review_file_pending.is_none() {
+                    ui.review_rewrite_open = false;
+                    ui.review_target = Some(crate::workflow::WorkflowReviewTarget::File(
+                        target.to_core(),
+                    ));
+                    ui.review_file = None;
+                    ui.review_input_error = None;
+                    ui.review_file_pending = Some(target);
+                    self.backend.send(
+                        fid,
+                        EngineCommand::WorkflowOpen {
+                            target: target.to_core(),
+                        },
+                    );
+                }
+            }
+            WorkflowMsg::SelectReviewTarget(target) => {
+                let ui = self.workflow_ui.entry(fid).or_default();
+                ui.review_target = Some(target);
+                ui.review_rewrite_open = false;
+            }
+            WorkflowMsg::SelectRewriteDestination(target) => {
+                let ui = self.workflow_ui.entry(fid).or_default();
+                ui.review_rewrite_destination = Some(target);
+                ui.review_rewrite_open = false;
+            }
+            WorkflowMsg::PreviewRewrite => {
+                let ui = self.workflow_ui.entry(fid).or_default();
+                ui.review_rewrite_open = ui.suggested_rewrite().is_some();
+            }
+            WorkflowMsg::ConfirmRewrite => {
+                let ui = self.workflow_ui.entry(fid).or_default();
+                if ui.review_rewrite_open
+                    && ui.review_rewrite_pending.is_none()
+                    && ui.review_file_pending.is_none()
+                    && ui.suggested_rewrite().is_some()
+                {
+                    if let Some(target) = ui.target {
+                        ui.review_rewrite_pending = Some(target);
+                        self.backend.send(
+                            fid,
+                            EngineCommand::WorkflowOpen {
+                                target: target.to_core(),
+                            },
+                        );
+                    }
+                }
+            }
+            WorkflowMsg::UndoRewrite => {
+                let ui = self.workflow_ui.entry(fid).or_default();
+                if !ui.can_undo_rewrite() {
+                    return Task::none();
+                }
+                if let Some((doc, _)) = ui.review_undo.take() {
+                    ui.selected_sec = doc.sections.first().map(|s| s.id.clone());
+                    ui.structure_dirty = doc_render(&doc) != ui.raw_text;
+                    ui.doc = Some(doc);
+                    ui.sync_desc_editor();
+                }
+            }
+            WorkflowMsg::StartReview => {
+                let ui = self.workflow_ui.entry(fid).or_default();
+                if ui.review_run.is_some()
+                    || !self.backend.workflow_review_available()
+                    || ui.review_outbound_text().is_none()
+                {
+                    return Task::none();
+                }
+                let Some((provider, model)) = &ui.review_choice else {
+                    return Task::none();
+                };
+                let valid = crate::workflow::reviewer_valid(*provider, model, &self.providers);
+                if !valid {
+                    return Task::none();
+                }
+                let Some((target, expected_hashes, draft)) = ui.review_input() else {
+                    return Task::none();
+                };
+                let request = format!(
+                    "review-{}",
+                    chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+                );
+                ui.review_run = Some(request.clone());
+                ui.review_event = Some(crate::workflow::WorkflowReviewEvent {
+                    run_id: request.clone(),
+                    phase: crate::workflow::WorkflowReviewPhase::Preparing,
+                    reason: None,
+                    report: None,
+                });
+                self.backend.send(
+                    fid,
+                    EngineCommand::WorkflowReviewStart {
+                        request,
+                        target,
+                        expected_hashes,
+                        draft,
+                        provider: provider.id().to_owned(),
+                        model: model.clone(),
+                    },
+                );
+            }
+            WorkflowMsg::CancelReview => {
+                if let Some(event) = self
+                    .workflow_ui
+                    .entry(fid)
+                    .or_default()
+                    .review_event
+                    .as_ref()
+                {
+                    self.backend.send(
+                        fid,
+                        EngineCommand::WorkflowReviewCancel {
+                            run_id: event.run_id.clone(),
+                        },
+                    );
+                }
+            }
             WorkflowMsg::OpenScreen => {
                 self.screen = Screen::Workflow;
                 self.term_focused = false;
@@ -498,6 +774,7 @@ impl App {
             }
             WorkflowMsg::CloseSaveReview => {
                 if let Some(ui) = self.workflow_ui.get_mut(&fid) {
+                    ui.drift_resume = None;
                     ui.save_review = None;
                 }
                 if matches!(self.modal, Some(Modal::WorkflowSaveReview)) {
@@ -578,6 +855,78 @@ impl App {
     pub(crate) fn apply_workflow_note(&mut self, floor: FloorId, note: WorkflowNote) {
         let is_active = Some(floor) == self.active_floor_id();
         match note {
+            WorkflowNote::DriftPreview(result) => {
+                let ui = self.workflow_ui.entry(floor).or_default();
+                if let Some(pending) = ui.drift_pending.take() {
+                    match result {
+                        Ok(preview) if preview.drift.root == pending => {
+                            if let Some(main) = &ui.drift_preview {
+                                if main.drift.master == preview.drift.master
+                                    && main.expected.contains(&preview.drift.root)
+                                {
+                                    ui.drift_siblings
+                                        .retain(|p| p.drift.target != preview.drift.target);
+                                    ui.drift_siblings.push(preview);
+                                } else {
+                                    ui.drift_error = Some(
+                                        "Files changed. Refresh the primary comparison.".into(),
+                                    );
+                                }
+                            } else {
+                                ui.drift_preview = Some(preview);
+                            }
+                        }
+                        Ok(_) => {
+                            ui.drift_error = Some("Preview changed. Select the file again.".into())
+                        }
+                        Err(reason) => ui.drift_error = Some(reason),
+                    }
+                }
+            }
+            WorkflowNote::Resolved(result) => {
+                let ui = self.workflow_ui.entry(floor).or_default();
+                ui.drift_resolving = false;
+                ui.drift_result = Some(result);
+                self.backend.send(floor, EngineCommand::WorkflowStatus);
+                if !ui.is_dirty() {
+                    if let Some(target) = ui.target {
+                        self.backend.send(
+                            floor,
+                            EngineCommand::WorkflowOpen {
+                                target: target.to_core(),
+                            },
+                        );
+                    }
+                }
+            }
+            WorkflowNote::Review(event) => {
+                use crate::workflow::WorkflowReviewPhase;
+                let ui = self.workflow_ui.entry(floor).or_default();
+                if event.run_id.is_empty() {
+                    if let Some(report) = event.report {
+                        if ui.review_report.as_ref() != Some(&report) {
+                            ui.review_stale_source = false;
+                        }
+                        ui.review_report = Some(report);
+                        ui.review_rewrite_destination = None;
+                        ui.review_rewrite_open = false;
+                    }
+                } else if ui.review_run.as_deref() == Some(&event.run_id) {
+                    if let Some(report) = &event.report {
+                        ui.review_stale_source = false;
+                        ui.review_report = Some(report.clone());
+                        ui.review_rewrite_destination = None;
+                        ui.review_rewrite_open = false;
+                    }
+                    if !matches!(
+                        event.phase,
+                        WorkflowReviewPhase::Preparing | WorkflowReviewPhase::Running
+                    ) {
+                        ui.review_run = None;
+                    }
+                    ui.review_event = Some(event);
+                }
+            }
             WorkflowNote::Status(st) => {
                 if is_active {
                     if let Some(f) = self.floor.as_mut() {
@@ -610,6 +959,47 @@ impl App {
                     }
                 }
                 let ui = self.workflow_ui.entry(floor).or_default();
+                if ui.review_rewrite_pending == Some(target) {
+                    ui.review_rewrite_pending = None;
+                    ui.status = status;
+                    if ui.target == Some(target) && ui.hash.as_ref() == Some(&hash) {
+                        ui.apply_confirmed_rewrite();
+                    } else {
+                        ui.review_rewrite_open = false;
+                        ui.review_stale_source = true;
+                        ui.review_input_error =
+                            Some("Workflow source changed. Reload and review it again.".into());
+                    }
+                    return;
+                }
+                if ui.review_file_pending == Some(target) {
+                    ui.review_file_pending = None;
+                    if target == WorkflowTarget::SavedConfigMd
+                        && ui.target == Some(target)
+                        && ui.hash.as_ref().is_some_and(|loaded| loaded != &hash)
+                    {
+                        ui.previous_master_text = Some(ui.raw_text.clone());
+                    }
+                    ui.review_file = Some(crate::workflow::ReviewFileInput {
+                        revision: crate::workflow::WorkflowRevision {
+                            target: target.to_core(),
+                            hash: Some(hash),
+                            modified: modified_iso
+                                .as_deref()
+                                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                                .map(std::time::SystemTime::from),
+                        },
+                        text: raw_text,
+                    });
+                    ui.status = status;
+                    return;
+                }
+                if target == WorkflowTarget::SavedConfigMd
+                    && ui.target == Some(target)
+                    && ui.hash.as_ref().is_some_and(|h| h != &hash)
+                {
+                    ui.previous_master_text = Some(ui.raw_text.clone());
+                }
                 let prev_sel = ui.selected_sec.clone();
                 let keep_sel = prev_sel
                     .filter(|id| doc.sections.iter().any(|s| &s.id == id))
@@ -620,6 +1010,7 @@ impl App {
                             .map(|s| s.id.clone())
                     });
                 ui.status = status;
+                ui.review_undo = None;
                 ui.target = Some(target);
                 ui.is_new = false;
                 ui.path = Some(path);
@@ -639,6 +1030,26 @@ impl App {
                 ui.structure_dirty = false;
                 ui.selected_sec = keep_sel;
                 ui.sync_desc_editor();
+                if let Some(root) = ui.drift_resume.take() {
+                    let revision = ui
+                        .status
+                        .revisions
+                        .iter()
+                        .find(|r| r.target == root && r.hash.is_some());
+                    let master = ui.status.master_revision.as_ref();
+                    if let (Some(revision), Some(master)) = (revision, master) {
+                        if revision.hash != master.hash {
+                            ui.drift_pending = Some(revision.clone());
+                            self.backend.send(
+                                floor,
+                                EngineCommand::WorkflowDriftPreview {
+                                    target: root,
+                                    revision: revision.clone(),
+                                },
+                            );
+                        }
+                    }
+                }
             }
             WorkflowNote::Missing {
                 target,
@@ -655,7 +1066,23 @@ impl App {
                     }
                 }
                 let ui = self.workflow_ui.entry(floor).or_default();
+                if ui.review_rewrite_pending == Some(target) {
+                    ui.review_rewrite_pending = None;
+                    ui.review_rewrite_open = false;
+                    ui.review_stale_source = true;
+                    ui.review_input_error =
+                        Some("Workflow source is missing. Review it again after reloading.".into());
+                    ui.status = status;
+                    return;
+                }
+                if ui.review_file_pending == Some(target) {
+                    ui.review_file_pending = None;
+                    ui.review_input_error = Some("Workflow file is missing".into());
+                    ui.status = status;
+                    return;
+                }
                 ui.status = status;
+                ui.review_undo = None;
                 ui.target = Some(target);
                 ui.is_new = true;
                 ui.path = Some(path.clone());
@@ -686,6 +1113,19 @@ impl App {
                 reason,
             } => {
                 let ui = self.workflow_ui.entry(floor).or_default();
+                if ui.review_rewrite_pending == Some(target) {
+                    ui.review_rewrite_pending = None;
+                    ui.review_rewrite_open = false;
+                    ui.review_stale_source = true;
+                    ui.review_input_error = Some(reason);
+                    return;
+                }
+                if ui.review_file_pending == Some(target) {
+                    ui.review_file_pending = None;
+                    ui.review_file = None;
+                    ui.review_input_error = Some(reason);
+                    return;
+                }
                 ui.target = Some(target);
                 ui.path = Some(path.clone());
                 ui.doc = None;
@@ -716,6 +1156,10 @@ impl App {
                 let ui = self.workflow_ui.entry(floor).or_default();
                 ui.is_new = false;
                 ui.path = Some(path);
+                if target == WorkflowTarget::SavedConfigMd {
+                    ui.previous_master_text = Some(ui.raw_text.clone());
+                }
+                ui.review_undo = None;
                 ui.hash = Some(hash);
                 ui.conflict = None;
                 ui.compare_open = false;

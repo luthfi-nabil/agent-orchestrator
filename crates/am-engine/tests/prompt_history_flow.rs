@@ -34,6 +34,7 @@ fn prompt_history_persists_across_reopen_for_send_steer_and_chat() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("first prompt queued", |r| {
         !history_events(r, "ann").is_empty()
@@ -44,6 +45,7 @@ fn prompt_history_persists_across_reopen_for_send_steer_and_chat() {
         attachments: vec![],
         delivery: Delivery::Idle,
         top: false,
+        prd_id: None,
     });
     r.wait("second prompt history", |r| {
         history_events(r, "ann")
@@ -57,6 +59,7 @@ fn prompt_history_persists_across_reopen_for_send_steer_and_chat() {
         attachments: vec![],
         delivery: Delivery::Now,
         top: false,
+        prd_id: None,
     });
     r.wait("steer dedup moves first to most recent", |r| {
         history_events(r, "ann").last().is_some_and(|v| {
@@ -83,6 +86,7 @@ fn prompt_history_persists_across_reopen_for_send_steer_and_chat() {
         attachments: vec![],
         in_reply_to: None,
         chosen: vec![],
+        prd_id: None,
     });
     r.wait("chat prompt history recorded", |r| {
         history_events(r, "chat")

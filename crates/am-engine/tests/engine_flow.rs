@@ -448,6 +448,7 @@ hi"
         attachments: vec![],
         in_reply_to: None,
         chosen: vec![],
+        prd_id: None,
     });
     r.wait("terminal shows it", |r| {
         r.terminal_text("lead").contains("from-the-human")
@@ -783,6 +784,7 @@ fn nonblocking_temp_teardown_does_not_stall_other_agents_and_completes_worktree(
         assignee: Some("lead".into()),
         priority: Some(1),
         deps: vec![],
+        prd: None,
     });
     r.wait("board card created quickly while wt-stop tears down", |r| {
         r.drain();

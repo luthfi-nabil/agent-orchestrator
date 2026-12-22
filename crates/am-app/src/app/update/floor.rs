@@ -73,6 +73,47 @@ impl App {
                     self.start_fresh_in(fid, id);
                 }
             }
+            Message::SleepAgent(id) => {
+                if let Some(fid) = self.active_floor_id() {
+                    self.sleep_agent_in(fid, id, false);
+                }
+            }
+            Message::SleepConfirmGo => {
+                if let Some(Modal::SleepConfirm { floor, agent, .. }) = self.modal.take() {
+                    self.sleep_agent_in(floor, agent, true);
+                }
+            }
+            Message::WakeAgent(id) => {
+                if let Some(fid) = self.active_floor_id() {
+                    self.wake_agent_in(fid, id);
+                }
+            }
+            Message::StartAllAgents => {
+                if let Some(fid) = self.active_floor_id() {
+                    self.backend.send(fid, EngineCommand::StartAllAgents);
+                }
+            }
+            Message::OpenHandoffLead => {
+                if let Some(fid) = self.active_floor_id() {
+                    self.open_handoff_lead_in(fid);
+                }
+            }
+            Message::OpenHandoffWorker(source) => {
+                if let Some(fid) = self.active_floor_id() {
+                    self.open_handoff_worker_in(fid, source);
+                }
+            }
+            Message::StartHandedOffAsk(agent) => {
+                if let Some(fid) = self.active_floor_id() {
+                    self.open_start_handed_off_in(fid, agent);
+                }
+            }
+            Message::StartHandedOffConfirmGo => {
+                if let Some(Modal::StartHandedOffConfirm(c)) = self.modal.take() {
+                    self.confirm_start_handed_off(c.floor, c.agent);
+                }
+            }
+            Message::Handoff(m) => return self.update_handoff(m),
             Message::Clear(id) => {
                 let name = self.agent(&id).map(|a| a.name.clone()).unwrap_or_default();
                 self.modal = Some(Modal::Clear(Box::new(ClearState {
@@ -111,5 +152,60 @@ impl App {
             _ => {}
         }
         Task::none()
+    }
+
+    pub(crate) fn sleep_agent_in(&mut self, floor: FloorId, id: String, force_non_resumable: bool) {
+        self.backend.send(
+            floor,
+            EngineCommand::SleepAgent {
+                id,
+                force_non_resumable,
+            },
+        );
+    }
+
+    pub(crate) fn wake_agent_in(&mut self, floor: FloorId, id: String) {
+        self.backend.send(floor, EngineCommand::WakeAgent(id));
+    }
+
+    pub(crate) fn apply_sleep_note(&mut self, floor: FloorId, note: SleepNote) {
+        match note {
+            SleepNote::NeedsConfirm { agent, provider } => {
+                if let Some(mw) = self.moved_windows.values_mut().find(|mw| mw.floor == floor) {
+                    mw.modal = Some(crate::moved_win::MovedModal::SleepConfirm { agent, provider });
+                    mw.term_focused = false;
+                } else if Some(floor) == self.active_floor_id() {
+                    self.modal = Some(Modal::SleepConfirm {
+                        floor,
+                        agent,
+                        provider,
+                    });
+                    self.term_focused = false;
+                }
+            }
+            SleepNote::Slept { agent, .. } => {
+                if matches!(
+                    &self.modal,
+                    Some(Modal::SleepConfirm { floor: f, agent: a, .. }) if *f == floor && *a == agent
+                ) {
+                    self.modal = None;
+                }
+                if let Some(mw) = self.moved_windows.values_mut().find(|mw| mw.floor == floor) {
+                    if matches!(
+                        &mw.modal,
+                        Some(crate::moved_win::MovedModal::SleepConfirm { agent: a, .. }) if *a == agent
+                    ) {
+                        mw.modal = None;
+                    }
+                }
+            }
+            SleepNote::BackgroundTabsSetting { enabled } => {
+                self.sleep_background_tabs_on_start = enabled;
+            }
+            SleepNote::Refused { .. }
+            | SleepNote::Woken { .. }
+            | SleepNote::WakeFailed { .. }
+            | SleepNote::StartedAll { .. } => {}
+        }
     }
 }

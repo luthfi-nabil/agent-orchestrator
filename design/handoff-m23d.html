@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job Handoff (M23d) — Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="m10.css">
+<link rel="stylesheet" href="styles-m23a.css">
+<link rel="stylesheet" href="styles-m24.css">
+<link rel="stylesheet" href="styles-m23bd.css">
+</head>
+<body>
+<div class="shell">
+  <header class="titlebar">
+    <span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span>
+    <span class="vsep"></span>
+    <span class="folder-chip">invoice-service</span>
+    <span class="grow"></span>
+    <span class="tag m23d-tag">M23d · Job Handoff</span>
+    <span class="vsep"></span>
+    <button class="btn ghost sm" data-theme-toggle title="Toggle dark / light theme">◐</button>
+  </header>
+
+  <nav class="sidebar">
+    <div class="nav-label">M23c / M23d mockups</div>
+    <a class="nav-item" href="sleep-wake-m23c.html"><span class="glyph">☽</span><span class="grow">Sleep &amp; Wake (M23c)</span></a>
+    <a class="nav-item active" href="handoff-m23d.html"><span class="glyph">↗</span><span class="grow">Job Handoff (M23d)</span></a>
+    <div class="nav-label">On this page</div>
+    <a class="nav-item" href="#banners"><span class="grow">1 · Orchestrator Banners</span></a>
+    <a class="nav-item" href="#guardrails-fallback"><span class="grow">2 · Guardrails: Fallback</span></a>
+    <a class="nav-item" href="#lead-modal"><span class="grow">3 · Lead Switch Modal</span></a>
+    <a class="nav-item" href="#worker-modal"><span class="grow">4 · Worker / Temp Modal</span></a>
+    <a class="nav-item" href="#handed-off-state"><span class="grow">5 · Handed-off Row &amp; Start</span></a>
+    <a class="nav-item" href="#rules"><span class="grow">6 · Rules &amp; Open Questions</span></a>
+    <div class="nav-label">Related mockups</div>
+    <a class="nav-item" href="guardrails.html"><span class="glyph">↗</span><span class="grow">Guardrails (M5)</span></a>
+    <a class="nav-item" href="workflow-editor-m24.html"><span class="glyph">↗</span><span class="grow">Workflow Editor (M24)</span></a>
+    <div class="sidebar-foot">Card AMN-111 · M23d (M23.1 &amp; M23.2 Job Handoff). Decisions 1, 2 &amp; 6.</div>
+  </nav>
+
+  <main class="content">
+    <div class="page-head">
+      <div class="col" style="gap:2px">
+        <h1>Job Handoff · M23d</h1>
+        <span class="muted small">Orchestrator (<code>lead</code>) switch &amp; continue keeping id <code>lead</code> (Decision 1), Guardrails One-click vs Automatic fallback reading <code>AGENTS.md</code> (Decision 2), and crash-safe journaled worker/temp handoff stopping &amp; marking source <code>↗ handed off to &lt;target&gt;</code> (Decision 6).</span>
+      </div>
+      <span class="grow"></span>
+      <a class="btn" href="sleep-wake-m23c.html">← Sleep &amp; Wake (M23c)</a>
+    </div>
+
+    <div class="page-body">
+
+      <!-- ============ 1. ORCHESTRATOR BANNERS ============ -->
+      <section class="col gap-3" id="banners">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>1 · Orchestrator Limit &amp; BreakerStop banners</h2>
+          <span class="muted small"><b>"Continue on another model…"</b> is always appended <b>LAST</b> so existing 0-based banner &amp; Ask-me option indices stay intact. Click it on any banner to jump to the Lead switch modal.</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-body col gap-3">
+            <div class="state-sw" id="sw-banner"></div>
+            <div class="row" style="flex-wrap:wrap">
+              <span class="muted small grow" id="sw-banner-note"></span>
+              <label class="row gap-1 small muted" style="cursor:pointer">
+                <span class="check on" id="chk-show-idx">✓</span>
+                Show 0-based option indices (spec check)
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div id="banner-stage"></div>
+      </section>
+
+      <!-- ============ 2. GUARDRAILS: ORCHESTRATOR LIMIT FALLBACK ============ -->
+      <section class="col gap-3" id="guardrails-fallback">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>2 · Guardrails: "Orchestrator limit fallback" panel</h2>
+          <span class="muted small">Default is <b>One click</b> (Decision 2). Under <b>Automatic</b>, the engine parses <code>AGENTS.md</code> / <code>savedconfig.md</code> deterministically (zero AI) and falls back cleanly to One-click if no backup is available.</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-body col gap-3">
+            <div class="state-sw" id="sw-gr-fb"></div>
+            <span class="muted small" id="sw-gr-fb-note"></span>
+          </div>
+        </div>
+
+        <div class="panel" id="gr-fb-panel"></div>
+      </section>
+
+      <!-- ============ 3. LEAD SWITCH MODAL (CONTINUE ON ANOTHER MODEL) ============ -->
+      <section class="col gap-3" id="lead-modal">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>3 · "Continue on another model" (Lead switch) modal</h2>
+          <span class="muted small">Keeps id <code>lead</code>, memory, handoff, queue, inbox, cards, running temps, and floor rights. Pre-checks the new provider's live usage limit before switching.</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-body col gap-3">
+            <div class="state-sw" id="sw-lead"></div>
+            <span class="muted small" id="sw-lead-note"></span>
+          </div>
+        </div>
+
+        <div id="lead-toast" hidden></div>
+        <div class="ho-stage" id="lead-stage"></div>
+      </section>
+
+      <!-- ============ 4. WORKER / TEMP HANDOFF MODAL ============ -->
+      <section class="col gap-3" id="worker-modal">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>4 · "Hand off job" (Worker &amp; Temp) modal</h2>
+          <span class="muted small">Journaled crash-safe transfer: Existing agent (including <code>lead</code>) or New agent, carry-over toggles, <b>Missions &amp; Webhooks warning callout</b>, and explicit sleep-interaction notice.</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-body col gap-3">
+            <div class="state-sw" id="sw-worker"></div>
+            <span class="muted small" id="sw-worker-note"></span>
+          </div>
+        </div>
+
+        <div id="worker-toast" hidden></div>
+        <div class="ho-stage" id="worker-stage"></div>
+      </section>
+
+      <!-- ============ 5. FLOOR & DETAIL ROW: HANDED-OFF SOURCE + MANUAL START CONFIRM ============ -->
+      <section class="col gap-3" id="handed-off-state">
+        <div class="row" style="flex-wrap:wrap">
+          <h2>5 · Floor &amp; Detail row: stopped &amp; marked <code>↗ handed off to &lt;target&gt;</code></h2>
+          <span class="muted small">Source stays visible on the Floor (not archived, Decision 6), excluded from auto-start and <b>▶ Start all</b>. Clicking <b>to &lt;target&gt;</b> jumps to the target; clicking <b>▶ Start</b> confirms before clearing the handed-off mark.</span>
+        </div>
+
+        <div id="ho-floor-toast" hidden></div>
+        <div id="ho-floor-stage" style="overflow-x:auto"></div>
+      </section>
+
+      <!-- ============ 6. RULES & OPEN QUESTIONS ============ -->
+      <section class="col gap-3" id="rules">
+        <h2>6 · Handoff guarantees &amp; open questions</h2>
+        <div class="panel">
+          <table class="table rules">
+            <tbody>
+              <tr>
+                <td>Banner option indices</td>
+                <td><code>PauseKind::Limit</code>: <code>0</code> Resume, <code>1</code> Keep paused, <b><code>2</code> Continue on another model…</b><br><code>PauseKind::BreakerStop</code>: <code>0</code> Restart, <code>1</code> Keep stopped, <b><code>2</code> Continue on another model…</b><br><code>PauseKind::Budget</code>: <code>0</code> Resume, <code>1</code> Raise the limit, <code>2</code> Keep paused, <b><code>3</code> Continue on another model…</b></td>
+              </tr>
+              <tr>
+                <td>Lead switch pause cleanup (G7)</td>
+                <td>Clears <code>PauseKind::Limit</code>, <code>PauseKind::BreakerStop</code> (resets breaker), and <code>limits.refused</code>. Always <b>keeps</b> <code>PauseKind::User</code> and <code>PauseKind::Budget</code>. Refuses switching to a target provider already at its usage limit.</td>
+              </tr>
+              <tr>
+                <td>App-built continuation brief (G5)</td>
+                <td>Built from floor files (<code>handoff.md</code>, <code>memory.md</code>, recent <code>activity.jsonl</code>, <code>board.md</code>, open <code>tasks.json</code> cards &amp; <code>humanQA</code>, pending queue/inbox, running temps, user note) so handoff works even when the previous agent is limited, stopped, or sleeping. Optional agent summary runs only when alive, awake &amp; unpaused with a bounded 45s timeout that includes queue wait.</td>
+              </tr>
+              <tr>
+                <td>Crash-safe 7-step journal (G8)</td>
+                <td>1. Snapshot excluded <code>Delivering</code> IDs &amp; stop source non-blockingly → 2. Persist <code>handedOffTo</code> (not archived) → 3. Write <code>handoff-journal.json</code> → 4. Idempotently move inbox, eligible <code>Queued</code> items (never <code>Delivering</code>/<code>Brief</code>/<code>Clear</code>/<code>Meeting</code>), attachments &amp; index → 5. Reassign open cards &amp; open <code>humanQA</code> (done cards keep source!) → 6. Write brief, wake/start target, delete journal. Recovery Rule 11 runs before <code>sweep_orphan_copies</code> &amp; <code>start_all</code>.</td>
+              </tr>
+              <tr>
+                <td>Sleep interaction</td>
+                <td>Handoff <b>from a sleeping source</b> does <b>not</b> wake it (summary skipped). Handoff <b>to a sleeping target</b> <b>wakes</b> the target automatically.</td>
+              </tr>
+              <tr>
+                <td><code>agent-requests/</code> handoff</td>
+                <td><code>lead</code> may request <code>"action": "handoff"</code> for workers (existing or new target). Targeting <code>lead</code> itself via <code>agent-requests/</code> is strictly refused — only the user switches the orchestrator.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout info">
+          <span>?</span>
+          <div class="col gap-1">
+            <b>Open questions for the user review gate (from plan-m23b-d.md §8)</b>
+            <ol class="q-list">
+              <li><b>OQ3 — Guardrails default &amp; missing backup (Decision 2):</b> Confirm <b>One click</b> is the default per folder, and under <b>Automatic</b>, if <code>AGENTS.md</code> has no available backup model, fall back to the One-click banner with an inline Workflow hint (never guess a random model).</li>
+              <li><b>OQ4 — Missions &amp; webhooks targeting source:</b> List affected missions &amp; webhooks as a warning callout in the Handoff dialog (recommended, keeping edits explicit on Automations), or add an opt-in checkbox to retarget them automatically?</li>
+              <li><b>OQ5 — Execution order:</b> Ship linearly <code>M23b → M23c → M23d</code> (recommended), or ship M23d-Lead right after M23b if orchestrator limits are the bigger immediate pain?</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script src="mock.js"></script>
+<script src="handoff-m23d.js"></script>
+</body>
+</html>

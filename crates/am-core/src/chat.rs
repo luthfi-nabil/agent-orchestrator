@@ -129,6 +129,9 @@ pub struct Post {
     /// Only on a question that lives on a card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<AskRef>,
+    /// Optional PRD target when posted in PRD Development Mode (M25).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prd_id: Option<String>,
 }
 
 impl Post {
@@ -150,6 +153,7 @@ impl Post {
             deliveries: vec![],
             message: None,
             ask: None,
+            prd_id: None,
         }
     }
 
@@ -862,5 +866,21 @@ mod tests {
         let page = s.page(ChatBox::You, None, 100);
         assert_eq!(page.rows.len(), 100);
         assert!(t.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn post_prd_id_is_backward_compatible() {
+        let old_json =
+            r#"{"id":"p1","time":"t","from":"user","to":["lead"],"tag":"post","body":"hi"}"#;
+        let old: Post = serde_json::from_str(old_json).unwrap();
+        assert_eq!(old.prd_id, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("prdId"));
+
+        let mut p = user_post(&["lead"], "hi");
+        p.prd_id = Some("PRD-2".into());
+        let s = serde_json::to_string(&p).unwrap();
+        assert!(s.contains("\"prdId\":\"PRD-2\""));
+        let round: Post = serde_json::from_str(&s).unwrap();
+        assert_eq!(round.prd_id.as_deref(), Some("PRD-2"));
     }
 }

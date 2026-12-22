@@ -19,58 +19,64 @@ mod term;
 mod tests;
 pub use backend::FakeBackend;
 use seed::*;
-use term::*;
+pub(crate) use term::*;
 
-struct FakeAgent {
-    info: AgentInfo,
-    term: FakeTerm,
+pub(crate) struct FakeAgent {
+    pub(crate) info: AgentInfo,
+    pub(crate) term: FakeTerm,
     /// Tick at which a delivered queue item's turn ends.
-    busy_until: Option<u64>,
+    pub(crate) busy_until: Option<u64>,
 }
 
-struct FakeFloor {
-    name: String,
-    path: PathBuf,
-    prefix: String,
-    agents: Vec<FakeAgent>,
-    messages: Vec<MessageView>,
-    temps: TempSettings,
-    held: Vec<HeldTemp>,
-    finished: Vec<FinishedTemp>,
-    msg_seq: u32,
-    queues: HashMap<String, QueueView>,
-    q_seq: u32,
-    board: BoardData,
-    plan: PlanData,
+pub(crate) struct FakeFloor {
+    pub(crate) name: String,
+    pub(crate) path: PathBuf,
+    pub(crate) prefix: String,
+    pub(crate) agents: Vec<FakeAgent>,
+    pub(crate) messages: Vec<MessageView>,
+    pub(crate) temps: TempSettings,
+    pub(crate) held: Vec<HeldTemp>,
+    pub(crate) finished: Vec<FinishedTemp>,
+    pub(crate) msg_seq: u32,
+    pub(crate) queues: HashMap<String, QueueView>,
+    pub(crate) q_seq: u32,
+    pub(crate) board: BoardData,
+    pub(crate) plan: PlanData,
 }
 
 /// One demo floor. The wrapper `FakeBackend` holds one per tab.
-struct FloorSim {
-    fid: FloorId,
-    floor: Option<FakeFloor>,
-    events: Vec<EngineEvent>,
+pub(crate) struct FloorSim {
+    pub(crate) fid: FloorId,
+    pub(crate) floor: Option<FakeFloor>,
+    pub(crate) events: Vec<EngineEvent>,
     watched: Option<String>,
     tick: u64,
     seed: u64,
-    term_dirty: bool,
+    pub(crate) term_dirty: bool,
     watched_extra: Option<String>,
     mem: crate::fake_mem::DemoMem,
     /// Demo event log, oldest first, and a counter for live rows.
     log: Vec<LogRow>,
     log_seq: u64,
-    guard: GuardData,
+    pub(crate) guard: GuardData,
     chat: Option<crate::fake_chat::DemoChat>,
     chat_confirm: bool,
     /// Demo agent activity logs (milestone 12).
     activity: crate::fake_activity::DemoActivity,
     /// Demo missions, webhooks and secret names (milestone 8).
-    auto: Option<crate::fake_auto::DemoAuto>,
+    pub(crate) auto: Option<crate::fake_auto::DemoAuto>,
     /// Per-target persisted prompt history (M14.2).
     prompt_history: HashMap<String, am_core::prompt_history::PromptHistory>,
     /// M16: non-blocking failed queue toggle mirrored from FakeBackend.
     queue_continue_on_failure: bool,
     /// M24a: in-memory project workflow file simulation.
     pub(crate) workflow: Option<crate::fake_workflow::DemoWorkflow>,
+    /// M25: in-memory PRD store & composer preferences simulation.
+    pub(crate) prd: Option<crate::fake_prd::DemoPrd>,
+    /// M23c: auto-sleep idle window for `lead` (default 30 min, 0 = Off).
+    pub(crate) auto_sleep_minutes: u32,
+    /// M23c: keep background tabs asleep at app start (mirrored from FakeBackend).
+    pub(crate) sleep_background_tabs_on_start: bool,
 }
 
 fn clock(minutes_from_start: u32) -> String {
@@ -119,6 +125,13 @@ pub(crate) fn agent(
         health: Health::Ok,
         session_missing: false,
         cancelling: false,
+        stopping: false,
+        stop_reason: None,
+        sleep_at: None,
+        wake_failed: None,
+        handed_off_to: None,
+        handed_off_at: None,
+        handed_off_from: None,
     }
 }
 
@@ -144,6 +157,9 @@ impl FloorSim {
             prompt_history: seed_prompt_history(),
             queue_continue_on_failure: false,
             workflow: None,
+            prd: None,
+            auto_sleep_minutes: am_core::sleep::DEFAULT_AUTO_SLEEP_MINUTES,
+            sleep_background_tabs_on_start: true,
         }
     }
 
@@ -192,6 +208,13 @@ impl FloorSim {
                     w.summary(&refs)
                 })
                 .unwrap_or_default(),
+            prds: self
+                .prd
+                .as_ref()
+                .map(crate::fake_prd::DemoPrd::summary_list)
+                .unwrap_or_default(),
+            auto_sleep_minutes: self.auto_sleep_minutes,
+            sleep_background_tabs_on_start: self.sleep_background_tabs_on_start,
         })
     }
 
@@ -201,6 +224,15 @@ impl FloorSim {
         }
         if let Some(f) = self.floor.as_ref() {
             self.workflow = Some(crate::fake_workflow::DemoWorkflow::seed(&f.path));
+        }
+    }
+
+    pub(crate) fn init_prd(&mut self) {
+        if self.prd.is_some() {
+            return;
+        }
+        if let Some(f) = self.floor.as_ref() {
+            self.prd = Some(crate::fake_prd::DemoPrd::seed(&f.path));
         }
     }
 
@@ -259,7 +291,7 @@ impl FloorSim {
     }
 
     /// Fill the demo guardrail state from the agents (once).
-    fn init_guard(&mut self) {
+    pub(crate) fn init_guard(&mut self) {
         if self.guard.live {
             return;
         }
@@ -475,13 +507,51 @@ impl FloorSim {
                     }
                 }
             }
-            GuardCmd::BannerAnswer(_) => g.banner = None,
+            GuardCmd::BannerAnswer(idx) => {
+                let is_handoff = g.banner.as_ref().is_some_and(|b| {
+                    idx + 1 == b.options.len()
+                        && b.options
+                            .get(idx)
+                            .is_some_and(|o| o.contains("another model"))
+                });
+                if is_handoff {
+                    self.events.push(EngineEvent::Handoff {
+                        floor: self.fid,
+                        note: crate::handoff::HandoffNote::OpenLeadModal,
+                    });
+                } else {
+                    g.banner = None;
+                }
+            }
+            GuardCmd::LeadLimitFallback(mode) => {
+                g.lead_limit_fallback = mode;
+                g.lead_fallback_status = None;
+            }
         }
     }
 
     /// The guardrail state with the figures that follow the agents refreshed.
-    fn guard_view(&self) -> GuardData {
+    pub(crate) fn guard_view(&self) -> GuardData {
         let mut g = self.guard.clone();
+        if let Some(wf) = self.workflow.as_ref() {
+            for target in [
+                crate::workflow::WorkflowTarget::SavedConfigMd,
+                crate::workflow::WorkflowTarget::AgentsMd,
+                crate::workflow::WorkflowTarget::ClaudeMd,
+                crate::workflow::WorkflowTarget::DotClaudeMd,
+            ] {
+                if let Some(f) = wf.files.get(&target) {
+                    g.lead_backup_models = am_core::handoff::parse_lead_backup_models(&f.text)
+                        .into_iter()
+                        .map(|b| BackupModelSpec {
+                            provider: Provider::from_id(&b.provider),
+                            model: b.model,
+                        })
+                        .collect();
+                    break;
+                }
+            }
+        }
         if let Some(f) = self.floor.as_ref() {
             let mut total = 0;
             for a in &f.agents {
@@ -547,7 +617,7 @@ impl FloorSim {
     }
 
     /// A typed error as the engine would report it (milestone 9).
-    fn fault(&mut self, code: &str, agent: Option<&str>, text: &str) {
+    pub(crate) fn fault(&mut self, code: &str, agent: Option<&str>, text: &str) {
         self.events.push(EngineEvent::Fault {
             floor: self.fid,
             fault: crate::bridge::FaultView {
@@ -560,7 +630,7 @@ impl FloorSim {
         });
     }
 
-    fn emit_floor(&mut self) {
+    pub(crate) fn emit_floor(&mut self) {
         self.init_guard();
         self.init_chat();
         self.init_workflow();
@@ -727,6 +797,7 @@ impl FloorSim {
         );
         research.state = AgentState::Paused;
         research.health = Health::NotLoggedIn;
+        research.stop_reason = Some(StopReason::NotLoggedIn);
 
         let mut agents: Vec<FakeAgent> = [lead, api, ui, qa, rev, temp, research, planner, docs]
             .into_iter()
@@ -836,6 +907,7 @@ impl FloorSim {
             board: seed_board(&prefix),
             plan: seed_plan(),
         });
+        self.init_prd();
         self.emit_floor();
     }
 

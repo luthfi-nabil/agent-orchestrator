@@ -381,3 +381,85 @@ mod tests {
         assert_eq!(parse("```\nx"), vec![Block::Code("x".into())]);
     }
 }
+
+/// PRD image references resolve only to bounded pixels already returned by the engine.
+pub fn prd_image_key<'a>(id: &str, destination: &'a str) -> Option<&'a str> {
+    let key = destination
+        .strip_prefix("assets/")?
+        .strip_prefix(id)?
+        .strip_prefix('/')?;
+    if key.is_empty()
+        || !key
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+        || key.starts_with('.')
+        || key.contains("..")
+    {
+        return None;
+    }
+    Some(key)
+}
+
+pub fn prd_view<'a>(t: &Tokens, src: &str, ui: &'a crate::prd::PrdUi) -> Element<'a, Message> {
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+    let mut result = column![].spacing(SP_2);
+    let mut previous = 0;
+    let mut image = None;
+    for (event, range) in Parser::new(src).into_offset_iter() {
+        match event {
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                result = result.push(view(t, &src[previous..range.start]));
+                image = Some((dest_url.into_string(), String::new()));
+            }
+            Event::Text(text) if image.is_some() => {
+                if let Some((_, alt)) = &mut image {
+                    alt.push_str(&text);
+                }
+            }
+            Event::End(TagEnd::Image) => {
+                if let Some((destination, alt)) = image.take() {
+                    let key = ui
+                        .open_id
+                        .as_deref()
+                        .and_then(|id| prd_image_key(id, &destination));
+                    let handle = key.and_then(|key| ui.extended.thumbnails.get(key));
+                    if let Some(handle) = handle {
+                        result = result
+                            .push(iced::widget::image(handle.clone()).height(Length::Fixed(160.0)));
+                    } else {
+                        result = result.push(label(
+                            format!("[Image unavailable: {alt}]"),
+                            TS_SM,
+                            t.text_muted,
+                        ));
+                    }
+                    previous = range.end;
+                }
+            }
+            _ => {}
+        }
+    }
+    result.push(view(t, &src[previous..])).into()
+}
+
+#[cfg(test)]
+mod prd_image_tests {
+    use super::prd_image_key;
+    #[test]
+    fn prd_images_are_scoped_to_the_active_id_and_single_filename() {
+        assert_eq!(
+            prd_image_key("PRD-2", "assets/PRD-2/abc.png"),
+            Some("abc.png")
+        );
+        for path in [
+            "assets/PRD-1/abc.png",
+            "assets/PRD-2/../a.png",
+            "assets/PRD-2/a%2fb.png",
+            "assets/PRD-2/a:b.png",
+            "https://example.com/a.png",
+            "assets/PRD-2/a\\b.png",
+        ] {
+            assert_eq!(prd_image_key("PRD-2", path), None);
+        }
+    }
+}

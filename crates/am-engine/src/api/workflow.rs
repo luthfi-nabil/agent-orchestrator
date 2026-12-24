@@ -172,7 +172,7 @@ pub enum WorkflowEvent {
     Status(WorkflowStatus),
     DriftPreview(Result<WorkflowDriftPreview, String>),
     Resolved(WorkflowResolved),
-    Review(WorkflowReviewEvent),
+    Review(WorkflowLastReview),
     Opened(WorkflowOpenResult),
     Saved(WorkflowSaveResult),
     SaveConflict(WorkflowConflict),
@@ -260,20 +260,10 @@ pub struct WorkflowReviewReport {
     pub markdown: String,
 }
 
+/// The answer to `WorkflowReviewLast`: the last saved workflow report, or why there is none.
+/// Live runs are `AiJobEvent`s.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum WorkflowReviewPhase {
-    Preparing,
-    Running,
-    Completed,
-    Cancelled,
-    Unavailable,
-    Failed,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct WorkflowReviewEvent {
-    pub run_id: String,
-    pub phase: WorkflowReviewPhase,
-    pub reason: Option<String>,
+pub struct WorkflowLastReview {
     pub report: Option<WorkflowReviewReport>,
+    pub reason: Option<String>,
 }

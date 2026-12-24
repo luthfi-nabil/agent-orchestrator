@@ -73,6 +73,8 @@ pub(crate) struct FloorSim {
     pub(crate) workflow: Option<crate::fake_workflow::DemoWorkflow>,
     /// M25: in-memory PRD store & composer preferences simulation.
     pub(crate) prd: Option<crate::fake_prd::DemoPrd>,
+    /// M27: demo AI jobs.
+    pub(crate) ai_jobs: crate::fake_ai_job::DemoAiJobs,
     /// M23c: auto-sleep idle window for `lead` (default 30 min, 0 = Off).
     pub(crate) auto_sleep_minutes: u32,
     /// M23c: keep background tabs asleep at app start (mirrored from FakeBackend).
@@ -158,6 +160,7 @@ impl FloorSim {
             queue_continue_on_failure: false,
             workflow: None,
             prd: None,
+            ai_jobs: crate::fake_ai_job::DemoAiJobs::seeded(),
             auto_sleep_minutes: am_core::sleep::DEFAULT_AUTO_SLEEP_MINUTES,
             sleep_background_tabs_on_start: true,
         }

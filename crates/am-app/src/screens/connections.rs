@@ -3,7 +3,7 @@
 //! passes one to a command without printing it, and the webhook listener with its port box.
 //! No Slack part: it is not in version 1.
 
-use iced::widget::{column, container, opaque, row, scrollable, stack, text_input};
+use iced::widget::{column, container, opaque, row, scrollable, stack};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message};
@@ -11,6 +11,7 @@ use crate::automations::*;
 use crate::screens::automations::{field, input};
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 fn m(a: AutoMsg) -> Message {
     Message::Auto(a)
@@ -113,14 +114,18 @@ fn listener_panel<'a>(app: &'a App) -> El<'a> {
         Listener::Off => (t.text_faint, "off"),
     };
     let t2 = t;
-    let port_box = text_input("4319", &ui.port_text)
-        .on_input(|s| m(AutoMsg::PortText(s)))
-        .on_submit(m(AutoMsg::PortApply))
-        .font(MONO)
-        .size(TS_MD)
-        .width(Length::Fixed(110.0))
-        .padding(Padding::from([6.0, SP_3]))
-        .style(move |_, s| input_style(&t2, s, ui.port_error.is_some()));
+    let port_box = undo_input(
+        UndoKey::new("connections.port", ""),
+        "4319",
+        &ui.port_text,
+        |s| m(AutoMsg::PortText(s)),
+    )
+    .on_submit(m(AutoMsg::PortApply))
+    .font(MONO)
+    .size(TS_MD)
+    .width(Length::Fixed(110.0))
+    .padding(Padding::from([6.0, SP_3]))
+    .style(move |_, s| input_style(&t2, s, ui.port_error.is_some()));
     let changed = ui.port_text.trim() != conn.port.to_string();
     let mut body = column![
         row![tag(word, color), label(listener_text(&conn.listener), TS_SM, t.text)]
@@ -228,6 +233,7 @@ pub fn secret_dialog<'a>(app: &'a App, f: &'a SecretForm) -> El<'a> {
     } else {
         input(
             &t,
+            app.undo_scope(""),
             &f.name,
             "GITHUB_TOKEN",
             AutoMsg::SecretName,
@@ -236,7 +242,8 @@ pub fn secret_dialog<'a>(app: &'a App, f: &'a SecretForm) -> El<'a> {
     };
     let t2 = t;
     let invalid = f.tried && f.value_error().is_some();
-    let value = text_input("the value", &f.value)
+    // A secret: no undo history, and Ctrl+Z does nothing in it.
+    let value = plain_input("secret value", "the value", &f.value)
         .on_input(|s| m(AutoMsg::SecretValue(s)))
         .on_submit(m(AutoMsg::FSave))
         .secure(true)

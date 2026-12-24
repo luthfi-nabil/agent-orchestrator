@@ -292,6 +292,26 @@ pub fn add_custom_section(
     idx
 }
 
+/// Titles and levels (2 or 3) of the built-in PRD template, for the read-only view (M27).
+pub fn builtin_template_outline() -> Vec<(u8, String)> {
+    let meta = core::PrdMeta {
+        id: "PRD-0".into(),
+        title: String::new(),
+        file: String::new(),
+        status: core::PrdStatus::Draft,
+        owner: String::new(),
+        target_milestone: String::new(),
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+    core::template_prd(&meta, am_core::workflow::LineEnding::Lf)
+        .sections
+        .iter()
+        .filter(|s| s.level >= 2)
+        .map(|s| (s.level, s.title.clone()))
+        .collect()
+}
+
 pub fn find_plan_milestones(plan_md: &str, prd_id: &str) -> Vec<String> {
     core::find_plan_milestones(plan_md, prd_id)
 }
@@ -432,6 +452,11 @@ pub struct PrdUi {
     pub custom_title: String,
     pub custom_as_list: bool,
     pub confirm_back: bool,
+    /// A whole-document change the app made (a loaded rewrite): the document text before and after.
+    /// `App` turns it into one undo step and takes it away.
+    pub pending_doc_step: Option<crate::undo::DocSnap>,
+    /// The text of the loaded rewrite, for the "Undo suggested rewrite" button.
+    pub review_undo: Option<String>,
 }
 
 impl Default for PrdUi {
@@ -469,6 +494,8 @@ impl Default for PrdUi {
             custom_title: String::new(),
             custom_as_list: true,
             confirm_back: false,
+            pending_doc_step: None,
+            review_undo: None,
         }
     }
 }
@@ -566,6 +593,64 @@ impl PrdUi {
             .any(|s| s.level == 2 && s.title.trim().to_ascii_lowercase() == want)
     }
 
+    /// Load a reviewer's rewrite as an unsaved draft: the open PRD keeps its metadata header, every
+    /// other section becomes the proposal's and counts as edited. Nothing is written until Save.
+    pub fn load_rewrite(&mut self, text: &str) -> bool {
+        let Some(doc) = self.doc.as_mut() else {
+            return false;
+        };
+        let Some(header) = doc.sections.first().cloned() else {
+            return false;
+        };
+        let before = crate::undo::DocSnap {
+            doc: doc.clone(),
+            selected: self.selected_sec.clone(),
+        };
+        let mut parsed = WorkflowDoc::from_core(&core::parse(text)).sections;
+        if parsed.first().is_some_and(|s| s.level == 0) {
+            parsed.remove(0);
+        }
+        // The rewrite may repeat the "# PRD-N: Title" line; the header section covers it.
+        parsed.retain(|s| s.level > 0);
+        if parsed.is_empty() {
+            return false;
+        }
+        let mut seq = self.next_sec_seq.max(doc.sections.len() + 1);
+        for s in &mut parsed {
+            s.id = format!("s{seq}");
+            seq += 1;
+            s.dirty = true;
+            s.title_dirty = true;
+            s.raw = String::new();
+        }
+        self.next_sec_seq = seq;
+        let mut sections = vec![header];
+        sections.extend(parsed);
+        let first = sections.get(1).map(|s| s.id.clone());
+        doc.sections = sections;
+        self.structure_dirty = true;
+        self.selected_sec = first;
+        self.sync_desc_editor();
+        self.review_undo = self.doc.as_ref().map(doc_render);
+        self.pending_doc_step = Some(before);
+        true
+    }
+
+    /// Puts a kept document back into the editor: undo or redo of a loaded rewrite.
+    pub(crate) fn restore_doc(&mut self, snap: crate::undo::DocSnap) {
+        self.structure_dirty = doc_render(&snap.doc) != self.raw_text;
+        self.selected_sec = snap.selected;
+        self.doc = Some(snap.doc);
+        self.sync_desc_editor();
+    }
+
+    /// The editor still holds the loaded rewrite as it was loaded.
+    pub fn can_undo_rewrite(&self) -> bool {
+        self.review_undo
+            .as_ref()
+            .is_some_and(|applied| self.doc.as_ref().is_some_and(|d| doc_render(d) == *applied))
+    }
+
     pub fn rendered_preview(&self) -> String {
         let Some(doc) = &self.doc else {
             return String::new();
@@ -617,6 +702,14 @@ impl PrdUi {
 pub enum PrdMsg {
     ManageTemplates,
     TemplateOpen(String),
+    /// Open the built-in template read-only (M27).
+    TemplateOpenBuiltin,
+    TemplateAddSubsection,
+    TemplateMoveUp,
+    TemplateMoveDown,
+    TemplateRemoveConfirm,
+    TemplateRemoveCancel,
+    TemplateCancelDelete,
     TemplateNew,
     TemplateFromPrd,
     TemplateName(String),
@@ -715,11 +808,16 @@ pub enum PrdMsg {
 /// M26a request state scoped to a floor. IDs never reset on navigation.
 #[derive(Default)]
 pub struct ExtendedPrdUi {
+    /// The template Markdown before and after a section edit regenerated it; `App` records it as
+    /// one undo step and takes it away.
+    pub pending_template_regen: Option<(String, String)>,
     pub scratch: BTreeMap<u64, PathBuf>,
     pub thumbnails: BTreeMap<String, iced::widget::image::Handle>,
     pub thumbnail_requests: BTreeMap<u64, String>,
     pub templates: Vec<am_engine::PrdTemplateEntry>,
     pub template_request: u64,
+    /// Counts the templates put into the builder; part of the undo keys of its boxes.
+    pub template_serial: u64,
     pub catalog_request: u64,
     pub manage_templates: bool,
     pub template: Option<am_engine::PrdTemplateLoaded>,
@@ -730,6 +828,12 @@ pub struct ExtendedPrdUi {
     pub template_body: text_editor::Content,
     pub template_preview: Option<am_engine::PrdTemplatePreview>,
     pub template_delete: bool,
+    /// The built-in template is open read-only (M27).
+    pub template_builtin: bool,
+    /// Asking to remove a section that has subsections (M27).
+    pub template_remove_confirm: bool,
+    /// A refused delete (the template changed elsewhere), shown above the page (M27).
+    pub template_delete_error: Option<String>,
     pub create_custom_request: u64,
 
     pub seq: u64,
@@ -778,7 +882,15 @@ impl ExtendedPrdUi {
 
     pub fn template_changed(&mut self) {
         if let Some(doc) = &self.template_doc {
+            let before = self.template_text.text();
             self.template_text = text_editor::Content::with_text(&doc_render(doc));
+            // One undo step for the regenerated Markdown (the first `before` of a batch stays).
+            let after = self.template_text.text();
+            let before = self
+                .pending_template_regen
+                .take()
+                .map_or(before, |(first, _)| first);
+            self.pending_template_regen = Some((before, after));
         }
         self.template_preview = None;
         self.template_request = self.next_request();

@@ -1,48 +1,13 @@
-//! Floor-local AI review lifecycle (M26b B3-B5). Production adapters fail closed.
+//! Workflow review through an AI job (M26b B3-B5, rebuilt for M27 B2, plan-m27.md 1.6).
+//!
+//! The review runs in a temp started by `ai_job.rs` (`AiJobStart`); this file builds the job's input
+//! from the workflow files, checks it against what the UI saw, saves the last report and answers
+//! `WorkflowReviewLast`. The old start/cancel commands, runner and worker thread are gone.
 use crate::api::*;
 use crate::floor::Floor;
 use crate::workflow::{drift, scan_project_paths, sha256_hex};
 use am_core::workflow::MAX_FILE_BYTES;
 use std::io::Read;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    mpsc, Arc,
-};
-use std::time::{Duration, Instant};
-
-// An adapter must own and reap its entire execution boundary before returning.
-// Only a cooperative synthetic adapter exists so far, compiled solely into unit tests.
-type Runner = Box<dyn FnOnce(String, Arc<AtomicBool>) -> Result<Vec<u8>, String> + Send>;
-
-struct Run {
-    id: String,
-    report: WorkflowReviewReport,
-    deadline: Instant,
-    cancel: Arc<AtomicBool>,
-    stop: Option<WorkflowReviewPhase>,
-    result: mpsc::Receiver<Result<Vec<u8>, String>>,
-    worker: std::thread::JoinHandle<()>,
-}
-
-#[derive(Default)]
-pub(crate) struct ReviewState {
-    active: Option<Run>,
-    #[cfg(test)]
-    runner: Option<(Runner, Duration)>,
-}
-
-impl ReviewState {
-    fn take_runner(&mut self) -> Option<(Runner, Duration)> {
-        #[cfg(test)]
-        {
-            self.runner.take()
-        }
-        #[cfg(not(test))]
-        {
-            None
-        }
-    }
-}
 
 fn revisions_match(expected: &[WorkflowRevision], actual: &[WorkflowRevision]) -> bool {
     expected.len() == actual.len()
@@ -53,21 +18,31 @@ fn revisions_match(expected: &[WorkflowRevision], actual: &[WorkflowRevision]) -
         })
 }
 
-fn input(
+type JobInput = (
+    Vec<WorkflowRevision>,
+    String,
+    Vec<(String, Vec<u8>)>,
+    Option<String>,
+);
+
+/// The input of an AI-job review (M27): `input.md` is exactly the text under review (the editor
+/// draft for a draft, the file for a file, the target's text for a drift pair); the other side of
+/// a comparison goes to `context/`.
+fn job_input(
     root: &std::path::Path,
     target: WorkflowReviewTarget,
     draft: Option<WorkflowReviewDraft>,
-) -> Result<(Vec<WorkflowRevision>, String, Option<String>), String> {
+) -> Result<JobInput, String> {
     let scanned = scan_project_paths(root);
     let read = |t| drift::candidate(root, &scanned, t);
     let master = WorkflowTarget::SavedConfigMd;
-    let (revisions, text, draft_hash) = match target {
+    let (revisions, text, context, draft_hash) = match target {
         WorkflowReviewTarget::File(t) => {
             let (revision, text) = read(t)?;
             if revision.hash.is_none() || draft.is_some() {
                 return Err("Invalid file review".into());
             }
-            (vec![revision], text, None)
+            (vec![revision], text, Vec::new(), None)
         }
         WorkflowReviewTarget::Draft => {
             let (revision, base) = read(master)?;
@@ -79,7 +54,12 @@ fn input(
                 return Err("Draft base changed or draft exceeds limit".into());
             }
             let hash = sha256_hex(draft.text.as_bytes());
-            (vec![revision], review_diff(&base, &draft.text)?, Some(hash))
+            (
+                vec![revision],
+                draft.text,
+                vec![("base.md".to_owned(), base.into_bytes())],
+                Some(hash),
+            )
         }
         WorkflowReviewTarget::Drift(t) => {
             if t == master || draft.is_some() {
@@ -90,189 +70,101 @@ fn input(
             if a.hash.is_none() || b.hash.is_none() {
                 return Err("Missing drift source".into());
             }
-            (vec![a, b], review_diff(&old, &new)?, None)
+            (
+                vec![a, b],
+                new,
+                vec![("master.md".to_owned(), old.into_bytes())],
+                None,
+            )
         }
     };
     if text.len() as u64 > MAX_FILE_BYTES {
         return Err("Review input exceeds limit".into());
     }
-    Ok((revisions, text, draft_hash))
+    Ok((revisions, text, context, draft_hash))
 }
 
-fn review_diff(old: &str, new: &str) -> Result<String, String> {
-    // Both sides are bounded; serialize the exact pair without quadratic diff construction.
-    serde_json::to_string(&serde_json::json!({"before": old, "after": new}))
-        .map_err(|_| "Cannot encode review input".into())
-}
-
-impl Floor {
-    fn review_emit(
-        &self,
-        run_id: String,
-        phase: WorkflowReviewPhase,
-        reason: Option<String>,
-        report: Option<WorkflowReviewReport>,
-    ) {
-        self.emit(EngineEvent::Workflow(WorkflowEvent::Review(
-            WorkflowReviewEvent {
-                run_id,
-                phase,
-                reason,
-                report,
-            },
-        )));
+/// The bundle of a workflow review job (plan 1.6, 1.5): input rebuilt and checked by the engine.
+pub(crate) fn job_bundle(
+    floor: &Floor,
+    target: WorkflowReviewTarget,
+    expected: &[WorkflowRevision],
+    draft: Option<WorkflowReviewDraft>,
+) -> Result<crate::ai_job::Bundle, String> {
+    let root = floor.layout.project();
+    let (revisions, input_md, context, draft_hash) = job_input(root, target, draft)?;
+    if !revisions_match(expected, &revisions) {
+        return Err("Invalid or changed review source".into());
     }
+    let reviewed: Vec<WorkflowTarget> = revisions.iter().map(|r| r.target).collect();
+    let watch = [
+        WorkflowTarget::SavedConfigMd,
+        WorkflowTarget::AgentsMd,
+        WorkflowTarget::ClaudeMd,
+        WorkflowTarget::DotClaudeMd,
+    ]
+    .into_iter()
+    .map(|t| crate::ai_job::Watch {
+        // The label keys the hash table: `CLAUDE.md` and `.claude/CLAUDE.md` must not share one.
+        label: if t == WorkflowTarget::DotClaudeMd {
+            t.default_name().to_owned()
+        } else {
+            t.default_name().rsplit('/').next().unwrap_or("").to_owned()
+        },
+        path: root.join(t.default_name()),
+        reviewed: reviewed.contains(&t),
+    })
+    .collect();
+    Ok(crate::ai_job::Bundle {
+        input_md,
+        context,
+        watch,
+        ctx: crate::ai_job::JobCtx::Workflow {
+            target,
+            revisions,
+            draft_hash,
+        },
+    })
+}
 
-    pub(crate) fn workflow_review_start(
-        &mut self,
-        id: String,
-        target: WorkflowReviewTarget,
-        expected: Vec<WorkflowRevision>,
-        draft: Option<WorkflowReviewDraft>,
-        provider: String,
-        model: String,
-    ) {
-        if self.workflow_review.active.is_some() {
-            self.review_emit(
-                id,
-                WorkflowReviewPhase::Failed,
-                Some("A review is already running".into()),
-                None,
-            );
-            return;
-        }
-        let Some((runner, timeout)) = self.workflow_review.take_runner() else {
-            self.review_emit(id, WorkflowReviewPhase::Unavailable, Some("No provider has a verified deny-by-default subscription isolation boundary on this host.".into()), None);
-            return;
-        };
-        self.review_emit(id.clone(), WorkflowReviewPhase::Preparing, None, None);
-        let (revisions, text, draft_hash) = match input(self.layout.project(), target, draft) {
-            Ok((revisions, text, hash)) if revisions_match(&expected, &revisions) => {
-                (revisions, text, hash)
-            }
-            _ => {
-                self.review_emit(
-                    id,
-                    WorkflowReviewPhase::Failed,
-                    Some("Invalid or changed review source".into()),
-                    None,
-                );
-                return;
-            }
-        };
-        let cancel = Arc::new(AtomicBool::new(false));
-        let worker_cancel = cancel.clone();
-        let (sender, result) = mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            // A receiver may disappear during floor shutdown.
-            let _ = sender.send(runner(text, worker_cancel));
-        });
-        self.workflow_review.active = Some(Run {
-            id: id.clone(),
-            report: WorkflowReviewReport {
+/// A valid `out.md` of a workflow review: saves the last report (`workflow-review.json`) and
+/// returns the result. A stale report is shown but not saved as the last good one.
+pub(crate) fn job_finish(
+    floor: &mut Floor,
+    job: &mut crate::ai_job::JobRun,
+    mut result: AiJobResult,
+) -> Result<crate::ai_job::Finish, String> {
+    if let crate::ai_job::JobCtx::Workflow {
+        target,
+        revisions,
+        draft_hash,
+    } = job.ctx.clone()
+    {
+        if result.stale {
+            result.rewrite = result.rewrite.take().filter(|_| false);
+        } else {
+            let report = WorkflowReviewReport {
                 target,
                 expected_hashes: revisions,
                 draft_hash,
-                provider,
-                model,
-                time: String::new(),
-                markdown: String::new(),
-            },
-            deadline: Instant::now() + timeout,
-            cancel,
-            stop: None,
-            result,
-            worker,
-        });
-        self.review_emit(id, WorkflowReviewPhase::Running, None, None);
-    }
-
-    pub(crate) fn workflow_review_cancel(&mut self, id: String) {
-        if let Some(run) = self.workflow_review.active.as_mut().filter(|r| r.id == id) {
-            run.stop = Some(WorkflowReviewPhase::Cancelled);
-            run.cancel.store(true, Ordering::Release);
-        } else if self.workflow_review.active.is_none() {
-            self.review_emit(
-                id,
-                WorkflowReviewPhase::Unavailable,
-                Some("No matching review is running".into()),
-                None,
-            );
-        }
-    }
-
-    pub(crate) fn workflow_review_close(&mut self) {
-        if let Some(run) = self.workflow_review.active.take() {
-            run.cancel.store(true, Ordering::Release);
-            // Closing a floor must reap the worker; the adapter is responsible for bounded termination.
-            let _ = run.worker.join();
-            self.review_emit(run.id, WorkflowReviewPhase::Cancelled, None, None);
-        }
-    }
-
-    pub(crate) fn workflow_review_tick(&mut self) {
-        let Some(run) = self.workflow_review.active.as_mut() else {
-            return;
-        };
-        if Instant::now() >= run.deadline && run.stop.is_none() {
-            run.stop = Some(WorkflowReviewPhase::Failed);
-            run.cancel.store(true, Ordering::Release);
-        }
-        if !run.worker.is_finished() {
-            return;
-        }
-        let mut run = self
-            .workflow_review
-            .active
-            .take()
-            .expect("checked active review");
-        let joined = run.worker.join();
-        if let Some(phase) = run.stop {
-            let reason = (phase == WorkflowReviewPhase::Failed).then(|| "Review timed out".into());
-            self.review_emit(run.id, phase, reason, None);
-            return;
-        }
-        let result = if joined.is_err() {
-            Err("Review worker failed".into())
-        } else {
-            run.result
-                .try_recv()
-                .unwrap_or_else(|_| Err("Review worker disconnected".into()))
-        };
-        let result = result.and_then(|bytes| {
-            if bytes.len() as u64 > MAX_FILE_BYTES {
-                return Err("Review output exceeds limit".into());
-            }
-            let markdown = String::from_utf8(bytes).map_err(|_| "Invalid review UTF-8")?;
-            let root = self.layout.project();
-            let scanned = scan_project_paths(root);
-            for expected in &run.report.expected_hashes {
-                let (actual, _) = drift::candidate(root, &scanned, expected.target)?;
-                if expected.hash != actual.hash {
-                    return Err("Review source changed during execution".into());
-                }
-            }
-            run.report.markdown = markdown;
-            run.report.time = am_core::fsutil::now_iso();
-            drift::safe_metadata(&self.layout.floor())?;
-            let path = self.layout.workflow_review();
+                provider: job.provider.clone(),
+                model: job.model.clone(),
+                time: am_core::fsutil::now_iso(),
+                markdown: result.markdown.clone(),
+            };
+            let path = floor.layout.workflow_review();
+            drift::safe_metadata(&floor.layout.floor())?;
             if path.exists() {
                 drift::safe_metadata(&path)?;
             }
-            am_core::fsutil::atomic_write_json(&path, &run.report)
+            am_core::fsutil::atomic_write_json(&path, &report)
                 .map_err(|_| "Could not persist review report".to_owned())?;
-            Ok(run.report)
-        });
-        match result {
-            Ok(report) => {
-                self.review_emit(run.id, WorkflowReviewPhase::Completed, None, Some(report))
-            }
-            Err(reason) => {
-                self.review_emit(run.id, WorkflowReviewPhase::Failed, Some(reason), None)
-            }
         }
     }
+    Ok(crate::ai_job::Finish::Done(result))
+}
 
+impl Floor {
     pub(crate) fn workflow_review_last(&self) {
         let path = self.layout.workflow_review();
         let result = (|| -> Result<WorkflowReviewReport, String> {
@@ -310,16 +202,7 @@ impl Floor {
             Err(reason) => (None, Some(reason)),
         };
         self.emit(EngineEvent::Workflow(WorkflowEvent::Review(
-            WorkflowReviewEvent {
-                run_id: String::new(),
-                phase: if report.is_some() {
-                    WorkflowReviewPhase::Completed
-                } else {
-                    WorkflowReviewPhase::Unavailable
-                },
-                reason,
-                report,
-            },
+            WorkflowLastReview { report, reason },
         )));
     }
 }
@@ -327,37 +210,52 @@ impl Floor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
+    use crate::api::{EngineCommand, EngineConfig, EngineEvent};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
     struct Fixture {
         floor: Floor,
-        events: Arc<Mutex<Vec<WorkflowReviewEvent>>>,
+        jobs: Arc<Mutex<Vec<AiJobEvent>>>,
+        last: Arc<Mutex<Vec<WorkflowLastReview>>>,
         root: std::path::PathBuf,
     }
 
     impl Fixture {
         fn new() -> Self {
+            Self::with_timeout(Duration::from_secs(60))
+        }
+
+        fn with_timeout(timeout: Duration) -> Self {
             let root = std::env::temp_dir().join(format!("am-review-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(root.join(".agentmonitor")).unwrap();
             std::fs::write(root.join(".agentmonitor/savedconfig.md"), "# Rules\n").unwrap();
-            Self::open(root)
+            // the reviews run on a provider this floor has set up (the engine refuses others)
+            std::fs::write(
+                root.join(".agentmonitor/settings.json"),
+                r#"{"providerCommands":{"synthetic":"synthetic"}}"#,
+            )
+            .unwrap();
+            Self::open(root, timeout)
         }
 
-        fn open(root: std::path::PathBuf) -> Self {
-            let events = Arc::new(Mutex::new(Vec::new()));
-            let sink = events.clone();
+        fn open(root: std::path::PathBuf, timeout: Duration) -> Self {
+            let jobs = Arc::new(Mutex::new(Vec::new()));
+            let last = Arc::new(Mutex::new(Vec::new()));
+            let (j, l) = (jobs.clone(), last.clone());
             let floor = Floor::open(
                 "review-fixture".into(),
                 root.clone(),
                 EngineConfig {
                     start_sessions: false,
                     app_json: Some(root.join("app.json")),
+                    ai_review_timeout: timeout,
                     ..Default::default()
                 },
-                Arc::new(move |event| {
-                    if let EngineEvent::Workflow(WorkflowEvent::Review(review)) = event.event {
-                        sink.lock().unwrap().push(review);
-                    }
+                Arc::new(move |event| match event.event {
+                    EngineEvent::AiJob(a) => j.lock().unwrap().push(*a),
+                    EngineEvent::Workflow(WorkflowEvent::Review(r)) => l.lock().unwrap().push(r),
+                    _ => {}
                 }),
                 Arc::default(),
                 Arc::default(),
@@ -366,45 +264,87 @@ mod tests {
             .unwrap();
             Self {
                 floor,
-                events,
+                jobs,
+                last,
                 root,
             }
         }
 
-        fn start(&mut self, id: &str) {
-            let target = WorkflowTarget::SavedConfigMd;
-            let (revision, _) =
-                drift::candidate(&self.root, &scan_project_paths(&self.root), target).unwrap();
-            self.floor.handle(EngineCommand::WorkflowReviewStart {
-                request: id.into(),
-                target: WorkflowReviewTarget::File(target),
-                expected_hashes: vec![revision],
-                draft: None,
-                provider: "synthetic".into(),
-                model: "fixture".into(),
-            });
+        fn revision(&self, target: WorkflowTarget) -> WorkflowRevision {
+            drift::candidate(&self.root, &scan_project_paths(&self.root), target)
+                .unwrap()
+                .0
         }
 
-        fn result(&mut self, id: &str) -> WorkflowReviewEvent {
-            let deadline = Instant::now() + Duration::from_secs(5);
+        fn start(&mut self, id: &str) {
+            let target = WorkflowTarget::SavedConfigMd;
+            self.floor
+                .handle(EngineCommand::AiJobStart(Box::new(AiJobRequest {
+                    job: id.into(),
+                    kind: AiJobKind::WorkflowReview,
+                    provider: "synthetic".into(),
+                    model: "fixture".into(),
+                    input: AiJobInput::Workflow {
+                        target: WorkflowReviewTarget::File(target),
+                        expected: vec![self.revision(target)],
+                        draft: None,
+                    },
+                })));
+        }
+
+        fn events(&self, id: &str) -> Vec<AiJobEvent> {
+            self.jobs
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|e| e.job == id)
+                .cloned()
+                .collect()
+        }
+
+        /// Ticks the floor until the job reaches a final phase.
+        fn result(&mut self, id: &str) -> AiJobEvent {
+            let deadline = Instant::now() + Duration::from_secs(10);
             loop {
-                self.floor.workflow_review_tick();
-                if let Some(event) = self.events.lock().unwrap().iter().rev().find(|e| {
-                    e.run_id == id
-                        && !matches!(
-                            e.phase,
-                            WorkflowReviewPhase::Preparing | WorkflowReviewPhase::Running
-                        )
-                }) {
-                    return event.clone();
+                self.floor.tick();
+                if let Some(e) = self.events(id).into_iter().find(|e| e.phase.is_final()) {
+                    return e;
                 }
                 assert!(Instant::now() < deadline, "review did not finish");
-                std::thread::sleep(Duration::from_millis(2));
+                std::thread::sleep(Duration::from_millis(5));
             }
         }
 
-        fn set_runner(&mut self, runner: Runner, timeout: Duration) {
-            self.floor.workflow_review.runner = Some((runner, timeout));
+        fn temp_of(&mut self, id: &str) -> String {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                self.floor.tick();
+                if let Some(t) = self.events(id).into_iter().find_map(|e| e.temp) {
+                    return t;
+                }
+                assert!(Instant::now() < deadline, "no temp for {id}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        /// The fake temp writes `out` (when given) and reports done.
+        fn temp_reports(&mut self, id: &str, out: Option<&[u8]>) {
+            let temp = self.temp_of(id);
+            if let Some(out) = out {
+                std::fs::write(self.floor.layout.ai_job(id).join("out.md"), out).unwrap();
+            }
+            let outbox = self.floor.layout.agent(&temp).outbox();
+            std::fs::create_dir_all(&outbox).unwrap();
+            std::fs::write(
+                outbox.join("done.json"),
+                r#"{"to":"user","act":"done","subject":"ready","body":"ok"}"#,
+            )
+            .unwrap();
+        }
+
+        fn last_report(&mut self) -> WorkflowLastReview {
+            self.floor.handle(EngineCommand::WorkflowReviewLast);
+            self.last.lock().unwrap().last().unwrap().clone()
         }
     }
 
@@ -415,172 +355,159 @@ mod tests {
         }
     }
 
-    fn wait_for_cancel(_: String, cancel: Arc<AtomicBool>) -> Result<Vec<u8>, String> {
-        while !cancel.load(Ordering::Acquire) {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        Ok(b"late result".to_vec())
-    }
-
     #[test]
     fn command_lifecycle_retains_last_success_on_failures() {
         let mut f = Fixture::new();
-        f.start("unavailable");
-        assert_eq!(
-            f.result("unavailable").phase,
-            WorkflowReviewPhase::Unavailable
-        );
-        f.set_runner(
-            Box::new(|text, _| {
-                assert_eq!(text, "# Rules\n");
-                Ok(b"# Review".to_vec())
-            }),
-            Duration::from_secs(5),
-        );
+        let none = f.last_report();
+        assert!(none.report.is_none() && none.reason.is_some());
         f.start("success");
-        let success = f.result("success");
-        assert_eq!(success.phase, WorkflowReviewPhase::Completed);
+        assert_eq!(
+            std::fs::read_to_string(f.floor.layout.ai_job("success").join("input.md")).unwrap(),
+            "# Rules\n"
+        );
+        f.temp_reports("success", Some(b"# Review"));
+        assert_eq!(f.result("success").phase, AiJobPhase::Completed);
         let path = f.floor.layout.workflow_review();
         let original = std::fs::read(&path).unwrap();
-        for (id, result) in [
-            ("oversized", Ok(vec![b'x'; MAX_FILE_BYTES as usize + 1])),
-            ("invalid", Ok(vec![255])),
-            ("error", Err("synthetic failure".into())),
+        let oversized = vec![b'x'; MAX_FILE_BYTES as usize + 1];
+        for (id, out) in [
+            ("oversized", Some(oversized.as_slice())),
+            ("invalid", Some([255u8].as_slice())),
+            ("blank", Some(b"  \n".as_slice())),
+            ("missing", None),
         ] {
-            f.set_runner(Box::new(move |_, _| result), Duration::from_secs(5));
             f.start(id);
-            assert_eq!(f.result(id).phase, WorkflowReviewPhase::Failed);
+            f.temp_reports(id, out);
+            assert_eq!(f.result(id).phase, AiJobPhase::Failed, "{id}");
             assert_eq!(std::fs::read(&path).unwrap(), original);
         }
-        f.floor.handle(EngineCommand::WorkflowReviewLast);
-        assert_eq!(f.result("").report, success.report);
+        let success = f.last_report();
+        assert!(success.reason.is_none());
+        assert_eq!(success.report.as_ref().unwrap().markdown, "# Review");
         f.floor.close();
-        let mut reopened = Fixture::open(f.root.clone());
-        reopened.floor.handle(EngineCommand::WorkflowReviewLast);
-        assert_eq!(reopened.result("").report, success.report);
+        let mut reopened = Fixture::open(f.root.clone(), Duration::from_secs(60));
+        assert_eq!(reopened.last_report().report, success.report);
     }
 
     #[test]
     fn busy_cancel_timeout_and_independent_floors() {
         let mut a = Fixture::new();
         let mut b = Fixture::new();
-        a.set_runner(Box::new(wait_for_cancel), Duration::from_secs(5));
         a.start("cancel");
         a.start("busy");
-        assert_eq!(a.result("busy").phase, WorkflowReviewPhase::Failed);
-        b.set_runner(
-            Box::new(|_, _| Ok(b"second floor".to_vec())),
-            Duration::from_secs(5),
+        let busy = a.result("busy");
+        assert_eq!(busy.phase, AiJobPhase::Refused);
+        assert_eq!(
+            busy.reason.as_deref(),
+            Some("A workflow review is already running.")
         );
         b.start("second");
-        assert_eq!(b.result("second").phase, WorkflowReviewPhase::Completed);
-        a.floor.handle(EngineCommand::WorkflowReviewCancel {
-            run_id: "cancel".into(),
+        b.temp_reports("second", Some(b"second floor"));
+        assert_eq!(b.result("second").phase, AiJobPhase::Completed);
+        a.floor.handle(EngineCommand::AiJobCancel {
+            job: "cancel".into(),
         });
-        assert_eq!(a.result("cancel").phase, WorkflowReviewPhase::Cancelled);
-        a.set_runner(Box::new(wait_for_cancel), Duration::from_millis(5));
-        a.start("timeout");
-        assert_eq!(
-            a.result("timeout").reason.as_deref(),
-            Some("Review timed out")
-        );
+        assert_eq!(a.result("cancel").phase, AiJobPhase::Cancelled);
         assert!(!a.floor.layout.workflow_review().exists());
+        let mut t = Fixture::with_timeout(Duration::from_millis(30));
+        t.start("timeout");
+        let r = t.result("timeout");
+        assert_eq!(r.phase, AiJobPhase::Failed);
+        assert!(r.reason.unwrap().starts_with("Timed out after"));
+        assert!(!t.floor.layout.workflow_review().exists());
     }
 
     #[test]
-    fn stale_source_survives_and_does_not_replace_report() {
+    fn stale_source_is_marked_stale_and_does_not_replace_the_report() {
         let mut f = Fixture::new();
-        f.set_runner(
-            Box::new(|_, _| Ok(b"previous success".to_vec())),
-            Duration::from_secs(5),
-        );
         f.start("previous");
-        assert_eq!(f.result("previous").phase, WorkflowReviewPhase::Completed);
+        f.temp_reports("previous", Some(b"previous success"));
+        assert_eq!(f.result("previous").phase, AiJobPhase::Completed);
         let report_path = f.floor.layout.workflow_review();
         let previous = std::fs::read(&report_path).unwrap();
-        let (release, wait) = mpsc::channel();
-        f.set_runner(
-            Box::new(move |_, _| {
-                wait.recv_timeout(Duration::from_secs(1)).unwrap();
-                Ok(b"stale".to_vec())
-            }),
-            Duration::from_secs(5),
-        );
         f.start("stale");
+        let temp = f.temp_of("stale");
         let path = f.floor.layout.saved_config_md();
         std::fs::write(&path, "concurrent work").unwrap();
-        release.send(()).unwrap();
-        assert_eq!(f.result("stale").phase, WorkflowReviewPhase::Failed);
+        f.temp_reports("stale", Some(b"stale"));
+        let e = f.result("stale");
+        assert_eq!(e.phase, AiJobPhase::Completed);
+        assert!(e.result.clone().unwrap().stale);
+        assert!(
+            e.warnings.iter().any(|w| w.contains("savedconfig.md")),
+            "{e:?}"
+        );
         assert_eq!(std::fs::read_to_string(path).unwrap(), "concurrent work");
         assert_eq!(std::fs::read(report_path).unwrap(), previous);
+        assert!(!temp.is_empty());
     }
 
     #[test]
-    fn closing_floor_reaps_worker_and_discards_late_output() {
+    fn closing_the_floor_interrupts_the_job_and_keeps_no_report() {
         let mut f = Fixture::new();
-        f.set_runner(Box::new(wait_for_cancel), Duration::from_secs(5));
         f.start("closing");
         f.floor.close();
-        assert_eq!(f.result("closing").phase, WorkflowReviewPhase::Cancelled);
-        assert!(f.floor.workflow_review.active.is_none());
+        let job = am_core::fsutil::read_json::<am_core::ai_job::JobFile>(
+            &f.floor.layout.ai_job("closing").join("job.json"),
+        )
+        .unwrap();
+        assert_eq!(job.phase, AiJobPhase::Interrupted);
         assert!(!f.floor.layout.workflow_review().exists());
     }
 
     #[test]
     fn draft_input_checks_base_and_preserves_exact_text() {
         let mut f = Fixture::new();
-        let (revision, _) = drift::candidate(
-            &f.root,
-            &scan_project_paths(&f.root),
-            WorkflowTarget::SavedConfigMd,
-        )
-        .unwrap();
+        let revision = f.revision(WorkflowTarget::SavedConfigMd);
         let base = "# Rules\n";
         let draft = "# Updated\r\nnew rule\n";
-        f.set_runner(
-            Box::new(move |text, _| {
-                assert_eq!(
-                    serde_json::from_str::<serde_json::Value>(&text).unwrap(),
-                    serde_json::json!({"before": base, "after": draft})
-                );
-                Ok(b"draft review".to_vec())
-            }),
-            Duration::from_secs(5),
+        f.floor
+            .handle(EngineCommand::AiJobStart(Box::new(AiJobRequest {
+                job: "draft".into(),
+                kind: AiJobKind::WorkflowReview,
+                provider: "synthetic".into(),
+                model: "fixture".into(),
+                input: AiJobInput::Workflow {
+                    target: WorkflowReviewTarget::Draft,
+                    expected: vec![revision.clone()],
+                    draft: Some(WorkflowReviewDraft {
+                        base: base.into(),
+                        text: draft.into(),
+                    }),
+                },
+            })));
+        let dir = f.floor.layout.ai_job("draft");
+        assert_eq!(
+            std::fs::read(dir.join("input.md")).unwrap(),
+            draft.as_bytes()
         );
-        f.floor.handle(EngineCommand::WorkflowReviewStart {
-            request: "draft".into(),
-            target: WorkflowReviewTarget::Draft,
-            expected_hashes: vec![revision.clone()],
-            draft: Some(WorkflowReviewDraft {
-                base: base.into(),
-                text: draft.into(),
-            }),
-            provider: "synthetic".into(),
-            model: "fixture".into(),
-        });
-        let report = f.result("draft").report.unwrap();
+        f.temp_reports("draft", Some(b"draft review"));
+        assert_eq!(f.result("draft").phase, AiJobPhase::Completed);
+        let report = f.last_report().report.unwrap();
         assert_eq!(report.draft_hash, Some(sha256_hex(draft.as_bytes())));
         assert_eq!(
             std::fs::read_to_string(f.floor.layout.saved_config_md()).unwrap(),
             base
         );
-        f.set_runner(
-            Box::new(|_, _| panic!("changed base must not launch")),
-            Duration::from_secs(5),
-        );
-        f.floor.handle(EngineCommand::WorkflowReviewStart {
-            request: "changed".into(),
-            target: WorkflowReviewTarget::Draft,
-            expected_hashes: vec![revision],
-            draft: Some(WorkflowReviewDraft {
-                base: "changed".into(),
-                text: draft.into(),
-            }),
-            provider: "synthetic".into(),
-            model: "fixture".into(),
-        });
-        assert_eq!(f.result("changed").phase, WorkflowReviewPhase::Failed);
-        assert!(f.floor.workflow_review.active.is_none());
+        f.floor
+            .handle(EngineCommand::AiJobStart(Box::new(AiJobRequest {
+                job: "changed".into(),
+                kind: AiJobKind::WorkflowReview,
+                provider: "synthetic".into(),
+                model: "fixture".into(),
+                input: AiJobInput::Workflow {
+                    target: WorkflowReviewTarget::Draft,
+                    expected: vec![revision],
+                    draft: Some(WorkflowReviewDraft {
+                        base: "changed".into(),
+                        text: draft.into(),
+                    }),
+                },
+            })));
+        let r = f.result("changed");
+        assert_eq!(r.phase, AiJobPhase::Refused);
+        assert!(f.floor.ai_jobs.jobs.is_empty());
+        assert!(!f.floor.layout.ai_job("changed").exists());
     }
 }
 

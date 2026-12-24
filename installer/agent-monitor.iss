@@ -13,7 +13,7 @@
 ; Silent downgrade is refused unless /ALLOWDOWNGRADE is passed.
 
 #ifndef AppVersion
-  #define AppVersion "0.2.1"
+  #define AppVersion "0.2.2"
 #endif
 
 #ifndef StageDir
@@ -401,6 +401,11 @@ begin
   if not OwnedInstall(InstalledDir) then
   begin
     Log('Update check: missing or unowned registered installation: exit');
+    if not WizardSilent then
+      SuppressibleMsgBox('{#AppName} setup cannot update the installation registered at ' +
+        InstalledDir + ': the folder is missing or was not installed by this setup. ' +
+        'Uninstall it from Settings -> Apps, or delete the registry entry, then run setup again.',
+        mbError, MB_OK, IDOK);
     Result := False;
     Exit;
   end;
@@ -408,6 +413,10 @@ begin
     not SamePath(ExpandConstant('{param:DIR|}'), InstalledDir) then
   begin
     Log('Update check: mismatched /DIR: exit');
+    if not WizardSilent then
+      SuppressibleMsgBox('{#AppName} is already installed in ' + InstalledDir +
+        '. Run setup without /DIR, or uninstall first to change the folder.',
+        mbError, MB_OK, IDOK);
     Result := False;
     Exit;
   end;

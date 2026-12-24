@@ -47,7 +47,7 @@ impl App {
             }
             Message::MemCapEdit(v) => {
                 if let Some(Modal::MemCap(c)) = &mut self.modal {
-                    *c = v.chars().filter(char::is_ascii_digit).take(5).collect();
+                    *c = screens::memory::normalize_cap(v);
                 }
             }
             Message::MemCapSave => {

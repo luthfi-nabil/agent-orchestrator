@@ -4,15 +4,14 @@
 //! Boundary (M24a.2f): imports ONLY `crate::app`, `crate::workflow`, `crate::model`,
 //! `crate::theme`, `crate::ui`, and `crate::screens::md` — never `am_core` or `am_engine`.
 
-use iced::widget::{
-    button, column, container, row, scrollable, text_editor, text_input, tooltip, Space,
-};
+use iced::widget::{button, column, container, row, scrollable, tooltip, Space};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 use crate::app::{App, Message};
 use crate::screens::md;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 use crate::workflow::{
     can_convert_to_list, can_move_section_down, can_move_section_up, compute_post_save_reach,
     count_doc_placeholders, count_section_placeholders, doc_diff_hunks, doc_has_placeholder,
@@ -126,6 +125,18 @@ fn tick_row<'a>(
         .into()
 }
 
+/// The review job the toolbar strip shows after Close: the one this editor started, if it is
+/// known to the floor. The strip itself is drawn only while it has not finished.
+pub(crate) fn toolbar_job<'a>(
+    app: &'a App,
+    ui: &'a crate::workflow::WorkflowUi,
+) -> Option<&'a crate::ai_job::AiJobEvent> {
+    ui.review_run
+        .as_deref()
+        .zip(app.active_floor_id())
+        .and_then(|(id, f)| app.ai_ui.get(&f)?.jobs.get(id))
+}
+
 pub fn view(app: &App) -> Element<'_, Message> {
     let t = app.t;
     let Some(ui) = app.workflow_ui_active() else {
@@ -146,51 +157,76 @@ pub fn view(app: &App) -> Element<'_, Message> {
         top_bar(app, ui)
     };
     let mut page = column![top, hline(&t)].height(Length::Fill);
-
-    page = page.push(
-        row![
-            btn_sm(
-                &t,
-                "Review with AI",
-                Btn::Default,
-                Some(Message::Workflow(WorkflowMsg::OpenReview))
-            ),
-            label(
-                if ui.is_dirty() && ui.target == Some(WorkflowTarget::SavedConfigMd) {
-                    "Unsaved master changes are ready for review"
-                } else if ui.status.master_changed {
-                    "Saved master changed - review recommended"
-                } else {
-                    "Review workflow rules"
-                },
-                TS_XS,
-                t.text_muted
-            ),
-        ]
-        .spacing(SP_2)
-        .padding(SP_2),
-    );
     if ui.review_open {
-        return container(page.push(review_panel(app, ui)))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into();
+        return container(
+            page.push(
+                container(review_panel(app, ui))
+                    .padding(SP_4)
+                    .height(Length::Fill),
+            ),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into();
     }
+    let job = toolbar_job(app, ui);
+    let mut review_row = row![
+        btn_sm(
+            &t,
+            "Review with AI",
+            Btn::Default,
+            Some(Message::Workflow(WorkflowMsg::OpenReview))
+        ),
+        label(
+            if ui.is_dirty() && ui.target == Some(WorkflowTarget::SavedConfigMd) {
+                "Unsaved master changes are ready for review"
+            } else if ui.status.master_changed {
+                "Saved master changed - review recommended"
+            } else {
+                "Review workflow rules"
+            },
+            TS_XS,
+            t.text_muted
+        ),
+    ]
+    .spacing(SP_2)
+    .align_y(Alignment::Center);
+    // The job keeps running after Close: its strip stays in the toolbar (plan 1.10).
+    if let Some(j) = job.filter(|j| !j.phase.is_final()) {
+        review_row = review_row.push(crate::screens::ai_job::strip(
+            app,
+            j,
+            crate::screens::ai_job::StripActions {
+                compact: true,
+                ..Default::default()
+            },
+        ));
+        review_row = review_row.push(btn_sm(
+            &t,
+            "Show review",
+            Btn::Default,
+            Some(Message::Workflow(WorkflowMsg::OpenReview)),
+        ));
+    }
+    page = page.push(container(review_row).padding(SP_2));
     if ui.drift_preview.is_some() || ui.drift_pending.is_some() || ui.drift_resolving {
         return container(page.push(scrollable(drift_panel(&t, ui)).height(Length::Fill)))
             .width(Length::Fill)
             .height(Length::Fill)
             .into();
     }
+    // Everything that can come and go sits in one slot, so the editor below keeps its focus and
+    // scroll offset.
+    let mut above = column![];
     if !ui.status.drift.is_empty()
         || ui.drift_preview.is_some()
         || ui.drift_result.is_some()
         || ui.drift_error.is_some()
     {
-        page = page.push(drift_panel(&t, ui));
+        above = above.push(drift_panel(&t, ui));
     }
     if ui.can_undo_rewrite() {
-        page = page.push(btn_sm(
+        above = above.push(btn_sm(
             &t,
             "Undo suggested rewrite",
             Btn::Default,
@@ -198,11 +234,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ));
     }
     if let Some(conflict) = &ui.conflict {
-        page = page.push(conflict_banner(&t, conflict));
+        above = above.push(conflict_banner(&t, conflict));
     }
     if let Some(err) = &ui.save_error {
-        page = page.push(save_error_banner(&t, err));
+        above = above.push(save_error_banner(&t, err));
     }
+    page = page.push(above);
 
     let body: Element<'_, Message> = match &ui.stage {
         WorkflowStage::Idle => container(label("Checking workflow files…", TS_MD, t.text_faint))
@@ -220,12 +257,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 if let Some(conflict) = &ui.conflict {
                     compare_view(&t, ui, conflict)
                 } else {
-                    editor_body(&t, ui)
+                    editor_body(&t, &app.undo_scope(""), ui)
                 }
             } else if ui.mode == EditorMode::Preview {
                 preview_pane(&t, ui)
             } else {
-                editor_body(&t, ui)
+                editor_body(&t, &app.undo_scope(""), ui)
             }
         }
     };
@@ -768,7 +805,7 @@ fn refused_view<'a>(
     container(card).center(Length::Fill).padding(SP_6).into()
 }
 
-fn editor_body<'a>(t: &Tokens, ui: &'a WorkflowUi) -> Element<'a, Message> {
+fn editor_body<'a>(t: &Tokens, sc: &str, ui: &'a WorkflowUi) -> Element<'a, Message> {
     let t = *t;
     let Some(doc) = &ui.doc else {
         return container(label("No document loaded.", TS_SM, t.text_faint))
@@ -781,7 +818,7 @@ fn editor_body<'a>(t: &Tokens, ui: &'a WorkflowUi) -> Element<'a, Message> {
             .width(Length::Fixed(1.0))
             .height(Length::Fill)
             .style(move |_| fill(t.border)),
-        section_editor(&t, ui, doc),
+        section_editor(&t, sc, ui, doc),
     ]
     .height(Length::Fill)
     .into()
@@ -980,6 +1017,7 @@ fn section_nav<'a>(
 
 fn section_editor<'a>(
     t: &Tokens,
+    sc: &str,
     ui: &'a WorkflowUi,
     doc: &'a crate::workflow::WorkflowDoc,
 ) -> Element<'a, Message> {
@@ -1021,11 +1059,15 @@ fn section_editor<'a>(
         title_col = title_col
             .push(label("Sub-section title (### ...)", TS_XS, t.text_muted))
             .push(
-                text_input("e.g. Model reference", &sec.title)
-                    .on_input(|s| Message::Workflow(WorkflowMsg::SectionTitle(s)))
-                    .size(TS_MD)
-                    .padding(Padding::from([6.0, SP_3]))
-                    .style(move |_, s| input_style(&t, s, false)),
+                undo_input(
+                    UndoKey::new("workflow.subsection_title", format!("{sc}{}", sec.id)),
+                    "e.g. Model reference",
+                    &sec.title,
+                    |s| Message::Workflow(WorkflowMsg::SectionTitle(s)),
+                )
+                .size(TS_MD)
+                .padding(Padding::from([6.0, SP_3]))
+                .style(move |_, s| input_style(&t, s, false)),
             );
         body = body.push(
             row![title_col, meta_chip(&t, "### Description", None)]
@@ -1111,11 +1153,15 @@ fn section_editor<'a>(
                 TS_XS,
                 t.text_muted
             ),
-            text_input("e.g. Rules, Agents, Work queue", &sec.title)
-                .on_input(|s| Message::Workflow(WorkflowMsg::SectionTitle(s)))
-                .size(TS_MD)
-                .padding(Padding::from([6.0, SP_3]))
-                .style(move |_, s| input_style(&t, s, false)),
+            undo_input(
+                UndoKey::new("workflow.section_title", format!("{sc}{}", sec.id)),
+                "e.g. Rules, Agents, Work queue",
+                &sec.title,
+                |s| Message::Workflow(WorkflowMsg::SectionTitle(s)),
+            )
+            .size(TS_MD)
+            .padding(Padding::from([6.0, SP_3]))
+            .style(move |_, s| input_style(&t, s, false)),
         ]
         .spacing(4)
         .width(Length::Fill),]
@@ -1230,12 +1276,16 @@ fn section_editor<'a>(
                         container(mono(active_style.marker(idx), TS_SM, t.text_faint))
                             .width(Length::Fixed(26.0))
                             .align_x(iced::alignment::Horizontal::Right),
-                        text_input("Type an item…", item)
-                            .on_input(move |s| Message::Workflow(WorkflowMsg::ListItemEdit(idx, s)))
-                            .size(TS_SM)
-                            .padding(Padding::from([5.0, SP_3]))
-                            .width(Length::Fill)
-                            .style(move |_, s| input_style(&t, s, item_has_ph)),
+                        undo_input(
+                            UndoKey::new("workflow.list_item", format!("{sc}{}/{idx}", sec.id)),
+                            "Type an item…",
+                            item,
+                            move |s| Message::Workflow(WorkflowMsg::ListItemEdit(idx, s)),
+                        )
+                        .size(TS_SM)
+                        .padding(Padding::from([5.0, SP_3]))
+                        .width(Length::Fill)
+                        .style(move |_, s| input_style(&t, s, item_has_ph)),
                         btn_sm(
                             &t,
                             "↑",
@@ -1279,9 +1329,12 @@ fn section_editor<'a>(
                         mono("Cascadia Mono", TS_XS, t.text_faint),
                     ]
                     .align_y(Alignment::Center),
-                    text_editor(&ui.desc_editor)
+                    undo_editor(
+                        UndoKey::new("workflow.desc", format!("{sc}{}", sec.id)),
+                        &ui.desc_editor,
+                        |a| Message::Workflow(WorkflowMsg::DescAction(a)),
+                    )
                         .placeholder("Write Markdown text, nested lists, tables, or code blocks…")
-                        .on_action(|a| Message::Workflow(WorkflowMsg::DescAction(a)))
                         .font(MONO)
                         .size(TS_SM)
                         .height(Length::Fixed(280.0))
@@ -1914,7 +1967,7 @@ fn drift_panel<'a>(t: &Tokens, ui: &'a WorkflowUi) -> Element<'a, Message> {
         .into()
 }
 
-fn side_by_side<'a>(t: &Tokens, hunks: &[DiffHunk]) -> Element<'a, Message> {
+pub(crate) fn side_by_side<'a>(t: &Tokens, hunks: &[DiffHunk]) -> Element<'a, Message> {
     let mut rows = column![].spacing(1);
     for hunk in hunks {
         rows = rows.push(mono(hunk.header.clone(), TS_XS, t.accent));
@@ -1958,7 +2011,7 @@ fn side_by_side<'a>(t: &Tokens, hunks: &[DiffHunk]) -> Element<'a, Message> {
 }
 
 /// Review output is untrusted. Reuse Markdown parsing while drawing only inert text.
-fn inert_review_report<'a>(t: &Tokens, markdown: &str) -> Element<'a, Message> {
+pub(crate) fn inert_review_report<'a>(t: &Tokens, markdown: &str) -> Element<'a, Message> {
     use crate::screens::md::Block;
     let plain = |runs: Vec<crate::screens::md::Inline>| -> String {
         runs.into_iter().map(|run| run.text).collect()
@@ -1980,15 +2033,57 @@ fn inert_review_report<'a>(t: &Tokens, markdown: &str) -> Element<'a, Message> {
 }
 fn review_panel<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
     let t = app.t;
+    let head = container(
+        row![
+            bold("Review with AI", TS_MD, t.text),
+            grow(),
+            btn_sm(
+                &t,
+                "Close",
+                Btn::Default,
+                Some(Message::Workflow(WorkflowMsg::CloseReview))
+            ),
+        ]
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([SP_3, SP_4]));
+    let body = iced::widget::responsive(move |size| {
+        let left = review_left(app, ui);
+        let right = review_right(app, ui);
+        if size.width >= 820.0 {
+            scrollable(
+                row![
+                    container(left).width(Length::FillPortion(1)),
+                    container(right).width(Length::FillPortion(1)),
+                ]
+                .spacing(SP_5)
+                .padding(SP_4),
+            )
+            .height(Length::Fill)
+            .into()
+        } else {
+            scrollable(column![left, right].spacing(SP_4).padding(SP_4))
+                .height(Length::Fill)
+                .into()
+        }
+    });
+    let t2 = t;
+    container(column![head, hline(&t), body])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| boxed(t2.bg_surface, t2.border, R_LG))
+        .into()
+}
+
+fn step_title<'a>(t: &Tokens, s: &'a str) -> Element<'a, Message> {
+    label(s, TS_XS, t.text_muted).into()
+}
+
+/// Column 1: what to review, and the exact input.
+fn review_left<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
+    let t = app.t;
     use crate::workflow::WorkflowReviewTarget as Target;
-    let available = app.backend.workflow_review_available();
-    let mut panel = column![bold("Review with AI", TS_MD, t.text),
-        label("Selected workflow text may be sent through the selected subscription CLI. Isolation must be verified before launch.", TS_SM, t.text_muted),
-        label(ui.target.map(WorkflowTarget::default_name).unwrap_or("Open a workflow file first"), TS_SM, t.text),
-    ].spacing(SP_2).padding(SP_3);
-    if !available {
-        panel = panel.push(bold("Review unavailable: no provider has verified deny-by-default subscription isolation on this host.", TS_SM, t.warn));
-    }
+    let mut panel = column![step_title(&t, "1 · WHAT TO REVIEW"),].spacing(SP_2);
     let mut targets = row![].spacing(SP_2);
     for file in &ui.status.files {
         if file.target == WorkflowTarget::GeminiMd {
@@ -2038,7 +2133,11 @@ fn review_panel<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
         ));
     }
     panel = panel.push(targets.wrap());
-    panel = panel.push(label("Local input preview", TS_SM, t.text_muted));
+    panel = panel.push(label(
+        "Exact input the AI agent gets (input.md)",
+        TS_SM,
+        t.text_muted,
+    ));
     if ui.review_target == Some(Target::File(WorkflowTarget::SavedConfigMd.to_core())) {
         if let (Some(base), Some(file)) = (&ui.previous_master_text, &ui.review_file) {
             panel = panel.push(label(
@@ -2075,23 +2174,26 @@ fn review_panel<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
             }
         }
         _ => {
+            let t2 = t;
             panel = panel.push(
-                scrollable(mono(
-                    ui.review_file
-                        .as_ref()
-                        .map(|f| f.text.clone())
-                        .unwrap_or_default(),
-                    TS_SM,
-                    t.text,
-                ))
-                .height(150),
+                container(
+                    scrollable(mono(
+                        ui.review_file
+                            .as_ref()
+                            .map(|f| f.text.clone())
+                            .unwrap_or_default(),
+                        TS_SM,
+                        t.text,
+                    ))
+                    .height(190),
+                )
+                .padding(SP_3)
+                .width(Length::Fill)
+                .style(move |_| boxed(t2.bg_sunken, t2.border, R_MD)),
             )
         }
     }
-    if let Some(text) = ui.review_outbound_text() {
-        panel = panel.push(label("Exact outbound input", TS_SM, t.text_muted));
-        panel = panel.push(scrollable(mono(text, TS_SM, t.text)).height(150));
-    } else if ui.review_input().is_some() {
+    if ui.review_outbound_text().is_none() && ui.review_input().is_some() {
         panel = panel.push(label("Review input exceeds the size limit", TS_SM, t.warn));
     }
     if ui.review_target.is_some() && ui.review_file_pending.is_none() && ui.review_input().is_none()
@@ -2108,110 +2210,94 @@ fn review_panel<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
             t.text_muted,
         ));
     }
+    panel = panel.push(label(
+        "Context copies: board.md, tasks.json. The agent works in .agentmonitor/ai-jobs/, not in your project.",
+        TS_XS,
+        t.text_faint,
+    ));
     panel = panel.push(reach_strip(&t, &ui.status.summary.reach));
-    for p in &app.providers {
-        let provider = p.cfg.provider;
-        panel = panel.push(label(
-            format!("{} ? {}", provider.id(), p.login.label()),
-            TS_SM,
-            t.text,
-        ));
-        if let Some(limit) = app
-            .floor
-            .as_ref()
-            .and_then(|f| f.guard.limits.iter().find(|l| l.provider == provider))
-        {
-            if limit.stale() {
-                panel = panel.push(label("Usage reading is stale", TS_XS, t.warn));
-            }
-            if limit.windows.is_empty() {
-                panel = panel.push(label("Usage unknown", TS_XS, t.text_muted));
-            }
-            for window in &limit.windows {
-                panel = panel.push(label(
-                    format!(
-                        "{} {}% used{}",
-                        window.short_name(),
-                        window.used_pct,
-                        if window.used_pct >= 90 {
-                            " ? quota warning"
-                        } else {
-                            ""
-                        }
-                    ),
-                    TS_XS,
-                    if window.used_pct >= 90 {
-                        t.warn
-                    } else {
-                        t.text_muted
-                    },
-                ));
-            }
-        } else {
-            panel = panel.push(label("Usage unknown", TS_XS, t.text_muted));
-        }
-        let default_model = crate::handoff::default_model_for(provider, &app.providers);
-        let mut choices = row![].spacing(SP_1);
-        for model in &crate::handoff::models_for_provider(provider, &app.providers) {
-            let selected = ui
-                .review_choice
-                .as_ref()
-                .is_some_and(|(pr, m)| *pr == provider && m == model);
-            choices = choices.push(btn_sm(
-                &t,
-                if model == &default_model {
-                    format!("{model} (default)")
-                } else {
-                    model.clone()
-                },
-                if selected {
-                    Btn::Selected
-                } else {
-                    Btn::Default
-                },
-                crate::workflow::reviewer_valid(provider, model, &app.providers).then(|| {
-                    Message::Workflow(WorkflowMsg::SelectReviewer(provider, model.clone()))
-                }),
-            ));
-        }
-        panel = panel.push(choices.wrap());
-    }
-    if let Some(event) = &ui.review_event {
-        panel = panel.push(label(format!("{:?}", event.phase), TS_SM, t.text));
-        if let Some(reason) = &event.reason {
-            panel = panel.push(label(reason.clone(), TS_SM, t.warn));
-        }
+    panel.into()
+}
 
-        if matches!(
-            event.phase,
-            crate::workflow::WorkflowReviewPhase::Preparing
-                | crate::workflow::WorkflowReviewPhase::Running
-        ) {
-            panel = panel.push(btn_sm(
+/// Columns 2 and 3: who reviews, the job strip and the report.
+fn review_right<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
+    let t = app.t;
+    use crate::workflow::WorkflowReviewTarget as Target;
+    let which = crate::ai_job::AiUse::WorkflowReview;
+    let fid = app.active_floor_id();
+    let job = ui
+        .review_run
+        .as_deref()
+        .zip(fid)
+        .and_then(|(id, f)| app.ai_ui.get(&f)?.jobs.get(id));
+    let running = job.is_some_and(|j| !j.phase.is_final());
+    let blocker = crate::screens::ai_pick::blocker(app, which);
+    let can_run = blocker.is_none() && !running && ui.review_outbound_text().is_some();
+
+    let mut col = column![
+        step_title(&t, "2 · WHO REVIEWS"),
+        crate::screens::ai_pick::picker(app, which, ""),
+    ]
+    .spacing(SP_2);
+    let hint: String = if running {
+        "A review is running.".to_owned()
+    } else if let Some(b) = &blocker {
+        b.clone()
+    } else {
+        "Starts a temp. It reports only and edits no file.".to_owned()
+    };
+    col = col.push(
+        row![
+            btn(
                 &t,
-                "Cancel review",
-                Btn::Default,
-                Some(Message::Workflow(WorkflowMsg::CancelReview)),
-            ));
+                "Review",
+                Btn::Primary,
+                can_run.then_some(Message::Workflow(WorkflowMsg::StartReview))
+            ),
+            label(
+                hint,
+                TS_SM,
+                if blocker.is_some() {
+                    t.warn
+                } else {
+                    t.text_muted
+                }
+            ),
+        ]
+        .spacing(SP_3)
+        .align_y(Alignment::Center),
+    );
+    if let Some(j) = job {
+        col = col.push(crate::screens::ai_job::strip(
+            app,
+            j,
+            crate::screens::ai_job::StripActions {
+                again: can_run.then_some(Message::Workflow(WorkflowMsg::StartReview)),
+                ..Default::default()
+            },
+        ));
+        if !j.warnings.is_empty() {
+            col = col.push(crate::screens::ai_job::warnings(&t, &j.warnings));
         }
     }
+    col = col.push(step_title(&t, "3 · REPORT"));
     if let Some(report) = &ui.review_report {
-        panel = panel.push(bold(
+        col = col.push(bold(
             format!(
-                "Last successful review ? {} ? {} ? {}",
+                "Last successful review · {} · {} · {}",
                 report.provider, report.model, report.time
             ),
             TS_SM,
             t.text,
         ));
-        panel = panel.push(label(
+        col = col.push(label(
             "Reports can quote private workflow text.",
             TS_XS,
             t.text_muted,
         ));
-        panel = panel.push(inert_review_report(&t, &report.markdown));
+        col = col.push(crate::screens::ai_job::report(&t, &report.markdown));
         if let Target::Drift(root) = report.target {
-            panel = panel.push(label(
+            col = col.push(label(
                 "Select rewrite destination opened in the editor",
                 TS_SM,
                 t.text,
@@ -2220,7 +2306,7 @@ fn review_panel<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
                 WorkflowTarget::SavedConfigMd,
                 WorkflowTarget::from_core(root),
             ] {
-                panel = panel.push(btn_sm(
+                col = col.push(btn_sm(
                     &t,
                     target.default_name(),
                     if ui.review_rewrite_destination == Some(target) {
@@ -2235,37 +2321,30 @@ fn review_panel<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
             }
         }
         if !ui.review_matches_editor(report) {
-            panel = panel.push(label(
-                "Result is stale or targets a different editor file.",
-                TS_SM,
-                t.warn,
-            ));
+            col = col.push(crate::screens::ai_job::stale_note(&t));
         }
         if crate::workflow::extract_rewrite(&report.markdown).is_none() {
-            panel = panel.push(label(
+            col = col.push(label(
                 "No single valid workflow rewrite was returned.",
                 TS_SM,
                 t.text_muted,
             ));
         }
         if let Some(rewrite) = ui.suggested_rewrite() {
-            panel = panel.push(btn_sm(
+            col = col.push(btn_sm(
                 &t,
                 "Apply suggested rewrite to draft",
                 Btn::Default,
                 Some(Message::Workflow(WorkflowMsg::PreviewRewrite)),
             ));
             if ui.review_rewrite_open {
-                panel = panel.push(label("Confirm replacing the current editor draft. Changes are saved only via Review and save.", TS_SM, t.warn));
-                panel = panel.push(side_by_side(
+                col = col.push(label("Confirm replacing the current editor draft. Changes are saved only via Review and save.", TS_SM, t.warn));
+                col = col.push(crate::screens::ai_job::rewrite_diff(
                     &t,
-                    &doc_diff_hunks(
-                        &ui.doc.as_ref().map(doc_render).unwrap_or_default(),
-                        &rewrite,
-                        3,
-                    ),
+                    &ui.doc.as_ref().map(doc_render).unwrap_or_default(),
+                    &rewrite,
                 ));
-                panel = panel.push(btn_sm(
+                col = col.push(btn_sm(
                     &t,
                     "Confirm rewrite",
                     Btn::Primary,
@@ -2276,44 +2355,17 @@ fn review_panel<'a>(app: &'a App, ui: &'a WorkflowUi) -> Element<'a, Message> {
             }
         }
     } else {
-        panel = panel.push(label("No saved review report", TS_SM, t.text_muted));
-    }
-    let valid_choice = ui.review_choice.as_ref().is_some_and(|(provider, model)| {
-        crate::workflow::reviewer_valid(*provider, model, &app.providers)
-    });
-    if let Some((provider, model)) = &ui.review_choice {
-        if !valid_choice {
-            panel = panel.push(label(
-                format!(
-                    "Selected model {} / {} is unavailable; choose a current logged-in model.",
-                    provider.id(),
-                    model
-                ),
+        let t2 = t;
+        col = col.push(
+            container(label(
+                "No report yet. Pick what to review and who reviews it, then Review.",
                 TS_SM,
-                t.warn,
-            ));
-        }
+                t.text_muted,
+            ))
+            .padding(SP_4)
+            .width(Length::Fill)
+            .style(move |_| boxed(t2.bg_surface, t2.border, R_MD)),
+        );
     }
-    panel = panel.push(
-        row![
-            btn_sm(
-                &t,
-                "Send for review",
-                Btn::Primary,
-                (available
-                    && valid_choice
-                    && ui.review_outbound_text().is_some()
-                    && ui.review_run.is_none())
-                .then_some(Message::Workflow(WorkflowMsg::StartReview))
-            ),
-            btn_sm(
-                &t,
-                "Close",
-                Btn::Ghost,
-                Some(Message::Workflow(WorkflowMsg::CloseReview))
-            )
-        ]
-        .spacing(SP_2),
-    );
-    scrollable(panel).height(Length::Fill).into()
+    col.into()
 }

@@ -52,6 +52,7 @@ impl App {
         };
         self.prd_ui.entry(fid).or_default();
         self.backend.send(fid, EngineCommand::PrdList);
+        self.backend.send(fid, EngineCommand::PrdDraftList);
     }
 
     /// Bring Main window to `floor` (rejoining if moved), navigate to `Screen::Prds`, and
@@ -758,7 +759,11 @@ impl App {
                 raw_text,
                 doc,
             } => {
+                // The file replaces the document: a rewrite step must not bring the old one back.
+                let key = crate::undo::DocTarget::Prd(floor).key(&meta.id);
+                self.undo.reset(&key.id());
                 let ui = self.prd_ui.entry(floor).or_default();
+                ui.review_undo = None;
                 let prev_sel = ui.selected_sec.clone();
                 let keep_sel = (ui.open_id.as_deref() == Some(meta.id.as_str()))
                     .then_some(prev_sel)
@@ -812,6 +817,7 @@ impl App {
                 }
                 self.backend
                     .send(floor, EngineCommand::PrdAssetList { request_id, id });
+                self.prd_ai_after_loaded(floor);
             }
             PrdNote::Refused { id, path, reason } => {
                 let ui = self.prd_ui.entry(floor).or_default();
@@ -846,6 +852,7 @@ impl App {
                         s.title_dirty = false;
                     }
                 }
+                ui.review_undo = None;
                 ui.toast = Some(format!("Saved {} ({})", meta.id, meta.status.label()));
                 if ui.extended.duplicate_after_save
                     && ui.extended.duplicate.as_ref() == Some(&meta.id)

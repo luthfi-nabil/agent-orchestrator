@@ -662,12 +662,21 @@ pub fn view_ctx<'a>(app: &'a App, ctx: ComposerCtx<'a>) -> Element<'a, Message> 
     let aid_key = a.id.clone();
     let aid_pick = a.id.clone();
     let ctx_win = ctx.win;
+    let undo_key = crate::composer::undo_key(ctx.floor, &a.id);
+    let undo_key_kb = undo_key.clone();
     let editor =
-        te(&draft.text)
+        te(&draft.text) // undo-wired
             .id(ctx.editor_id)
             .placeholder(placeholder)
-            .on_action(move |act| origin_msg(origin, &aid_action, ComposerMsg::Edit(act)))
+            .on_action(crate::ui::undo_on_action(
+                &undo_key,
+                &draft.text,
+                move |act| origin_msg(origin, &aid_action, ComposerMsg::Edit(act)),
+            ))
             .key_binding(move |kp| {
+                if let Some(b) = crate::ui::undo_key_binding(&undo_key_kb, &draft.text, &kp) {
+                    return Some(b);
+                }
                 let focused = matches!(kp.status, text_editor::Status::Focused { .. });
                 if voice_on && crate::voice::ptt_down(&ptt, &kp.key, kp.modifiers) {
                     return Some(Binding::Custom(Message::Voice(

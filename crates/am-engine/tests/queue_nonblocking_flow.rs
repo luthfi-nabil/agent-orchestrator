@@ -218,7 +218,10 @@ fn nonblocking_failed_queue_setting_controls_pause_bypass_resume_and_retry() {
                 })
         })
     });
-    assert_eq!(r.agent_view("ann").unwrap().queue_failed, 1);
+    // The Floor snapshot is a separate event from the Queue one: wait for it, do not read it once.
+    r.wait("floor snapshot shows 1 failed", |r| {
+        r.agent_view("ann").is_some_and(|a| a.queue_failed == 1)
+    });
 
     // 2. Toggle queueContinueOnFailure ON: clears DeliveryFailed immediately and delivers ITEM_TWO!
     r.engine.set_queue_continue_on_failure(true);
@@ -310,7 +313,10 @@ fn nonblocking_failed_queue_setting_controls_pause_bypass_resume_and_retry() {
             })
         })
     });
-    assert_eq!(r.agent_view("ann").unwrap().queue_failed, 2);
+    // The Floor snapshot is a separate event from the Queue one: wait for it, do not read it once.
+    r.wait("floor snapshot shows 2 failed", |r| {
+        r.agent_view("ann").is_some_and(|a| a.queue_failed == 2)
+    });
 
     // 5. Explicit Retry on ITEM_ONE re-enqueues and delivers it while preserving any User pause if set.
     let item1_id = r
@@ -346,7 +352,10 @@ fn nonblocking_failed_queue_setting_controls_pause_bypass_resume_and_retry() {
                 .any(|i| i.item.id == item1_id && i.item.state == ItemState::Delivered)
         })
     });
-    assert_eq!(r.agent_view("ann").unwrap().queue_failed, 1);
+    // The Floor snapshot is a separate event from the Queue one: wait for it, do not read it once.
+    r.wait("floor snapshot shows 1 failed", |r| {
+        r.agent_view("ann").is_some_and(|a| a.queue_failed == 1)
+    });
 
     r.engine.shutdown();
 }

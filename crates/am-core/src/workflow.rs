@@ -2099,41 +2099,16 @@ mod drift_tests {
     }
 }
 
-/// Return the sole complete, nonempty full-document rewrite in a review.
+/// Return the sole complete, nonempty full-document rewrite in a review. The fence rules are
+/// those of [`crate::ai_job::find_rewrite`]: a block that may be cut short is not returned.
 pub fn review_rewrite(markdown: &str) -> Option<&str> {
     if markdown.len() as u64 > MAX_FILE_BYTES {
         return None;
     }
-    let mut offset = 0;
-    let mut start = None;
-    let mut result = None;
-    let mut other_fence = false;
-    for line in markdown.split_inclusive('\n') {
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        if trimmed == "```workflow-rewrite" && !other_fence {
-            if start.is_some() || result.is_some() {
-                return None;
-            }
-            start = Some(offset + line.len());
-        } else if trimmed == "```" {
-            if let Some(begin) = start.take() {
-                let text = &markdown[begin..offset];
-                if text.trim().is_empty() {
-                    return None;
-                }
-                result = Some(text);
-            } else {
-                other_fence = false;
-            }
-        } else if trimmed.starts_with("```") && start.is_none() {
-            other_fence = true;
-        }
-        offset += line.len();
-    }
-    if start.is_some() {
-        return None;
-    }
-    result
+    let range =
+        crate::ai_job::find_rewrite(markdown, crate::ai_job::TAG_WORKFLOW_REWRITE).ok()??;
+    let text = &markdown[range];
+    (!text.trim().is_empty()).then_some(text)
 }
 
 #[cfg(test)]
@@ -2147,5 +2122,18 @@ mod rewrite_tests {
         assert_eq!(review_rewrite("```workflow-rewrite\n# Rules"), None);
         assert_eq!(review_rewrite("```workflow-rewrite\n \n```"), None);
         assert_eq!(review_rewrite(&format!("{valid}\n{valid}")), None);
+    }
+
+    #[test]
+    fn a_rewrite_with_a_code_block_is_whole_or_absent() {
+        let cut = "```workflow-rewrite\n# Rules\n```sh\nls\n```\n## More\n```\n";
+        assert_eq!(review_rewrite(cut), None);
+        let cut = "```workflow-rewrite\n# Rules\n```\nls\n```\n## More\n```\n";
+        assert_eq!(review_rewrite(cut), None);
+        let whole = "````workflow-rewrite\r\n# Rules\r\n```sh\r\nls\r\n```\r\n````\r\n";
+        assert_eq!(
+            review_rewrite(whole),
+            Some("# Rules\r\n```sh\r\nls\r\n```\r\n")
+        );
     }
 }

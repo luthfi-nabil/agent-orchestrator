@@ -203,9 +203,6 @@ impl App {
                         ui.target
                             .map(|t| crate::workflow::WorkflowReviewTarget::File(t.to_core()))
                     };
-                if ui.review_choice.is_none() {
-                    ui.review_choice = self.backend.workflow_review_choice();
-                }
                 if let Some(crate::workflow::WorkflowReviewTarget::File(t)) = ui.review_target {
                     if ui.review_file_pending.is_none() {
                         ui.review_file = None;
@@ -216,15 +213,13 @@ impl App {
                     }
                 }
                 self.backend.send(fid, EngineCommand::WorkflowReviewLast);
+                // Reviews a restart cut short (answer: `AiJobNote::List`).
+                self.backend.send(fid, EngineCommand::AiJobList);
             }
             WorkflowMsg::CloseReview => {
                 let ui = self.workflow_ui.entry(fid).or_default();
                 ui.review_open = false;
                 ui.review_rewrite_open = false;
-            }
-            WorkflowMsg::SelectReviewer(provider, model) => {
-                self.backend.save_workflow_review_choice(provider, &model);
-                self.workflow_ui.entry(fid).or_default().review_choice = Some((provider, model));
             }
             WorkflowMsg::SelectReviewFile(target) => {
                 let ui = self.workflow_ui.entry(fid).or_default();
@@ -281,6 +276,12 @@ impl App {
                 if !ui.can_undo_rewrite() {
                     return Task::none();
                 }
+                let target = crate::undo::DocTarget::Workflow(fid);
+                if self.can_undo_doc(target) {
+                    // The same step Ctrl+Z takes, so Ctrl+Y brings the rewrite back.
+                    return self.undo_doc(target);
+                }
+                let ui = self.workflow_ui.entry(fid).or_default();
                 if let Some((doc, _)) = ui.review_undo.take() {
                     ui.selected_sec = doc.sections.first().map(|s| s.id.clone());
                     ui.structure_dirty = doc_render(&doc) != ui.raw_text;
@@ -289,61 +290,48 @@ impl App {
                 }
             }
             WorkflowMsg::StartReview => {
+                let (provider, model) = self.ai_choice(crate::ai_job::AiUse::WorkflowReview);
+                if crate::ai_job::run_blocker(provider, &model, &self.providers).is_some() {
+                    return Task::none();
+                }
+                let running = self
+                    .ai_ui
+                    .get(&fid)
+                    .is_some_and(|a| a.active(crate::ai_job::AiJobKind::WorkflowReview).is_some());
                 let ui = self.workflow_ui.entry(fid).or_default();
-                if ui.review_run.is_some()
-                    || !self.backend.workflow_review_available()
-                    || ui.review_outbound_text().is_none()
-                {
+                if running || ui.review_outbound_text().is_none() {
                     return Task::none();
                 }
-                let Some((provider, model)) = &ui.review_choice else {
+                let Some((target, expected, draft)) = ui.review_input() else {
                     return Task::none();
                 };
-                let valid = crate::workflow::reviewer_valid(*provider, model, &self.providers);
-                if !valid {
-                    return Task::none();
-                }
-                let Some((target, expected_hashes, draft)) = ui.review_input() else {
-                    return Task::none();
-                };
-                let request = format!(
-                    "review-{}",
+                let job = format!(
+                    "wfr-{}",
                     chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
                 );
-                ui.review_run = Some(request.clone());
-                ui.review_event = Some(crate::workflow::WorkflowReviewEvent {
-                    run_id: request.clone(),
-                    phase: crate::workflow::WorkflowReviewPhase::Preparing,
-                    reason: None,
-                    report: None,
+                ui.review_run = Some(job.clone());
+                ui.review_pending = Some(crate::workflow::ReviewPending {
+                    job: job.clone(),
+                    target,
+                    expected: expected.clone(),
+                    draft_hash: draft
+                        .as_ref()
+                        .map(|d| am_core::prd_template::sha(d.text.as_bytes())),
                 });
                 self.backend.send(
                     fid,
-                    EngineCommand::WorkflowReviewStart {
-                        request,
-                        target,
-                        expected_hashes,
-                        draft,
+                    EngineCommand::AiJobStart(Box::new(crate::ai_job::AiJobRequest {
+                        job,
+                        kind: crate::ai_job::AiJobKind::WorkflowReview,
                         provider: provider.id().to_owned(),
-                        model: model.clone(),
-                    },
-                );
-            }
-            WorkflowMsg::CancelReview => {
-                if let Some(event) = self
-                    .workflow_ui
-                    .entry(fid)
-                    .or_default()
-                    .review_event
-                    .as_ref()
-                {
-                    self.backend.send(
-                        fid,
-                        EngineCommand::WorkflowReviewCancel {
-                            run_id: event.run_id.clone(),
+                        model,
+                        input: crate::ai_job::AiJobInput::Workflow {
+                            target,
+                            expected,
+                            draft,
                         },
-                    );
-                }
+                    })),
+                );
             }
             WorkflowMsg::OpenScreen => {
                 self.screen = Screen::Workflow;
@@ -900,31 +888,16 @@ impl App {
                 }
             }
             WorkflowNote::Review(event) => {
-                use crate::workflow::WorkflowReviewPhase;
+                // The last saved report (answer to `WorkflowReviewLast`). Live runs arrive as
+                // AI-job events (`workflow_job_event`).
                 let ui = self.workflow_ui.entry(floor).or_default();
-                if event.run_id.is_empty() {
-                    if let Some(report) = event.report {
-                        if ui.review_report.as_ref() != Some(&report) {
-                            ui.review_stale_source = false;
-                        }
-                        ui.review_report = Some(report);
-                        ui.review_rewrite_destination = None;
-                        ui.review_rewrite_open = false;
-                    }
-                } else if ui.review_run.as_deref() == Some(&event.run_id) {
-                    if let Some(report) = &event.report {
+                if let Some(report) = event.report {
+                    if ui.review_report.as_ref() != Some(&report) {
                         ui.review_stale_source = false;
-                        ui.review_report = Some(report.clone());
-                        ui.review_rewrite_destination = None;
-                        ui.review_rewrite_open = false;
                     }
-                    if !matches!(
-                        event.phase,
-                        WorkflowReviewPhase::Preparing | WorkflowReviewPhase::Running
-                    ) {
-                        ui.review_run = None;
-                    }
-                    ui.review_event = Some(event);
+                    ui.review_report = Some(report);
+                    ui.review_rewrite_destination = None;
+                    ui.review_rewrite_open = false;
                 }
             }
             WorkflowNote::Status(st) => {
@@ -1011,6 +984,10 @@ impl App {
                     });
                 ui.status = status;
                 ui.review_undo = None;
+                // The file replaces the document: a rewrite step must not bring the old one back.
+                let key =
+                    crate::undo::DocTarget::Workflow(floor).key(&format!("{:?}", Some(target)));
+                self.undo.reset(&key.id());
                 ui.target = Some(target);
                 ui.is_new = false;
                 ui.path = Some(path);
@@ -1083,6 +1060,10 @@ impl App {
                 }
                 ui.status = status;
                 ui.review_undo = None;
+                // The file replaces the document: a rewrite step must not bring the old one back.
+                let key =
+                    crate::undo::DocTarget::Workflow(floor).key(&format!("{:?}", Some(target)));
+                self.undo.reset(&key.id());
                 ui.target = Some(target);
                 ui.is_new = true;
                 ui.path = Some(path.clone());
@@ -1237,6 +1218,57 @@ impl App {
                 }
                 ui.save_error = Some(msg);
             }
+        }
+    }
+}
+
+impl App {
+    /// An AI-job event of kind WorkflowReview (plan-m27.md 1.4, 1.5): on Completed the report is
+    /// built from what was sent plus the result; a stale result disables Apply.
+    /// A restart cut a workflow review short: its strip shows "Interrupted" with Run again until a
+    /// new run replaces it (answer to `AiJobList`).
+    pub(crate) fn workflow_restore_interrupted(
+        &mut self,
+        floor: FloorId,
+        list: &[crate::ai_job::AiJobEvent],
+    ) {
+        use crate::ai_job::{AiJobKind, AiJobPhase};
+        let ui = self.workflow_ui.entry(floor).or_default();
+        if ui.review_run.is_some() {
+            return;
+        }
+        let newest = list
+            .iter()
+            .filter(|e| e.kind == AiJobKind::WorkflowReview && e.phase == AiJobPhase::Interrupted)
+            .max_by(|a, b| a.started_at.cmp(&b.started_at).then(a.job.cmp(&b.job)));
+        if let Some(e) = newest {
+            ui.review_run = Some(e.job.clone());
+        }
+    }
+
+    pub(crate) fn workflow_job_event(&mut self, floor: FloorId, e: &crate::ai_job::AiJobEvent) {
+        use crate::ai_job::AiJobPhase;
+        let ui = self.workflow_ui.entry(floor).or_default();
+        if ui.review_run.as_deref() != Some(e.job.as_str()) || !e.phase.is_final() {
+            return;
+        }
+        let pending = ui.review_pending.take();
+        if e.phase != AiJobPhase::Completed {
+            return;
+        }
+        if let (Some(res), Some(p)) = (&e.result, pending) {
+            ui.review_report = Some(crate::workflow::WorkflowReviewReport {
+                target: p.target,
+                expected_hashes: p.expected,
+                draft_hash: p.draft_hash,
+                provider: e.provider.clone(),
+                model: e.model.clone(),
+                time: chrono::Utc::now().to_rfc3339(),
+                markdown: res.markdown.clone(),
+            });
+            ui.review_stale_source = res.stale;
+            ui.review_rewrite_destination = None;
+            ui.review_rewrite_open = false;
         }
     }
 }

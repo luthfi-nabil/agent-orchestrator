@@ -1,10 +1,14 @@
 //! `App::update` split by area (architecture review item 3, M6-F00). Each file holds the arms for one area.
 
 mod activity;
+mod agents_scroll;
+mod ai_job;
 mod assist;
 mod automations;
 mod board;
+mod board_drag;
 mod chat;
+mod prd_ai;
 pub(crate) use chat::open_link;
 mod composer;
 mod detail;
@@ -24,6 +28,7 @@ mod settings;
 mod shortcut;
 mod terminal;
 mod tick;
+mod undo;
 mod voice;
 mod window;
 mod workflow;

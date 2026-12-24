@@ -68,3 +68,7 @@ pub fn event(ev: am_engine::PrdEvent) -> PrdNote {
         other => PrdNote::Extended(other),
     }
 }
+
+/// Engine event -> UI state, against the real engine with a fake temp (M27 BE3).
+#[cfg(test)]
+mod real_engine_tests;

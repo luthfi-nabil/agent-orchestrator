@@ -75,6 +75,12 @@ impl Floor {
         };
         let is_temp_done =
             draft.act == Act::Done && self.registry.get(sender).is_some_and(|r| r.is_temp);
+        // An AI-job temp's `done` is consumed: no chat post, nobody woken (M27). The result is
+        // the job's `out.md`, read when the teardown ends.
+        if is_temp_done && self.ai_job_owns(sender) {
+            self.ai_job_on_done(sender);
+            return;
+        }
 
         if am_core::chat::is_user_address(&draft.to) {
             // A post for the user: no inbox file, nobody is woken (milestone 7).

@@ -26,7 +26,10 @@ You open a project folder, and Agent Monitor gives it a "floor": an orchestrator
 | Message queue | Prompts wait in each agent's queue until it is idle. You can edit, cancel, reorder and pause the queue. |
 | Composer | A text box under each terminal. **Send** queues the message; **Steer** delivers it now. You can attach images, files and folders. |
 | Shared inbox | A chat view per folder for posts between you and the agents, with threads and unread counts. |
-| Task board | A kanban board (todo, doing, blocked, done) with ticket keys such as `AMN-1`, plus a plan board. |
+| Task board | A kanban board (todo, doing, blocked, done) with ticket keys such as `AMN-1`, plus a plan board. Drag a card to another column to change its status. |
+| AI review and PRDs | **Review with AI** checks a workflow file or a PRD and writes a report, run by a temporary agent on the provider and model you pick. **AI Assisted PRD Generation** writes a PRD draft, with an optional reviewer, for you to accept or change. |
+| Editing | **Ctrl+Z** and **Ctrl+Y** undo and redo in the text boxes (kept in memory only). PRD templates can have subsections. |
+| Credentials | Agents use your own subscription logins. No API key is passed to them, and inherited `*_TOKEN` variables are removed, except the GitHub and Copilot tokens. |
 | Ask me | Questions agents raise on a card. Your answer goes back to the agent that asked. |
 | Memory and skills | Each agent has `memory.md` and `handoff.md`, with archiving when they get too big. Install and remove skills per agent. |
 | Guardrails | A circuit breaker that catches looping, error storms and overspending. Token budgets for the whole floor and per agent, and a meter of each provider's usage limits. The Codex meter shows its 5-hour and weekly windows. |
@@ -50,15 +53,15 @@ Two downloads come with each release:
 
 | File | Use |
 |---|---|
-| `AgentMonitor-0.2.1-win-x64-setup.exe` | Installer. Adds a Start menu entry and an uninstaller. |
-| `AgentMonitor-0.2.1-win-x64.zip` | Portable copy. Unzip it anywhere and run `agent-monitor.exe`. |
+| `AgentMonitor-0.2.2-win-x64-setup.exe` | Installer. Adds a Start menu entry and an uninstaller. |
+| `AgentMonitor-0.2.2-win-x64.zip` | Portable copy. Unzip it anywhere and run `agent-monitor.exe`. |
 
 Check the file against its SHA-256 checksum before you run it:
 
 | File | SHA-256 |
 |---|---|
-| `AgentMonitor-0.2.1-win-x64-setup.exe` | TBD |
-| `AgentMonitor-0.2.1-win-x64.zip` | TBD |
+| `AgentMonitor-0.2.2-win-x64-setup.exe` | `3985da38775d77c02c0763d5badb8c655fc74faf0ae2429443df3ea83c54d9c2` |
+| `AgentMonitor-0.2.2-win-x64.zip` | `b7f446b06760250873c4e6f39499d9edc893b0ac0bfc2bd49552b34fdeb665ed` |
 
 **Install.** Run the setup file and follow the steps. The setup shows the install folder it will use. The default is `Agent Monitor` under the Programs folder.
 
@@ -78,7 +81,9 @@ Your project data and settings are not changed by an update. See **Where data li
 | `/VERYSILENT` | No window at all. |
 | `/ALLOWDOWNGRADE` | Allows an older version to replace a newer one. Use with `/SILENT` or `/VERYSILENT`. |
 
-Example: `AgentMonitor-0.2.1-win-x64-setup.exe /VERYSILENT`. Pop-up messages are not hidden by `/SUPPRESSMSGBOXES`, so use `/SILENT` or `/VERYSILENT` for scripted updates.
+Example: `AgentMonitor-0.2.2-win-x64-setup.exe /VERYSILENT`. Pop-up messages are not hidden by `/SUPPRESSMSGBOXES`, so use `/SILENT` or `/VERYSILENT` for scripted updates.
+
+When an interactive setup refuses a `/DIR` that does not match the installed folder, or a registration that is stale or was not made by this setup, it shows a message box that names the folder. A silent run refuses in the same cases but only writes the reason to the setup log.
 
 **Uninstall.** Use **Apps & Features**, or run `unins000.exe` in the install folder.
 
@@ -131,7 +136,7 @@ The tests use a fake provider, so no login is needed. Run them with `--test-thre
 
 | What | Where |
 |---|---|
-| Floor files: agents, messages, tasks, logs | `<project folder>\.agentmonitor\` (add it to that project's `.gitignore`) |
+| Floor files: agents, messages, tasks, logs, AI review reports, AI PRD drafts | `<project folder>\.agentmonitor\` (add it to that project's `.gitignore`). AI jobs use `ai-jobs\`, workflow reports `workflow-review.json`, PRD reviews `prds\reviews\` and PRD drafts `prds\drafts\`. |
 | Open folders, window state, provider commands | `%APPDATA%\AgentMonitor\app.json` |
 | Secrets | Windows Credential Manager, service name `AgentMonitor` |
 | Speech models (meeting recorder) | `%LOCALAPPDATA%\AgentMonitor\models\` |
@@ -151,6 +156,7 @@ To reset one project, close the app and delete `<project folder>\.agentmonitor\`
 
 ## Documentation
 
+- `docs\user\index.md`: the user guide (ships in the installer): getting started, AI review, PRD generation, PRD templates, board drag and drop, undo and redo, the Agents list.
 - `docs\run.md`: build and run details.
 - `docs\architecture.md`: architecture and patterns. Read it before changing code.
 - `docs\plan.md` and `docs\plan-m7.md` to `plan-m12.md`: plans and acceptance criteria.

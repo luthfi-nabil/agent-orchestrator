@@ -335,7 +335,7 @@ impl Floor {
         self.registry
             .agents
             .iter()
-            .filter(|r| !r.archived && !r.is_assist())
+            .filter(|r| !r.archived && !r.is_app_duty())
             .filter(|r| self.rts.get(&r.id).is_some_and(|rt| rt.alive()))
             .map(|r| r.id.clone())
             .collect()
@@ -351,7 +351,7 @@ impl Floor {
             .registry
             .agents
             .iter()
-            .filter(|a| !a.archived && !a.is_assist())
+            .filter(|a| !a.archived && !a.is_app_duty())
             .map(|a| canonical_provider(&a.provider))
             .collect();
 
@@ -459,7 +459,7 @@ impl Floor {
             .registry
             .agents
             .iter()
-            .filter(|a| !a.archived && !a.is_assist())
+            .filter(|a| !a.archived && !a.is_app_duty())
             .map(|a| canonical_provider(&a.provider))
             .collect();
         let has_gemini_agent = floor_providers.iter().any(|p| p == "gemini");
@@ -528,6 +528,7 @@ impl Floor {
                                 }),
                             );
                             did_replicate = true;
+                            self.ai_note_own_write(&dest, src_bytes);
                         }
                         Err(e) => {
                             self.fault(

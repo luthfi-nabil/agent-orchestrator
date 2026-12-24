@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workflow review · Agent Monitor (M27 mockup)</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles-m25.css">
+<link rel="stylesheet" href="styles-m27.css">
+</head>
+<body>
+<script src="common-m27.js"></script>
+<script>
+(function () {
+  const { esc } = M27;
+  const STATES = ['Review view · ready', 'Target · unsaved master diff', 'Target · drift diff', 'Running', 'Report (done)',
+    'Last report after restart', 'Closed while running (editor)', 'Interrupted after restart', 'Temps switched off', 'Narrow layout', 'Moved folder window'];
+  const FILES = ['savedconfig.md', 'AGENTS.md', 'CLAUDE.md', '.claude/CLAUDE.md'];
+  const TEXT = '# Team workflow\n\n## Validation\nRun unit tests before handoff.\n\n## Delivery\nWait for user approval.';
+  const DRAFT = TEXT.replace('unit tests', 'the workspace tests');
+  const REWRITE = '# Team workflow\n\n## Validation\nRun the workspace tests before handoff.\nRecord failed tests on the card.\n\n## Delivery\nWait for user approval.';
+  const REPORT = `## Issues
+- Validation has no failure step. Say what to do when tests fail.
+## Conflicting rules
+- \`CLAUDE.md\` allows a commit after validation. \`savedconfig.md\` says wait for the user.
+## Provider reach
+- Gemini has no workflow file, so it gets none of these rules.
+## Suggestions
+- Record failed tests on the card before handoff.`;
+  let S = {};
+
+  function reset(i) {
+    S = { view: i === 6 ? 'editor' : 'review', target: i === 1 ? 'draft' : i === 2 ? 'drift' : 'savedconfig.md', phase: null, report: null, restored: false, dirty: i === 1, narrow: i === 9, timers: [] };
+    if (i === 3 || i === 6) S.phase = 'running';
+    if (i === 4) { S.phase = 'completed'; S.report = { at: '14:12', model: 'Claude Code · opus-5.5', target: 'savedconfig.md' }; }
+    if (i === 5 || i === 7) { S.report = { at: '21 Dec · 14:12', model: 'Codex · gpt-6.3-astra', target: 'savedconfig.md' }; S.restored = true; }
+    if (i === 7) S.phase = 'interrupted';
+    if (i === 8) S.phase = 'refused-off';
+    M27.pickInit('wf', 0, null, { onChange: draw });
+    M27.moved(i === 10);
+  }
+  function input() {
+    if (S.target === 'draft') return '--- savedconfig.md (on disk)\n+++ unsaved draft\n@@ Validation\n-Run unit tests before handoff.\n+Run the workspace tests before handoff.';
+    if (S.target === 'drift') return '--- savedconfig.md (master)\n+++ CLAUDE.md (newer, differs)\n@@ Delivery\n-Wait for user approval.\n+Commit after validation.';
+    return TEXT;
+  }
+  window.wf = {
+    target(t) { S.target = t; draw(); },
+    run() { const c = M27.pickCheck('wf'); if (!c.ok) return; S.timers.forEach(clearTimeout); S.phase = 'starting'; S.report = null; draw();
+      S.timers.push(setTimeout(() => { S.phase = 'running'; draw(); }, 1500));
+      S.timers.push(setTimeout(() => { S.phase = 'completed'; S.report = { at: 'just now', model: M27.pickName('wf'), target: S.target === 'draft' ? 'unsaved draft' : S.target === 'drift' ? 'drift diff' : S.target }; S.restored = false; draw(); }, 4500)); },
+    cancel() { S.timers.forEach(clearTimeout); S.phase = 'cancelled'; draw(); },
+    close() { S.view = 'editor'; draw(); M27.$('#open-review') && M27.$('#open-review').focus(); },
+    open() { S.view = 'review'; draw(); },
+    rewrite() {
+      M27.openDialog({ title: 'Suggested rewrite · savedconfig.md', wide: true,
+        body: `<p class="small muted" style="margin:0">Loading it makes an unsaved draft in the editor. The file on disk changes only when you Save.</p>${M27.diff(S.dirty ? DRAFT : TEXT, REWRITE, 'Editor text', 'Suggested rewrite')}`,
+        foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" data-autofocus onclick="wf.load()">Load into editor as draft</button>` });
+    },
+    load() { M27.closeDialog(true); S.dirty = true; S.view = 'editor'; draw(); M27.toast('Rewrite loaded as an unsaved draft. Save to write it. Ctrl+Z undoes it.', 'info'); }
+  };
+
+  function targetBtn(t, label) { const on = S.target === t; return `<button class="btn sm${on ? ' primary' : ''}" aria-pressed="${on}" ${['starting', 'running'].includes(S.phase) ? 'disabled' : ''} onclick="wf.target('${t}')">${label}</button>`; }
+
+  function reviewView() {
+    const busy = ['starting', 'running', 'waiting'].includes(S.phase);
+    const c = M27.pickCheck('wf');
+    const reportHtml = S.report ? `<div class="report"><div class="report-head"><b>${S.restored ? 'Last report' : 'Report'}</b><span class="muted">${esc(S.report.target)} · ${esc(S.report.model)} · ${esc(S.report.at)}</span><span class="tag ok">current</span><span class="grow"></span>
+        <button class="btn sm" onclick="wf.rewrite()">Apply rewrite…</button></div><div class="report-body">${M27.md(REPORT)}</div></div>
+        ${S.restored ? '<p class="xs faint" style="margin:0">Only the last report is kept (workflow-review.json). Running a new review replaces it.</p>' : ''}`
+      : `<div class="callout"><span class="grow">No report yet. Pick what to review and who reviews it, then Review.</span></div>`;
+    return `<div class="page-head"><h1>Workflow</h1><span class="faint xs mono">.agentmonitor/savedconfig.md</span>${S.dirty ? '<span class="tag" style="color:var(--warn);border-color:var(--warn)">● unsaved draft</span>' : ''}</div>
+    <div class="page-body">
+      <section class="panel" aria-labelledby="rv-h">
+        <div class="panel-head"><h2 id="rv-h">Review with AI</h2><span class="grow"></span><button class="btn sm" onclick="wf.close()" aria-label="Close the review and return to the editor">✕ Close</button></div>
+        <div class="panel-body m27-stack">
+          <div class="m27-split">
+            <div class="m27-stack">
+              <div class="m27-cap">1 · What to review</div>
+              <div class="m27-wrap" role="group" aria-label="Review target">${FILES.map(f => targetBtn(f, f)).join('')}${S.dirty || S.target === 'draft' ? targetBtn('draft', 'Unsaved master diff') : ''}${targetBtn('drift', 'Current drift diff')}</div>
+              <div class="small muted">Exact input the AI agent gets (<span class="mono">input.md</span>)</div>
+              <pre class="m27-pre" tabindex="0" aria-label="Input preview">${esc(input())}</pre>
+              <div class="xs faint">Context copies: board.md, tasks.json. The agent works in <span class="mono">.agentmonitor/ai-jobs/</span>, not in your project.</div>
+              <div class="callout"><span class="grow small">Provider reach　✓ Codex · AGENTS.md　✓ Claude · CLAUDE.md　− Gemini · no file</span></div>
+            </div>
+            <div class="m27-stack">
+              <div class="m27-cap">2 · Who reviews</div>
+              ${M27.aiPicker('wf')}
+              <div class="row" style="flex-wrap:wrap"><button class="btn primary" ${c.ok && !busy ? '' : 'disabled'} onclick="wf.run()">Review</button>
+                <span class="small ${c.ok ? 'faint' : ''}" style="${c.ok ? '' : 'color:var(--warn)'}">${c.ok ? (busy ? 'One workflow review at a time.' : 'Starts a temp. It reports only and edits no file.') : esc(c.why)}</span></div>
+              ${S.phase ? M27.jobStrip(S.phase, { model: M27.pickName('wf'), what: 'Workflow review', elapsed: S.phase === 'running' ? 134 : 4, onCancel: 'wf.cancel()', onAgain: 'wf.run()' }) : ''}
+              <div class="m27-cap">3 · Report</div>
+              ${reportHtml}
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>`;
+  }
+
+  function editorView() {
+    const busy = ['starting', 'running', 'waiting'].includes(S.phase);
+    return `<div class="page-head"><h1>Workflow</h1><span class="faint xs mono">.agentmonitor/savedconfig.md</span><span class="grow"></span>
+        <button class="btn sm" id="open-review" onclick="wf.open()">Review with AI</button></div>
+      <div class="tool-row">${busy ? M27.jobStrip(S.phase, { compact: true, what: 'Workflow review', model: M27.pickName('wf'), elapsed: 134, onCancel: 'wf.cancel()' }) + '<button class="btn sm" onclick="wf.open()">Show review</button>' : S.phase === 'completed' ? '<span class="tag ok">Review done</span><button class="btn sm" onclick="wf.open()">Show report</button>' : '<span class="small muted">Review workflow rules</span>'}
+        <span class="grow"></span><span class="small ${S.dirty ? '' : 'muted'}" style="${S.dirty ? 'color:var(--warn)' : ''}">${S.dirty ? '● Unsaved draft' : 'Saved'}</span><button class="btn sm primary" ${S.dirty ? '' : 'disabled'} onclick="M27.toast('Save review dialog opens (unchanged from M26).')">Save…</button></div>
+      <div class="page-body"><div class="fake-editor"><div class="fe-head"><b>savedconfig.md</b><span class="faint xs">structured editor</span></div>
+        <div class="fe-body"><div class="fe-nav"><div>Team workflow</div><div class="on">Validation</div><div>Delivery</div></div>
+        <div class="fe-main"><label class="field">Section title<input class="input" value="Validation"></label>
+        <label class="field">Description<textarea class="textarea">${S.dirty ? 'Run the workspace tests before handoff.\nRecord failed tests on the card.' : 'Run unit tests before handoff.'}</textarea></label></div></div></div></div>`;
+  }
+
+  function draw() {
+    const html = S.view === 'review' ? reviewView() : editorView();
+    M27.$('#content').innerHTML = S.narrow
+      ? `<div class="m27-depart"><b>Narrow layout:</b> drawn at 640 px. The two columns stack; Close stays at the top right.</div><div style="max-width:640px" class="narrow-sim">${html}</div>`
+      : html;
+  }
+
+  M27.mount({ nav: 'Workflow', title: 'Workflow review', states: STATES, render(i) { if (S.timers) S.timers.forEach(clearTimeout); reset(i); draw(); } });
+})();
+</script>
+<style>.narrow-sim .m27-split{grid-template-columns:minmax(0,1fr)}.narrow-sim .page-body{padding:var(--sp-3)}</style>
+</body>
+</html>

@@ -7,6 +7,10 @@ pub struct PrdTemplateEntry {
     pub id: String,
     pub name: String,
     pub section_count: usize,
+    /// How many of `section_count` are `###` subsections (M27). Old entries read 0 and are
+    /// recounted when the template is opened.
+    #[serde(default)]
+    pub subsection_count: usize,
     pub sha256: String,
     pub revision: String,
 }
@@ -33,6 +37,16 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
+
+/// `(section_count, subsection_count)` of a template text: every heading with level > 0, and how
+/// many of those are `###` subsections (level 3, M27.4). `section_count` keeps its old meaning, so
+/// the load check of templates saved before M27 still holds.
+pub fn count_sections(text: &str) -> (usize, usize) {
+    let doc = crate::prd::parse(text);
+    let all = doc.sections.iter().filter(|s| s.level > 0).count();
+    let sub = doc.sections.iter().filter(|s| s.level == 3).count();
+    (all, sub)
+}
 
 pub fn sha(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -225,14 +239,20 @@ impl TemplateStore {
                 return Err(invalid("corrupt template index"));
             }
         }
-        let store = Self {
+        let mut store = Self {
             root,
             _lock: lock,
             index,
         };
         store.recover()?;
+        // Every template is verified here. An entry saved before M27 reads a subsection count of
+        // 0: take the real count from the body, in memory only (M27.4, nothing is rewritten).
+        let mut counts = Vec::with_capacity(store.index.entries.len());
         for entry in store.entries() {
-            store.load(&entry.id)?;
+            counts.push(store.load(&entry.id)?.entry.subsection_count);
+        }
+        for (entry, count) in store.index.entries.iter_mut().zip(counts) {
+            entry.subsection_count = count;
         }
         Ok(store)
     }
@@ -272,7 +292,7 @@ impl TemplateStore {
         &self.index.entries
     }
     pub fn load(&self, id: &str) -> Result<PrdTemplateLoaded> {
-        let entry = self
+        let mut entry = self
             .index
             .entries
             .iter()
@@ -280,14 +300,13 @@ impl TemplateStore {
             .ok_or_else(|| Error::NotFound(id.into()))?
             .clone();
         let text = read_text(&self.body(id))?;
-        let section_count = crate::prd::parse(&text)
-            .sections
-            .iter()
-            .filter(|s| s.level > 0)
-            .count();
+        let (section_count, subsection_count) = count_sections(&text);
         if sha(text.as_bytes()) != entry.sha256 || section_count != entry.section_count {
             return Err(invalid("template content hash mismatch"));
         }
+        // An entry saved before M27 has no subsection count (reads 0): recount it here. It is
+        // not part of the hash or the revision, so nothing fails and nothing is rewritten.
+        entry.subsection_count = subsection_count;
         Ok(PrdTemplateLoaded { entry, text })
     }
     pub fn save(
@@ -317,15 +336,13 @@ impl TemplateStore {
             .unwrap_or_else(|| format!("tpl-{}", uuid::Uuid::new_v4()));
         let text = preview(text).text;
         let hash = sha(text.as_bytes());
+        let (section_count, subsection_count) = count_sections(&text);
         let entry = PrdTemplateEntry {
             revision: revision(&id, name, &hash),
             id: id.clone(),
             name: name.into(),
-            section_count: crate::prd::parse(&text)
-                .sections
-                .iter()
-                .filter(|s| s.level > 0)
-                .count(),
+            section_count,
+            subsection_count,
             sha256: hash,
         };
         let mut entries = self.index.entries.clone();

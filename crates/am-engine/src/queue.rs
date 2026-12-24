@@ -74,6 +74,13 @@ impl Runtime {
                 i.state = ItemState::Queued;
             }
         }
+        self.restored_open = self
+            .queue
+            .items
+            .iter()
+            .filter(|i| i.state.is_open())
+            .map(|i| i.id.clone())
+            .collect();
     }
 
     /// Proof of submit seen: the item is delivered; the turn it starts is still running.
@@ -180,6 +187,12 @@ impl Floor {
     pub(crate) fn queue_view(&self, agent: &str) -> Option<QueueView> {
         let rt = self.rts.get(agent)?;
         let mut pos = 0;
+        // The held item says why (in the view only: nothing is saved in `queue.json`).
+        let held = rt.blank_held.and_then(|_| {
+            rt.queue
+                .next_deliverable_with(self.cfg.queue_continue_on_failure, |_| true)
+                .map(|i| i.id.clone())
+        });
         let items = rt
             .queue
             .items
@@ -194,7 +207,13 @@ impl Floor {
                 QueueItemView {
                     preview: i.preview(PREVIEW_CHARS),
                     position,
-                    item: i.clone(),
+                    item: {
+                        let mut item = i.clone();
+                        if held.as_deref() == Some(item.id.as_str()) {
+                            item.error = Some(self.blank_hold_reason(agent));
+                        }
+                        item
+                    },
                 }
             })
             .collect();
@@ -624,6 +643,16 @@ impl Floor {
         if s.is_exited() || !rt.ready || s.inject_pending() {
             return false;
         }
+        // An item that waited through a restart is not typed into a terminal that shows nothing
+        // yet: a question or permission dialog may be about to be painted (ConPTY reports output
+        // for its first escape codes while the screen is still blank), and the typed line would
+        // answer it. Wait for the first visible text.
+        if rt.restored_open.contains(&next.id)
+            && s.text().trim().is_empty()
+            && !self.blank_wait_over(id)
+        {
+            return false;
+        }
         if forced {
             // A forced item may join a running turn: only a prompt still being typed blocks it.
             if rt.in_flight.as_ref().is_some_and(|f| !f.proven) {
@@ -669,6 +698,56 @@ impl Floor {
         rt.question_waiting(&*provider, screen)
     }
 
+    /// A `custom` command may print nothing until it is typed to, and it has no dialog the app
+    /// knows of: after `blank_release` of a still blank screen its item goes in (review S3).
+    /// Every other CLI can paint a dialog, so its item stays held (F-4).
+    fn blank_wait_over(&self, id: &str) -> bool {
+        self.registry
+            .get(id)
+            .is_some_and(|r| crate::provider_screen::canonical(&r.provider) == "custom")
+            && self
+                .rts
+                .get(id)
+                .and_then(|r| r.blank_held)
+                .is_some_and(|t| t.elapsed() >= self.cfg.blank_release)
+    }
+
+    fn blank_hold_reason(&self, agent: &str) -> String {
+        let custom = self
+            .registry
+            .get(agent)
+            .is_some_and(|r| crate::provider_screen::canonical(&r.provider) == "custom");
+        let after = if custom {
+            format!(
+                "It is typed after {} s of a blank terminal.",
+                self.cfg.blank_release.as_secs()
+            )
+        } else {
+            "It is typed when text appears.".to_owned()
+        };
+        format!("Held: the terminal is still blank, and a question may be about to appear. {after}")
+    }
+
+    /// Start or end the "held: blank terminal" state of the next item, which the queue view shows.
+    fn track_blank_hold(&mut self, id: &str) {
+        let Some(rt) = self.rts.get_mut(id) else {
+            return;
+        };
+        let blank = rt.ready
+            && rt.session.as_ref().is_some_and(|s| {
+                !s.is_exited()
+                    && rt
+                        .queue
+                        .next_deliverable_with(self.cfg.queue_continue_on_failure, |_| true)
+                        .is_some_and(|i| rt.restored_open.contains(&i.id))
+                    && s.text().trim().is_empty()
+            });
+        if blank != rt.blank_held.is_some() {
+            rt.blank_held = blank.then(std::time::Instant::now);
+            self.qdirty.insert(id.to_owned());
+        }
+    }
+
     /// Type the next item, if the agent is ready for it.
     pub(crate) fn try_deliver(&mut self, id: &str) {
         if self.teardowns.is_tearing_down(id) || self.stops.is_stopping(id) {
@@ -677,6 +756,7 @@ impl Floor {
         self.refresh_dirty_input(id);
         self.expire_forced(id);
         self.interrupt_for_forced(id);
+        self.track_blank_hold(id);
         if !self.can_deliver(id) {
             return;
         }

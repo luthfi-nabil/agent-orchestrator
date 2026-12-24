@@ -14,9 +14,9 @@ use am_core::workflow as core;
 pub use am_engine::WorkflowReviewReport;
 
 pub use am_engine::{
-    WorkflowDrift, WorkflowDriftPreview, WorkflowResolveAction, WorkflowResolveRequest,
-    WorkflowResolved, WorkflowReviewDraft, WorkflowReviewEvent, WorkflowReviewPhase,
-    WorkflowReviewTarget, WorkflowRevision,
+    WorkflowDrift, WorkflowDriftPreview, WorkflowLastReview, WorkflowResolveAction,
+    WorkflowResolveRequest, WorkflowResolved, WorkflowReviewDraft, WorkflowReviewTarget,
+    WorkflowRevision,
 };
 
 /// Allowed root/dot-claude/saved workflow targets.
@@ -436,7 +436,7 @@ pub enum WorkflowNote {
     Status(WorkflowStatus),
     DriftPreview(Result<WorkflowDriftPreview, String>),
     Resolved(WorkflowResolved),
-    Review(WorkflowReviewEvent),
+    Review(WorkflowLastReview),
     Loaded {
         target: WorkflowTarget,
         path: PathBuf,
@@ -838,12 +838,12 @@ pub struct WorkflowUi {
     pub drift_resolving: bool,
     pub drift_error: Option<String>,
     pub review_open: bool,
-    pub review_choice: Option<(crate::model::Provider, String)>,
     pub review_target: Option<WorkflowReviewTarget>,
     pub review_file: Option<ReviewFileInput>,
     pub review_file_pending: Option<WorkflowTarget>,
     pub review_input_error: Option<String>,
-    pub review_event: Option<WorkflowReviewEvent>,
+    /// What the running (or last) review job was sent, to build its report from the result.
+    pub review_pending: Option<ReviewPending>,
     pub review_report: Option<WorkflowReviewReport>,
     pub review_run: Option<String>,
     pub review_rewrite_open: bool,
@@ -852,6 +852,8 @@ pub struct WorkflowUi {
     pub review_rewrite_destination: Option<WorkflowTarget>,
     pub previous_master_text: Option<String>,
     pub review_undo: Option<(WorkflowDoc, String)>,
+    /// What the rewrite replaced, until it is recorded as an undo step.
+    pub pending_rewrite: Option<crate::undo::DocSnap>,
     pub stage: WorkflowStage,
     pub target: Option<WorkflowTarget>,
     pub is_new: bool,
@@ -891,12 +893,11 @@ impl Default for WorkflowUi {
             drift_resolving: false,
             drift_error: None,
             review_open: false,
-            review_choice: None,
             review_target: None,
             review_file: None,
             review_file_pending: None,
             review_input_error: None,
-            review_event: None,
+            review_pending: None,
             review_report: None,
             review_run: None,
             review_rewrite_open: false,
@@ -905,6 +906,7 @@ impl Default for WorkflowUi {
             review_rewrite_destination: None,
             previous_master_text: None,
             review_undo: None,
+            pending_rewrite: None,
             stage: WorkflowStage::Idle,
             target: None,
             is_new: false,
@@ -930,19 +932,6 @@ impl Default for WorkflowUi {
             next_sec_seq: 1,
         }
     }
-}
-
-/// A review uses an explicitly selected, currently listed subscription model.
-pub fn reviewer_valid(
-    provider: crate::model::Provider,
-    model: &str,
-    providers: &[crate::model::ProviderInfo],
-) -> bool {
-    providers.iter().any(|p| {
-        p.cfg.provider == provider
-            && p.login == crate::model::LoginState::LoggedIn
-            && p.models.iter().any(|m| m == model)
-    })
 }
 impl WorkflowUi {
     /// Every reviewed file must have a known current byte revision. Missing or
@@ -1121,8 +1110,18 @@ impl WorkflowUi {
             return;
         }
         if let Some(text) = self.suggested_rewrite() {
+            let selected = self.selected_sec.clone();
+            self.pending_rewrite = self
+                .doc
+                .clone()
+                .map(|doc| crate::undo::DocSnap { doc, selected });
             self.review_undo = self.doc.take().map(|doc| (doc, text.clone()));
-            let doc = WorkflowDoc::from_core(&core::parse(&text));
+            let mut doc = WorkflowDoc::from_core(&core::parse(&text));
+            // Fresh ids: a box of the old document keeps its history for after an undo.
+            for s in &mut doc.sections {
+                self.next_sec_seq += 1;
+                s.id = format!("rw-{}", self.next_sec_seq);
+            }
             self.selected_sec = doc.sections.first().map(|s| s.id.clone());
             self.doc = Some(doc);
             self.structure_dirty = true;
@@ -1234,6 +1233,15 @@ impl WorkflowUi {
     }
 }
 
+/// The input of a review job as sent: the report it produces is built from this and the result.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReviewPending {
+    pub job: String,
+    pub target: WorkflowReviewTarget,
+    pub expected: Vec<WorkflowRevision>,
+    pub draft_hash: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub enum WorkflowMsg {
     /// Open the workflow screen (smart: keeps unsaved draft, else opens primary or creator).
@@ -1248,8 +1256,6 @@ pub enum WorkflowMsg {
     CloseDrift,
     OpenReview,
     CloseReview,
-    CancelReview,
-    SelectReviewer(crate::model::Provider, String),
     SelectReviewTarget(WorkflowReviewTarget),
     SelectReviewFile(WorkflowTarget),
     StartReview,

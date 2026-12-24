@@ -2,6 +2,41 @@
 use super::*;
 
 impl DemoPrd {
+    /// Dev aid (screenshots, `AM_DEMO_SEED`): two saved custom templates.
+    pub(crate) fn demo_templates() -> BTreeMap<String, am_engine::PrdTemplateLoaded> {
+        let mut out = BTreeMap::new();
+        for (n, (name, text)) in [
+            (
+                "Feature brief",
+                "## Opportunity\n\nWho needs this change, and why now?\n\n### Who is affected\n\n### Evidence\n\nTickets, interviews, numbers.\n\n## Scope\n\n### In scope\n\n- \n\n### Out of scope\n\n- \n\n## Launch criteria\n\nHow we know it worked.\n",
+            ),
+            ("Experiment", "## Hypothesis\n\n## Metric\n"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = format!("tpl-demo-{}", n + 100);
+            let sha256 = demo_hash(text.as_bytes());
+            let parsed = core::parse(text);
+            let entry = am_engine::PrdTemplateEntry {
+                id: id.clone(),
+                name: name.into(),
+                section_count: parsed.sections.iter().filter(|s| s.level > 0).count(),
+                subsection_count: parsed.sections.iter().filter(|s| s.level >= 3).count(),
+                revision: format!("{sha256}-{n}"),
+                sha256,
+            };
+            out.insert(
+                id,
+                am_engine::PrdTemplateLoaded {
+                    entry,
+                    text: text.into(),
+                },
+            );
+        }
+        out
+    }
+
     fn inventory(&self, id: &str) -> Option<am_engine::PrdAssetInventory> {
         let file = self.files.get(id)?;
         let assets = self.assets.get(id).cloned().unwrap_or_default();
@@ -102,7 +137,16 @@ impl DemoPrd {
                     let entry = am_engine::PrdTemplateEntry {
                         id: id.clone(),
                         name: name.into(),
-                        section_count: core::parse(&text).sections.len(),
+                        section_count: core::parse(&text)
+                            .sections
+                            .iter()
+                            .filter(|s| s.level > 0)
+                            .count(),
+                        subsection_count: core::parse(&text)
+                            .sections
+                            .iter()
+                            .filter(|s| s.level >= 3)
+                            .count(),
                         sha256,
                         revision: revision.clone(),
                     };

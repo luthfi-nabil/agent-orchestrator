@@ -547,6 +547,23 @@ impl Board {
         Ok(from)
     }
 
+    /// Move a card only when it is still in `from` (a board drag and drop, M27.5). A card that is
+    /// gone or was moved elsewhere in the meantime is refused and left as it is.
+    pub fn move_from(&mut self, id: &str, from: Status, to: Status) -> Result<()> {
+        let c = self
+            .card_mut(id)
+            .ok_or_else(|| Error::NotFound(format!("{id} no longer exists")))?;
+        if c.status != from {
+            return Err(Error::Invalid(format!(
+                "{} moved to {} elsewhere. Not moved.",
+                c.id,
+                c.status.as_str()
+            )));
+        }
+        c.status = to;
+        Ok(())
+    }
+
     pub fn edit(&mut self, id: &str, patch: CardPatch) -> Result<()> {
         let c = self
             .card_mut(id)

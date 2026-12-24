@@ -168,6 +168,12 @@ pub enum Target {
     Thread(String),
 }
 
+/// The undo key of the composer box of draft `key` (an agent id, `chat` or `thread:<id>`) in
+/// floor `floor`: one history per draft, the same in the main window, a moved window and the pop-out.
+pub fn undo_key(floor: FloorId, key: &str) -> crate::undo::UndoKey {
+    crate::undo::UndoKey::new("composer", format!("f{floor}/{key}"))
+}
+
 /// Draft key of the chat box. Agent names can never be `chat` (reserved) or contain a colon.
 pub const CHAT_KEY: &str = "chat";
 

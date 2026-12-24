@@ -150,6 +150,11 @@ pub(crate) struct Runtime {
     pub turn_starts: u32,
     /// Background tasks / session crons state from the last Claude `Stop` hook (M23c-B02).
     pub bg_work: am_core::sleep::BgWorkState,
+    /// Open queue items that were already waiting when this session started (a restart): none is
+    /// typed while the new terminal still shows nothing, as a dialog may be about to be painted.
+    pub restored_open: std::collections::HashSet<String>,
+    /// Since when such an item is held because the terminal is still blank.
+    pub blank_held: Option<Instant>,
 }
 
 fn is_question_tool(name: &str) -> bool {
@@ -480,6 +485,8 @@ impl Runtime {
             open_questions: OpenQuestions::default(),
             turn_starts: 0,
             bg_work: am_core::sleep::BgWorkState::None,
+            restored_open: Default::default(),
+            blank_held: None,
         }
     }
 

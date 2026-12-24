@@ -1,5 +1,6 @@
 //! UI and FakeBackend tests for the project workflow file feature (M24a-F05, plan-m24.md §8).
 
+use super::headless_ui::Headed;
 use std::path::PathBuf;
 
 use iced::widget::text_editor;
@@ -906,10 +907,8 @@ fn selecting_review_files_preserves_editor_and_previews_exact_input() {
 
 #[test]
 fn late_review_events_cannot_replace_the_last_success() {
-    use crate::workflow::{
-        WorkflowNote, WorkflowReviewEvent, WorkflowReviewPhase, WorkflowReviewReport,
-        WorkflowReviewTarget,
-    };
+    use crate::ai_job::{AiJobEvent, AiJobKind, AiJobNote, AiJobPhase, AiJobResult};
+    use crate::workflow::{WorkflowReviewReport, WorkflowReviewTarget};
     let mut rig = Rig::new("m26b-review-late");
     let fid = rig.fid;
     rig.send(WorkflowMsg::OpenReview);
@@ -925,31 +924,48 @@ fn late_review_events_cannot_replace_the_last_success() {
     let ui = rig.app.workflow_ui.get_mut(&fid).unwrap();
     ui.review_report = Some(report.clone());
     ui.review_run = Some("new".into());
-    rig.app.apply_workflow_note(
+    ui.review_pending = Some(crate::workflow::ReviewPending {
+        job: "new".into(),
+        target: WorkflowReviewTarget::Draft,
+        expected: Vec::new(),
+        draft_hash: None,
+    });
+    let ev = |job: &str, phase, result: Option<AiJobResult>| AiJobEvent {
+        job: job.into(),
+        kind: AiJobKind::WorkflowReview,
+        phase,
+        step: None,
+        reason: None,
+        temp: None,
+        started_at: None,
+        provider: "codex".into(),
+        model: "demo".into(),
+        result,
+        warnings: Vec::new(),
+        prd: None,
+        generate: None,
+    };
+    // A finished job that is not the current one changes nothing.
+    rig.app.apply_ai_job_note(
         fid,
-        WorkflowNote::Review(WorkflowReviewEvent {
-            run_id: "old".into(),
-            phase: WorkflowReviewPhase::Completed,
-            reason: None,
-            report: Some(WorkflowReviewReport {
+        AiJobNote::Event(Box::new(ev(
+            "old",
+            AiJobPhase::Completed,
+            Some(AiJobResult {
                 markdown: "late".into(),
-                ..report.clone()
+                ..Default::default()
             }),
-        }),
+        ))),
     );
     assert_eq!(rig.ui().review_report.as_ref(), Some(&report));
     assert_eq!(rig.ui().review_run.as_deref(), Some("new"));
-    rig.app.apply_workflow_note(
+    // The current job being cancelled keeps the last success as well.
+    rig.app.apply_ai_job_note(
         fid,
-        WorkflowNote::Review(WorkflowReviewEvent {
-            run_id: "new".into(),
-            phase: WorkflowReviewPhase::Cancelled,
-            reason: None,
-            report: None,
-        }),
+        AiJobNote::Event(Box::new(ev("new", AiJobPhase::Cancelled, None))),
     );
     assert_eq!(rig.ui().review_report.as_ref(), Some(&report));
-    assert!(rig.ui().review_run.is_none());
+    assert!(rig.ui().review_pending.is_none());
 }
 
 #[test]
@@ -1009,9 +1025,19 @@ fn non_drift_root_revision_changes_disable_review_and_rewrite() {
     assert_eq!(rig.ui().raw_text, "# Original root\n");
 }
 
+fn logged_in_choice(rig: &Rig) -> (crate::model::Provider, String) {
+    rig.app
+        .providers
+        .iter()
+        .find(|p| p.login == LoginState::LoggedIn && !p.models.is_empty())
+        .map(|p| (p.cfg.provider, p.models[0].clone()))
+        .expect("demo logged-in provider")
+}
+
 #[test]
-fn unavailable_review_keeps_draft_and_exact_diff_without_launching() {
-    let mut rig = Rig::new("m26b-unavailable-review");
+fn review_job_runs_to_a_report_and_leaves_the_draft_alone() {
+    use crate::ai_job::{AiJobMsg, AiJobPhase, AiUse};
+    let mut rig = Rig::new("m27-review-job");
     let fake = rig
         .app
         .backend
@@ -1019,7 +1045,6 @@ fn unavailable_review_keeps_draft_and_exact_diff_without_launching() {
         .unwrap()
         .downcast_mut::<FakeBackend>()
         .unwrap();
-    fake.set_workflow_review_available(false);
     fake.workflow_mut(rig.fid)
         .unwrap()
         .set_file(WorkflowTarget::SavedConfigMd, "# Master\n");
@@ -1028,43 +1053,83 @@ fn unavailable_review_keeps_draft_and_exact_diff_without_launching() {
     rig.send(WorkflowMsg::OpenReview);
     let draft = doc_render(rig.ui().doc.as_ref().unwrap());
     let outbound = rig.ui().review_outbound_text().unwrap();
-    let choice = rig
-        .app
-        .providers
-        .iter()
-        .find(|p| p.login == LoginState::LoggedIn && !p.models.is_empty())
-        .map(|p| (p.cfg.provider, p.models[0].clone()))
-        .expect("demo logged-in provider");
-    rig.send(WorkflowMsg::SelectReviewer(choice.0, choice.1.clone()));
-    rig.send(WorkflowMsg::StartReview);
-    assert!(rig.ui().review_run.is_none());
-    assert!(rig.ui().review_report.is_none());
-    assert_eq!(rig.ui().review_choice.as_ref(), Some(&choice));
+    let (provider, model) = logged_in_choice(&rig);
+    let _ = rig.app.update(Message::AiJob(AiJobMsg::PickProvider(
+        AiUse::WorkflowReview,
+        provider,
+    )));
+    let _ = rig.app.update(Message::AiJob(AiJobMsg::PickModel(
+        AiUse::WorkflowReview,
+        model.clone(),
+    )));
     assert_eq!(
-        rig.ui().review_outbound_text().as_deref(),
-        Some(outbound.as_str())
+        rig.app.ai_choice(AiUse::WorkflowReview),
+        (provider, model.clone())
     );
+    rig.send(WorkflowMsg::StartReview);
+    let job = rig.ui().review_run.clone().expect("job id");
+    assert!(rig.ui().review_pending.is_some());
+    // The fake walks Starting, Running, Completed on timers (about 9 s of ticks).
+    for _ in 0..200 {
+        rig.tick();
+    }
+    let ev = rig.app.ai_ui[&rig.fid].jobs.get(&job).expect("job event");
+    assert_eq!(ev.phase, AiJobPhase::Completed);
+    let report = rig.ui().review_report.as_ref().expect("report");
+    assert_eq!(report.provider, provider.id());
+    assert_eq!(report.model, model);
+    assert!(report.markdown.contains("workflow-rewrite"));
+    assert!(rig.ui().review_pending.is_none());
+    // Nothing touched the editor or the exact input.
     assert_eq!(doc_render(rig.ui().doc.as_ref().unwrap()), draft);
     assert!(rig.ui().is_dirty());
-    // An unavailable response after submission has the same local safety properties.
-    use crate::workflow::{WorkflowNote, WorkflowReviewEvent, WorkflowReviewPhase};
-    rig.app.workflow_ui.get_mut(&rig.fid).unwrap().review_run = Some("unavailable".into());
-    rig.app.apply_workflow_note(
-        rig.fid,
-        WorkflowNote::Review(WorkflowReviewEvent {
-            run_id: "unavailable".into(),
-            phase: WorkflowReviewPhase::Unavailable,
-            reason: Some("Isolation unverified".into()),
-            report: None,
-        }),
-    );
-    assert!(rig.ui().review_run.is_none());
-    assert_eq!(rig.ui().review_choice.as_ref(), Some(&choice));
     assert_eq!(
         rig.ui().review_outbound_text().as_deref(),
         Some(outbound.as_str())
     );
-    assert_eq!(doc_render(rig.ui().doc.as_ref().unwrap()), draft);
+    let _ = screens::workflow::view(&rig.app);
+}
+
+#[test]
+fn review_does_not_start_for_a_logged_out_provider_or_unknown_model() {
+    use crate::ai_job::{AiJobMsg, AiUse};
+    let mut rig = Rig::new("m27-review-blocked");
+    let fake = rig
+        .app
+        .backend
+        .as_any_mut()
+        .unwrap()
+        .downcast_mut::<FakeBackend>()
+        .unwrap();
+    fake.workflow_mut(rig.fid)
+        .unwrap()
+        .set_file(WorkflowTarget::SavedConfigMd, "# Master\n");
+    rig.send(WorkflowMsg::OpenScreen);
+    rig.send(WorkflowMsg::OpenReview);
+    assert!(rig.ui().review_outbound_text().is_some());
+    let (provider, _) = logged_in_choice(&rig);
+    // An unknown model is refused with a reason and nothing starts.
+    let _ = rig.app.update(Message::AiJob(AiJobMsg::PickModel(
+        AiUse::WorkflowReview,
+        "no-such-model".into(),
+    )));
+    rig.send(WorkflowMsg::StartReview);
+    assert!(rig.ui().review_run.is_none());
+    assert!(crate::screens::ai_pick::blocker(&rig.app, AiUse::WorkflowReview).is_some());
+    // A logged-out provider is refused too.
+    let _ = rig.app.update(Message::AiJob(AiJobMsg::PickProvider(
+        AiUse::WorkflowReview,
+        provider,
+    )));
+    for p in &mut rig.app.providers {
+        if p.cfg.provider == provider {
+            p.login = LoginState::NotLoggedIn;
+        }
+    }
+    rig.send(WorkflowMsg::StartReview);
+    assert!(rig.ui().review_run.is_none());
+    let reason = crate::screens::ai_pick::blocker(&rig.app, AiUse::WorkflowReview).unwrap();
+    assert!(reason.contains("Not logged in"), "{reason}");
     let _ = screens::workflow::view(&rig.app);
 }
 
@@ -1151,4 +1216,235 @@ fn incomplete_revision_coverage_disables_review_and_preserves_editor() {
     assert!(ui.suggested_rewrite().is_none());
     assert_eq!(ui.raw_text, "# Master\n");
     assert_eq!(doc_render(ui.doc.as_ref().unwrap()), "# Master\n");
+}
+
+/// The workflow editor in a headless window with a suggested rewrite ready to load;
+/// `before_load` runs before it is loaded.
+fn load_workflow_rewrite(
+    tag: &str,
+    before_load: impl FnOnce(&mut Rig, &mut Headed),
+) -> (Rig, Headed) {
+    use crate::workflow::{WorkflowReviewReport, WorkflowReviewTarget, WorkflowRevision};
+    let mut rig = Rig::new(tag);
+    let fid = rig.fid;
+    let fake = rig
+        .app
+        .backend
+        .as_any_mut()
+        .unwrap()
+        .downcast_mut::<FakeBackend>()
+        .unwrap();
+    fake.workflow_mut(fid).unwrap().set_file(
+        WorkflowTarget::SavedConfigMd,
+        "# Master\n\n## Rules\n\nbody\n",
+    );
+    rig.send(WorkflowMsg::OpenScreen);
+    let mut ui = Headed::new(&mut rig.app);
+    ui.resize(1600.0, 2000.0);
+    ui.redraw(&mut rig.app);
+    before_load(&mut rig, &mut ui);
+    let target = WorkflowReviewTarget::File(WorkflowTarget::SavedConfigMd.to_core());
+    let draft = rig.ui().is_dirty();
+    let report = WorkflowReviewReport {
+        target: if draft {
+            WorkflowReviewTarget::Draft
+        } else {
+            target
+        },
+        expected_hashes: vec![WorkflowRevision {
+            target: WorkflowTarget::SavedConfigMd.to_core(),
+            hash: rig.ui().hash.clone(),
+            modified: None,
+        }],
+        draft_hash: draft.then(|| {
+            am_core::prd_template::sha(doc_render(rig.ui().doc.as_ref().unwrap()).as_bytes())
+        }),
+        provider: "codex".into(),
+        model: "test".into(),
+        time: String::new(),
+        markdown: "````workflow-rewrite\n# Rewritten\n\n## Rules\n\nnew body\n````".into(),
+    };
+    let wf = rig.app.workflow_ui.get_mut(&fid).unwrap();
+    if draft {
+        wf.review_target = Some(WorkflowReviewTarget::Draft);
+    }
+    wf.review_report = Some(report);
+    rig.send(WorkflowMsg::PreviewRewrite);
+    rig.send(WorkflowMsg::ConfirmRewrite);
+    ui.redraw(&mut rig.app);
+    (rig, ui)
+}
+
+fn workflow_text(rig: &Rig) -> String {
+    doc_render(rig.ui().doc.as_ref().unwrap())
+}
+
+/// The description box of the section "Rules", after selecting it.
+fn workflow_desc(rig: &mut Rig) -> String {
+    let id = rig.ui().doc.as_ref().unwrap().sections[1].id.clone();
+    rig.send(WorkflowMsg::SelectSection(id.clone()));
+    format!("workflow.desc@f{}/{id}", rig.fid)
+}
+
+/// M27 F7 (AMN-183): "Load rewrite into editor" is one undo step: Ctrl+Z puts the document back.
+#[test]
+fn m27_fe3_loading_a_workflow_rewrite_is_one_undo_step() {
+    let mut before = String::new();
+    let (mut rig, mut ui) =
+        load_workflow_rewrite("m27-fe3-rewrite", |rig, _| before = workflow_text(rig));
+    let after = workflow_text(&rig);
+    assert!(after.contains("# Rewritten"), "{after}");
+    assert!(rig.ui().is_dirty());
+    assert!(!ui.any_focused(&rig.app));
+    ui.undo(&mut rig.app, false);
+    assert_eq!(workflow_text(&rig), before);
+    assert!(!rig.ui().is_dirty(), "the saved text is back");
+    ui.undo(&mut rig.app, true);
+    assert_eq!(workflow_text(&rig), after);
+    assert!(rig.ui().is_dirty());
+    // With the description box focused.
+    let desc = workflow_desc(&mut rig);
+    ui.click_box(&mut rig.app, &desc);
+    ui.undo(&mut rig.app, false);
+    assert_eq!(workflow_text(&rig), before);
+    ui.undo(&mut rig.app, true);
+    assert_eq!(workflow_text(&rig), after);
+}
+
+#[test]
+fn a6_5_workflow_typing_and_rewrite_undo_in_the_order_they_happened() {
+    let mut unedited = String::new();
+    let mut typed = String::new();
+    let (mut rig, mut ui) = load_workflow_rewrite("a6-5-wf-order", |rig, ui| {
+        unedited = workflow_text(rig);
+        let desc = workflow_desc(rig);
+        ui.click_box(&mut rig.app, &desc);
+        ui.type_text(&mut rig.app, "mine");
+        typed = workflow_text(rig);
+    });
+    assert_ne!(unedited, typed);
+    let after = workflow_text(&rig);
+    let desc = workflow_desc(&mut rig);
+    ui.click_box(&mut rig.app, &desc);
+    ui.type_text(&mut rig.app, "w");
+    let newer = workflow_text(&rig);
+    ui.unfocus(&mut rig.app);
+    for want in [&after, &typed, &unedited] {
+        ui.undo(&mut rig.app, false);
+        assert_eq!(&workflow_text(&rig), want);
+    }
+    for want in [&typed, &after, &newer] {
+        ui.undo(&mut rig.app, true);
+        assert_eq!(&workflow_text(&rig), want);
+    }
+}
+
+#[test]
+fn a6_5_the_workflow_button_and_the_keys_share_one_step() {
+    let mut before = String::new();
+    let (mut rig, mut ui) =
+        load_workflow_rewrite("a6-5-wf-button", |rig, _| before = workflow_text(rig));
+    let after = workflow_text(&rig);
+    ui.click_text(&mut rig.app, "Undo suggested rewrite");
+    assert_eq!(workflow_text(&rig), before);
+    ui.undo(&mut rig.app, true);
+    assert_eq!(workflow_text(&rig), after);
+    ui.undo(&mut rig.app, false);
+    assert_eq!(workflow_text(&rig), before);
+}
+
+/// A1.13 (m27-fix2): Close returns to the editor while the review keeps running; the toolbar
+/// strip shows the job; "Show review" opens the panel on the same job; the job finishes by itself.
+#[test]
+fn a1_13_close_while_a_review_runs_keeps_the_job_and_show_reopens_it() {
+    use crate::ai_job::{AiJobMsg, AiJobPhase, AiUse};
+    let mut rig = Rig::new("a1-13-close");
+    let fake = rig
+        .app
+        .backend
+        .as_any_mut()
+        .unwrap()
+        .downcast_mut::<FakeBackend>()
+        .unwrap();
+    fake.workflow_mut(rig.fid)
+        .unwrap()
+        .set_file(WorkflowTarget::SavedConfigMd, "# Master\n");
+    rig.send(WorkflowMsg::OpenScreen);
+    rig.send(WorkflowMsg::OpenReview);
+    let (provider, model) = logged_in_choice(&rig);
+    let _ = rig.app.update(Message::AiJob(AiJobMsg::PickProvider(
+        AiUse::WorkflowReview,
+        provider,
+    )));
+    let _ = rig.app.update(Message::AiJob(AiJobMsg::PickModel(
+        AiUse::WorkflowReview,
+        model,
+    )));
+    rig.send(WorkflowMsg::StartReview);
+    let job = rig.ui().review_run.clone().expect("job id");
+    let phase = |rig: &Rig| rig.app.ai_ui[&rig.fid].jobs.get(&job).map(|e| e.phase);
+    let mut guard = 0;
+    while !matches!(phase(&rig), Some(AiJobPhase::Running)) {
+        rig.tick();
+        guard += 1;
+        assert!(guard < 400, "the fake job never reached Running");
+    }
+    assert!(rig.ui().review_open);
+
+    // Close: the editor is back, the job is not cancelled, the toolbar strip is there.
+    rig.send(WorkflowMsg::CloseReview);
+    assert!(!rig.ui().review_open);
+    assert_eq!(rig.ui().review_run.as_deref(), Some(job.as_str()));
+    assert_eq!(
+        phase(&rig),
+        Some(AiJobPhase::Running),
+        "Close must not cancel"
+    );
+    let shown = screens::workflow::toolbar_job(&rig.app, rig.ui()).expect("toolbar job");
+    assert!(!shown.phase.is_final());
+    let _ = screens::workflow::view(&rig.app);
+
+    // Show review: the panel opens on the same, still running job.
+    rig.send(WorkflowMsg::OpenReview);
+    assert!(rig.ui().review_open);
+    assert_eq!(rig.ui().review_run.as_deref(), Some(job.as_str()));
+    assert_eq!(phase(&rig), Some(AiJobPhase::Running));
+    let _ = screens::workflow::view(&rig.app);
+
+    // Close again and let it finish: the report arrives without the panel being open.
+    rig.send(WorkflowMsg::CloseReview);
+    for _ in 0..400 {
+        rig.tick();
+        if phase(&rig) == Some(AiJobPhase::Completed) {
+            break;
+        }
+    }
+    assert_eq!(phase(&rig), Some(AiJobPhase::Completed));
+    assert!(!rig.ui().review_open);
+    assert!(
+        rig.ui().review_report.is_some(),
+        "the report is kept for Show review"
+    );
+    let done = screens::workflow::toolbar_job(&rig.app, rig.ui()).expect("job event");
+    assert!(
+        done.phase.is_final(),
+        "a finished job draws no running strip"
+    );
+    let _ = screens::workflow::view(&rig.app);
+}
+
+#[test]
+fn a6_5_reloading_the_workflow_file_forgets_the_rewrite_step() {
+    let (mut rig, mut ui) = load_workflow_rewrite("a6-5-wf-reload", |rig, ui| {
+        let desc = workflow_desc(rig);
+        ui.click_box(&mut rig.app, &desc);
+        ui.type_text(&mut rig.app, "discarded");
+    });
+    rig.send(WorkflowMsg::Reload);
+    rig.tick();
+    ui.redraw(&mut rig.app);
+    let reloaded = workflow_text(&rig);
+    assert!(!rig.ui().is_dirty());
+    ui.undo(&mut rig.app, false);
+    assert_eq!(workflow_text(&rig), reloaded);
 }

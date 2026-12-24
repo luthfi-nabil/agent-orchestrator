@@ -98,7 +98,7 @@ dependencies = [
 
 [[package]]
 name = "am-app"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "am-core",
  "am-engine",
@@ -106,6 +106,7 @@ dependencies = [
  "chrono",
  "clipboard-win",
  "iced",
+ "iced_runtime",
  "open",
  "png",
  "pulldown-cmark",
@@ -118,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "am-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "chrono",
  "fs4",
@@ -132,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "am-engine"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "am-core",
  "am-media",
@@ -160,14 +161,14 @@ dependencies = [
 
 [[package]]
 name = "am-helper"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "am-engine",
 ]
 
 [[package]]
 name = "am-media"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "cpal",
  "hound",
@@ -179,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "am-term"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
  "portable-pty",

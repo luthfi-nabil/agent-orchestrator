@@ -378,6 +378,21 @@ impl App {
         };
 
         match msg {
+            FloorWinMsg::AgentsScroll(m) => {
+                use crate::agents_scroll::AgentsScrollMsg;
+                let Some(mw) = self.moved_windows.get_mut(&win) else {
+                    return Task::none();
+                };
+                return match m {
+                    AgentsScrollMsg::Scrolled { x, y, .. } => mw.scroll.body_moved(x, y),
+                    AgentsScrollMsg::Names { y } => mw.scroll.names_moved(y),
+                    AgentsScrollMsg::Header { x } => mw.scroll.header_moved(x),
+                    AgentsScrollMsg::Hover(id) => {
+                        mw.scroll.hover = id;
+                        Task::none()
+                    }
+                };
+            }
             FloorWinMsg::SelectAgent(id) => {
                 if let Some(mw) = self.moved_windows.get_mut(&win) {
                     mw.selected = Some(id.clone());

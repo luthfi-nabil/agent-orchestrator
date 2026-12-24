@@ -1707,3 +1707,71 @@ fn offline_custom_catalogs_keep_saved_default_and_skip_choice() {
     drop(b);
     let _ = std::fs::remove_dir_all(tmp);
 }
+
+/// M27 F5 (AMN-183): a drop the engine refuses (the card was moved elsewhere during the drag, or is
+/// gone) comes back through `engine_backend` as a `Fault` with the code `board.card_move` and a
+/// plain sentence; `tasks.json` keeps the outside value.
+#[test]
+fn m27_a_refused_board_drop_reaches_the_ui_as_a_plain_fault() {
+    let mut b = EngineBackend::with_config(EngineConfig::default());
+    let p = proj("m27drop");
+    let id = b.open_floor(p.clone()).unwrap();
+    wait_floor(&mut b, id, |s| s.agents.iter().any(|a| a.id == "lead"));
+    let tasks = p.join(".agentmonitor").join("tasks.json");
+    std::fs::write(
+        &tasks,
+        serde_json::json!({"tasks":[{"id":"AMN-12","title":"x","status":"todo"}]}).to_string(),
+    )
+    .unwrap();
+    wait_floor(&mut b, id, |s| s.board.cards.len() == 1);
+    // An agent moves the card to doing while the user drags it from todo.
+    std::fs::write(
+        &tasks,
+        serde_json::json!({"tasks":[{"id":"AMN-12","title":"x","status":"doing"}]}).to_string(),
+    )
+    .unwrap();
+    wait_floor(&mut b, id, |s| {
+        s.board
+            .card("AMN-12")
+            .is_some_and(|c| c.status == CardStatus::Doing)
+    });
+    let drop = |card: &str| EngineCommand::BoardDrop {
+        card: card.into(),
+        from: crate::cmd::status_to_core(CardStatus::Todo),
+        to: crate::cmd::status_to_core(CardStatus::Done),
+    };
+    let wait_fault = |b: &mut EngineBackend| -> crate::bridge::FaultView {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(20) {
+            for e in b.poll() {
+                if let EngineEvent::Fault { floor, fault } = e {
+                    assert_eq!(floor, id);
+                    if fault.code == "board.card_move" {
+                        return fault;
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        panic!("no board.card_move fault reached the UI");
+    };
+    b.send(id, drop("AMN-12"));
+    let f = wait_fault(&mut b);
+    assert_eq!(f.text, "AMN-12 moved to doing elsewhere. Not moved.");
+    assert!(f.is_error);
+    let on_disk: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&tasks).unwrap()).unwrap();
+    assert_eq!(on_disk["tasks"][0]["status"], "doing");
+
+    // A card that no longer exists is refused the same way.
+    b.send(id, drop("AMN-99"));
+    let f = wait_fault(&mut b);
+    assert_eq!(f.text, "AMN-99 no longer exists");
+
+    // The app shows it as its error toast, text as the engine wrote it.
+    let (mut app, _) = crate::app::App::new(Box::new(crate::fake::FakeBackend::new()));
+    app.faults.push(id, f);
+    let toast = app.faults.toast.as_ref().expect("a toast");
+    assert_eq!(toast.view.text, "AMN-99 no longer exists");
+    assert_eq!(toast.view.code, "board.card_move");
+}

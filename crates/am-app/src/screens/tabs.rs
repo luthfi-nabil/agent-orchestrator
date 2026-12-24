@@ -2,15 +2,14 @@
 //! dropdowns ("⋯ n" overflow and "＋" add / reopen), the open-folder dialog and the close-tab
 //! confirmation. Fixed-width tabs keep the dropdown positions predictable.
 
-use iced::widget::{
-    button, column, container, mouse_area, row, scrollable, text_input, tooltip, Space,
-};
+use iced::widget::{button, column, container, mouse_area, row, scrollable, tooltip, Space};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 use crate::app::{App, Message, TabKey, TabMenu};
 use crate::model::*;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 pub const H_TABBAR: f32 = 40.0;
 const TAB_W: f32 = 214.0;
@@ -767,13 +766,21 @@ pub fn open_dialog<'a>(app: &'a App, path: &'a str) -> Element<'a, Message> {
         column![
             bold("Folder", TS_SM, t.text),
             row![
-                text_input("D:\\Projects\\my-project", path)
-                    .on_input(Message::OpenFolderPath)
-                    .on_submit(Message::OpenFolderGo(p.clone()))
-                    .font(MONO)
-                    .size(TS_MD)
-                    .padding(Padding::from([6.0, SP_3]))
-                    .style(move |_, s| input_style(&t, s, !path.trim().is_empty() && !typed_ok)),
+                undo_input(
+                    UndoKey::new("tabs.path", ""),
+                    "D:\\Projects\\my-project",
+                    path,
+                    Message::OpenFolderPath
+                )
+                .on_submit(Message::OpenFolderGo(p.clone()))
+                .font(MONO)
+                .size(TS_MD)
+                .padding(Padding::from([6.0, SP_3]))
+                .style(move |_, s| input_style(
+                    &t,
+                    s,
+                    !path.trim().is_empty() && !typed_ok
+                )),
                 btn(&t, "Browse…", Btn::Default, Some(Message::OpenFolderBrowse)),
             ]
             .spacing(SP_2),

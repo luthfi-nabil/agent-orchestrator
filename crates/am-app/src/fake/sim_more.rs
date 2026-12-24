@@ -86,6 +86,26 @@ impl FloorSim {
                 return;
             }
         }
+        if let EngineCommand::PrdDraftAccept {
+            draft,
+            title,
+            owner,
+            milestone,
+            text,
+        } = &cmd
+        {
+            self.init_prd();
+            let fid = self.fid;
+            if let Some(p) = self.prd.as_mut() {
+                let evs = p.accept_draft(fid, draft, title, owner, milestone, text);
+                self.events.extend(evs);
+            }
+            self.emit_floor();
+        }
+        if let Some(evs) = self.ai_jobs.handle(self.fid, &cmd) {
+            self.events.extend(evs);
+            return;
+        }
         if matches!(
             cmd,
             EngineCommand::WorkflowStatus
@@ -94,8 +114,6 @@ impl FloorSim {
                 | EngineCommand::WorkflowSave(..)
                 | EngineCommand::WorkflowDriftPreview { .. }
                 | EngineCommand::WorkflowResolve(..)
-                | EngineCommand::WorkflowReviewStart { .. }
-                | EngineCommand::WorkflowReviewCancel { .. }
                 | EngineCommand::WorkflowReviewLast
         ) {
             self.init_workflow();
@@ -762,6 +780,24 @@ impl FloorSim {
                     }
                     for a in f.board.asks.iter_mut().filter(|a| a.card == card) {
                         a.card_status = to;
+                    }
+                }
+                self.emit_floor();
+            }
+            EngineCommand::BoardDrop { card, from, to } => {
+                // Like the engine: moves only when the card still has status `from`.
+                if let Some(f) = self.floor.as_mut() {
+                    let (from, to) = (cmd::status_from_core(from), cmd::status_from_core(to));
+                    if let Some(c) = f
+                        .board
+                        .cards
+                        .iter_mut()
+                        .find(|c| c.id == card && c.status == from)
+                    {
+                        c.status = to;
+                        for a in f.board.asks.iter_mut().filter(|a| a.card == card) {
+                            a.card_status = to;
+                        }
                     }
                 }
                 self.emit_floor();
@@ -1489,6 +1525,8 @@ impl FloorSim {
 
     pub(super) fn poll(&mut self) -> Vec<EngineEvent> {
         self.tick += 1;
+        let ai = self.ai_jobs.poll(self.fid);
+        self.events.extend(ai);
         let mut queue_changed = false;
         if self.floor.is_some() {
             let notes = self.activity.step();

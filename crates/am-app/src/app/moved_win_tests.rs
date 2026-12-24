@@ -1046,3 +1046,78 @@ fn moved_window_maximized_state_and_stale_app_handle_guard() {
 
     cleanup_dirs(&dirs);
 }
+
+/// M27 F6 (AMN-183): below its minimum width a moved window's list keeps the agent names pinned and
+/// scrolls the rest sideways; each window has its own scroll state and widget ids.
+#[test]
+fn m27_fe3_moved_window_list_has_pinned_names_and_its_own_scroll_state() {
+    use crate::agents_scroll::AgentsScrollMsg;
+    let (mut app, _main, dirs) = app_with_dirs(&["pin-a", "pin-b", "pin-c"]);
+    let (key_b, key_c) = (app.tabs[1].key, app.tabs[2].key);
+    app.activate(0);
+    let _ = app.update(Message::MoveTabToWindow(key_b));
+    let _ = app.update(Message::MoveTabToWindow(key_c));
+    let win_b = app.moved_win_of_tab(key_b).expect("moved b").win;
+    let win_c = app.moved_win_of_tab(key_c).expect("moved c").win;
+
+    // The pinned layout builds for both widths, with the rows of that floor.
+    for win in [win_b, win_c] {
+        let mw = &app.moved_windows[&win];
+        let floor = app.floor_snapshot_by_id(mw.floor).expect("floor snapshot");
+        for narrow in [true, false] {
+            let _ = crate::screens::floor_win::pinned_table(&app, mw, floor, narrow);
+        }
+    }
+
+    // Own state: scrolling window B moves neither window C nor the main list.
+    let _ = app.update(Message::FloorWin(
+        win_b,
+        FloorWinMsg::AgentsScroll(AgentsScrollMsg::Scrolled {
+            win: win_b,
+            x: 120.0,
+            y: 30.0,
+        }),
+    ));
+    let b = &app.moved_windows[&win_b].scroll;
+    assert_eq!((b.x, b.y), (120.0, 30.0));
+    let c = &app.moved_windows[&win_c].scroll;
+    assert_eq!((c.x, c.y), (0.0, 0.0));
+    assert_eq!((app.agents_scroll.x, app.agents_scroll.y), (0.0, 0.0));
+
+    // The names pane (wheel over it) and the header pass their offset on to the same state.
+    let _ = app.update(Message::FloorWin(
+        win_b,
+        FloorWinMsg::AgentsScroll(AgentsScrollMsg::Names { y: 60.0 }),
+    ));
+    assert_eq!(app.moved_windows[&win_b].scroll.y, 60.0);
+    let _ = app.update(Message::FloorWin(
+        win_b,
+        FloorWinMsg::AgentsScroll(AgentsScrollMsg::Header { x: 40.0 }),
+    ));
+    assert_eq!(app.moved_windows[&win_b].scroll.x, 40.0);
+    let _ = app.update(Message::FloorWin(
+        win_c,
+        FloorWinMsg::AgentsScroll(AgentsScrollMsg::Hover(Some("lead".into()))),
+    ));
+    assert_eq!(
+        app.moved_windows[&win_c].scroll.hover.as_deref(),
+        Some("lead")
+    );
+    assert!(app.moved_windows[&win_b].scroll.hover.is_none());
+
+    // Own widget ids per window, none shared with the main list.
+    let ids = |w: iced::window::Id| {
+        let s = &app.moved_windows[&w].scroll;
+        [s.body(), s.names(), s.header()]
+    };
+    let main = [
+        crate::agents_scroll::body_id(),
+        crate::agents_scroll::names_id(),
+        crate::agents_scroll::header_id(),
+    ];
+    for (i, id) in ids(win_b).iter().enumerate() {
+        assert_ne!(id, &ids(win_c)[i]);
+        assert_ne!(id, &main[i]);
+    }
+    cleanup_dirs(&dirs);
+}

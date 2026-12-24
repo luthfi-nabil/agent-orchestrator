@@ -556,6 +556,8 @@ impl Floor {
             Some("archived agents cannot be handed off".into())
         } else if rec.is_assist() {
             Some("the meeting assistant cannot be handed off".into())
+        } else if rec.is_app_duty() {
+            Some("an AI job's temp cannot be handed off".into())
         } else if tearing_down {
             Some("temp has already finished and is tearing down".into())
         } else if rec.handed_off_to.is_some() {
@@ -643,7 +645,7 @@ impl Floor {
             .filter(|a| {
                 a.id != source
                     && !a.archived
-                    && !a.is_assist()
+                    && !a.is_app_duty()
                     && !self.teardowns.is_tearing_down(&a.id)
                     && a.handed_off_to.is_none()
             })
@@ -734,6 +736,13 @@ impl Floor {
                 "the meeting assistant cannot be handed off".into(),
             );
         }
+        if src_rec.is_app_duty() {
+            return fail(
+                self,
+                "handoff.refused",
+                "an AI job's temp cannot be handed off".into(),
+            );
+        }
         if self.teardowns.is_tearing_down(source) {
             return fail(
                 self,
@@ -773,7 +782,7 @@ impl Floor {
                     );
                 }
                 if t_rec.archived
-                    || t_rec.is_assist()
+                    || t_rec.is_app_duty()
                     || self.teardowns.is_tearing_down(&tid)
                     || self.stops.has_finalize_remove(&tid)
                     || t_rec.handed_off_to.is_some()

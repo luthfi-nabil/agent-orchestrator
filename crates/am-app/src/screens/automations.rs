@@ -6,7 +6,6 @@
 
 use iced::widget::{
     column, container, mouse_area, opaque, pick_list, row, scrollable, stack, text_editor,
-    text_input,
 };
 use iced::{Alignment, Color, Element, Length, Padding};
 
@@ -16,6 +15,7 @@ use crate::app::{App, Message, Screen};
 use crate::automations::*;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 fn m(a: AutoMsg) -> Message {
     Message::Auto(a)
@@ -62,35 +62,44 @@ pub fn field<'a>(
 
 pub fn input<'a>(
     t: &Tokens,
+    scope: String,
     value: &str,
     placeholder: &str,
-    on: impl Fn(String) -> AutoMsg + 'a,
+    on: impl Fn(String) -> AutoMsg + Send + Sync + 'static,
     invalid: bool,
 ) -> El<'a> {
     let t = *t;
-    text_input(placeholder, value)
-        .on_input(move |s| m(on(s)))
-        .size(TS_MD)
-        .padding(Padding::from([6.0, SP_3]))
-        .style(move |_, s| input_style(&t, s, invalid))
-        .into()
+    undo_input(
+        UndoKey::new("automations.input", format!("{scope}{placeholder}")),
+        placeholder,
+        value,
+        move |s| m(on(s)),
+    )
+    .size(TS_MD)
+    .padding(Padding::from([6.0, SP_3]))
+    .style(move |_, s| input_style(&t, s, invalid))
+    .into()
 }
 
 pub fn editor<'a>(
     t: &Tokens,
+    scope: String,
     content: &'a text_editor::Content,
     placeholder: &'a str,
     invalid: bool,
 ) -> El<'a> {
     let t = *t;
-    text_editor(content)
-        .placeholder(placeholder)
-        .on_action(|a| m(AutoMsg::FBody(a)))
-        .size(TS_MD)
-        .height(Length::Fixed(110.0))
-        .padding(Padding::from([SP_2, SP_3]))
-        .style(move |_, s| editor_style(&t, s, invalid))
-        .into()
+    undo_editor(
+        UndoKey::new("automations.body", format!("{scope}{placeholder}")),
+        content,
+        |a| m(AutoMsg::FBody(a)),
+    )
+    .placeholder(placeholder)
+    .size(TS_MD)
+    .height(Length::Fixed(110.0))
+    .padding(Padding::from([SP_2, SP_3]))
+    .style(move |_, s| editor_style(&t, s, invalid))
+    .into()
 }
 
 fn picker<'a>(
@@ -862,6 +871,7 @@ fn mission_form<'a>(app: &'a App, f: &'a MissionForm) -> El<'a> {
         "Name",
         input(
             &t,
+            app.undo_scope(""),
             &f.label,
             "Board update",
             AutoMsg::FLabel,
@@ -882,6 +892,7 @@ fn mission_form<'a>(app: &'a App, f: &'a MissionForm) -> El<'a> {
         "Text",
         editor(
             &t,
+            app.undo_scope(""),
             &f.body,
             "What should the agent do on each run?",
             f.tried && f.body_error().is_some(),
@@ -902,6 +913,7 @@ fn mission_form<'a>(app: &'a App, f: &'a MissionForm) -> El<'a> {
         Kind::Interval => row![
             container(input(
                 &t,
+                app.undo_scope(""),
                 &f.every,
                 "1",
                 AutoMsg::FEvery,
@@ -940,6 +952,7 @@ fn mission_form<'a>(app: &'a App, f: &'a MissionForm) -> El<'a> {
                 label("at", TS_SM, t.text_muted),
                 container(input(
                     &t,
+                    app.undo_scope(""),
                     &f.time,
                     "09:00",
                     AutoMsg::FTime,
@@ -987,6 +1000,7 @@ fn webhook_form<'a>(app: &'a App, f: &'a WebhookForm) -> El<'a> {
         "Name",
         input(
             &t,
+            app.undo_scope(""),
             &f.name,
             "Support desk",
             AutoMsg::FLabel,
@@ -1000,6 +1014,7 @@ fn webhook_form<'a>(app: &'a App, f: &'a WebhookForm) -> El<'a> {
         "Description (optional)",
         input(
             &t,
+            app.undo_scope(""),
             &f.description,
             "Where the calls come from",
             AutoMsg::FDescription,
@@ -1020,6 +1035,7 @@ fn webhook_form<'a>(app: &'a App, f: &'a WebhookForm) -> El<'a> {
         "Text",
         editor(
             &t,
+            app.undo_scope(""),
             &f.prompt,
             "What should the agent do with each call? The call's body is added after it.",
             f.tried && f.prompt_error().is_some(),

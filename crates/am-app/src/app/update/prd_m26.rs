@@ -26,6 +26,9 @@ impl App {
                 }
                 let request_id = ext.next_request();
                 ext.template_request = request_id;
+                if !ext.loading_custom {
+                    ext.template_serial += 1;
+                }
                 self.backend.send(
                     fid,
                     EngineCommand::PrdTemplateOpen {
@@ -33,6 +36,16 @@ impl App {
                         id: id.clone(),
                     },
                 );
+            }
+            PrdMsg::TemplateOpenBuiltin => {
+                let ext = &mut self.prd_ui.entry(fid).or_default().extended;
+                ext.manage_templates = true;
+                ext.template = None;
+                ext.template_doc = None;
+                ext.template_section = None;
+                ext.template_builtin = true;
+                ext.template_delete_error = None;
+                ext.template_serial += 1;
             }
             PrdMsg::TemplateNew | PrdMsg::TemplateFromPrd => {
                 let ui = self.prd_ui.entry(fid).or_default();
@@ -45,7 +58,11 @@ impl App {
                 };
                 let ext = &mut ui.extended;
                 ext.manage_templates = true;
+                ext.template_builtin = false;
+                ext.template_remove_confirm = false;
+                ext.template_delete_error = None;
                 ext.template_request = ext.next_request();
+                ext.template_serial += 1;
                 ext.template = None;
                 ext.template_name.clear();
                 ext.load_template_text(&text);
@@ -106,8 +123,56 @@ impl App {
                     ext.template_changed();
                 }
             }
+            PrdMsg::TemplateAddSubsection => {
+                let ext = &mut self.prd_ui.entry(fid).or_default().extended;
+                let id = format!("tpl-{}", ext.next_request());
+                if let (Some(doc), Some(index)) = (&mut ext.template_doc, ext.template_section) {
+                    if doc.sections.get(index).is_some_and(|s| s.level >= 2) {
+                        let at = crate::workflow::add_subsection(&mut doc.sections, index, id);
+                        ext.select_template_section(at);
+                        ext.template_changed();
+                    }
+                }
+            }
+            PrdMsg::TemplateMoveUp | PrdMsg::TemplateMoveDown => {
+                let up = matches!(msg, PrdMsg::TemplateMoveUp);
+                let ext = &mut self.prd_ui.entry(fid).or_default().extended;
+                if let (Some(doc), Some(index)) = (&mut ext.template_doc, ext.template_section) {
+                    let moved = if up {
+                        crate::workflow::move_section_up(&mut doc.sections, index, 0)
+                    } else {
+                        crate::workflow::move_section_down(&mut doc.sections, index, 0)
+                    };
+                    if let Some(at) = moved {
+                        ext.select_template_section(at);
+                        ext.template_changed();
+                    }
+                }
+            }
             PrdMsg::TemplateRemoveSection => {
                 let ext = &mut self.prd_ui.entry(fid).or_default().extended;
+                if let (Some(doc), Some(index)) = (&ext.template_doc, ext.template_section) {
+                    let children = crate::workflow::section_subtree_range(&doc.sections, index)
+                        .len()
+                        .saturating_sub(1);
+                    if children > 0 {
+                        // A section with subsections asks first (plan 2.2).
+                        ext.template_remove_confirm = true;
+                        return Task::none();
+                    }
+                }
+                return self.update_extended_prd(fid, PrdMsg::TemplateRemoveConfirm);
+            }
+            PrdMsg::TemplateRemoveCancel => {
+                self.prd_ui
+                    .entry(fid)
+                    .or_default()
+                    .extended
+                    .template_remove_confirm = false;
+            }
+            PrdMsg::TemplateRemoveConfirm => {
+                let ext = &mut self.prd_ui.entry(fid).or_default().extended;
+                ext.template_remove_confirm = false;
                 if let (Some(doc), Some(index)) = (&mut ext.template_doc, ext.template_section) {
                     if remove_section_subtree(&mut doc.sections, index, 0) {
                         let next = index.min(doc.sections.len().saturating_sub(1));
@@ -163,9 +228,23 @@ impl App {
                 }
             }
             PrdMsg::TemplateDelete => {
-                self.prd_ui.entry(fid).or_default().extended.template_delete = true
+                let ext = &mut self.prd_ui.entry(fid).or_default().extended;
+                if let Some(t) = ext.template.as_ref().filter(|_| !ext.template_builtin) {
+                    let name = t.entry.name.clone();
+                    ext.template_delete = true;
+                    self.modal = Some(Modal::PrdTemplateDelete(name));
+                }
+            }
+            PrdMsg::TemplateCancelDelete => {
+                self.prd_ui.entry(fid).or_default().extended.template_delete = false;
+                if matches!(self.modal, Some(Modal::PrdTemplateDelete(_))) {
+                    self.modal = None;
+                }
             }
             PrdMsg::TemplateConfirmDelete => {
+                if matches!(self.modal, Some(Modal::PrdTemplateDelete(_))) {
+                    self.modal = None;
+                }
                 let ext = &mut self.prd_ui.entry(fid).or_default().extended;
                 if let Some(t) = ext.template.clone().filter(|_| ext.template_delete) {
                     ext.template_request = ext.next_request();
@@ -395,18 +474,53 @@ impl App {
                         let action = iced::widget::text_editor::Action::Edit(
                             iced::widget::text_editor::Edit::Paste(std::sync::Arc::new(markdown)),
                         );
-                        if matches!(
-                            ui.selected_section().map(|s| &s.body),
-                            Some(SectionBody::List { .. })
-                        ) {
-                            if let Some(idx) = ui.list_focus {
-                                return self.update_prd(PrdMsg::ListAction(idx, action));
+                        let sec = ui
+                            .selected_section()
+                            .map(|s| (s.id.clone(), s.body.clone()));
+                        let pid = ui.open_id.clone().unwrap_or_default();
+                        let list_idx = ui.list_focus;
+                        match sec {
+                            Some((sec_id, SectionBody::List { .. })) => {
+                                if let Some(idx) = list_idx {
+                                    let before = ui.list_editors.get(idx).map(|c| c.text());
+                                    let task = self.update_prd(PrdMsg::ListAction(idx, action));
+                                    let after = self
+                                        .prd_ui
+                                        .get(&fid)
+                                        .and_then(|u| u.list_editors.get(idx))
+                                        .map(|c| c.text());
+                                    if let (Some(before), Some(after)) = (before, after) {
+                                        self.prd_editor_external(
+                                            fid,
+                                            "prd.list_item",
+                                            &format!("{pid}/{sec_id}/{idx}"),
+                                            &before,
+                                            &after,
+                                            move |a| Message::Prd(PrdMsg::ListAction(idx, a)),
+                                        );
+                                    }
+                                    return task;
+                                }
                             }
-                        } else if matches!(
-                            ui.selected_section().map(|s| &s.body),
-                            Some(SectionBody::Description { .. })
-                        ) {
-                            return self.update_prd(PrdMsg::DescAction(action));
+                            Some((sec_id, SectionBody::Description { .. })) => {
+                                let before = ui.desc_editor.text();
+                                let task = self.update_prd(PrdMsg::DescAction(action));
+                                let after = self
+                                    .prd_ui
+                                    .get(&fid)
+                                    .map(|u| u.desc_editor.text())
+                                    .unwrap_or_default();
+                                self.prd_editor_external(
+                                    fid,
+                                    "prd.desc",
+                                    &format!("{pid}/{sec_id}"),
+                                    &before,
+                                    &after,
+                                    |a| Message::Prd(PrdMsg::DescAction(a)),
+                                );
+                                return task;
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -453,6 +567,9 @@ impl App {
                         c.custom = Some(template);
                     }
                 } else {
+                    ui.extended.template_builtin = false;
+                    ui.extended.template_remove_confirm = false;
+                    ui.extended.template_delete_error = None;
                     ui.extended.template_name = template.entry.name.clone();
                     ui.extended.load_template_text(&template.text);
                     ui.extended.template = Some(template);
@@ -642,7 +759,26 @@ impl App {
                         c.error = Some(reason.clone());
                     }
                 }
-                ui.save_error = Some(reason);
+                if request_id == ui.extended.template_request && ui.extended.template_delete {
+                    // A delete refused because the template changed elsewhere: say so and
+                    // refresh the list (plan 2.3).
+                    ui.extended.template_delete = false;
+                    ui.extended.template_delete_error = Some(format!(
+                        "{reason}. The template changed elsewhere and was not deleted. The list was refreshed."
+                    ));
+                    if matches!(self.modal, Some(Modal::PrdTemplateDelete(_))) {
+                        self.modal = None;
+                    }
+                    ui.extended.catalog_request = ui.extended.next_request();
+                    self.backend.send(
+                        floor,
+                        EngineCommand::PrdTemplateList {
+                            request_id: ui.extended.catalog_request,
+                        },
+                    );
+                } else {
+                    ui.save_error = Some(reason);
+                }
                 if request_id == ui.extended.duplicate_request
                     || request_id == ui.extended.asset_request
                 {

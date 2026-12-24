@@ -2,13 +2,14 @@
 //! Ordered list of what will be typed into the agent when it is idle: position, source, preview,
 //! age, state; add a prompt, edit your own, cancel any, move, pause and resume, retry a failure.
 
-use iced::widget::{button, column, container, row, scrollable, text_editor, tooltip};
+use iced::widget::{button, column, container, row, scrollable, tooltip};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 use crate::app::{App, Message, QueueOp};
 use crate::model::*;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 const W_POS: Length = Length::Fixed(36.0);
 const W_SRC: Length = Length::Fixed(170.0);
@@ -358,12 +359,15 @@ pub fn view<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
                 .push(
                     container(
                         column![
-                            text_editor(content)
-                                .on_action(Message::QueueEditAction)
-                                .size(TS_SM)
-                                .height(Length::Fixed(64.0))
-                                .padding(Padding::from([SP_1, SP_2]))
-                                .style(move |_, s| editor_style(&t, s, false)),
+                            undo_editor(
+                                UndoKey::new("queue.edit", app.undo_scope(&it.id)),
+                                content,
+                                Message::QueueEditAction,
+                            )
+                            .size(TS_SM)
+                            .height(Length::Fixed(64.0))
+                            .padding(Padding::from([SP_1, SP_2]))
+                            .style(move |_, s| editor_style(&t, s, false)),
                             keep,
                         ]
                         .spacing(4),
@@ -391,9 +395,12 @@ pub fn view<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
             if !it.attachments.is_empty() {
                 preview = preview.push(mini_chips(&t, &it.attachments));
             }
-            if failed {
-                if let Some(e) = &it.error {
+            if let Some(e) = &it.error {
+                // A held item is still queued: it says why it waits, without the failed look.
+                if failed {
                     preview = preview.push(label(format!("Reason: {e}"), TS_XS, t.danger));
+                } else if it.state == QueueState::Queued {
+                    preview = preview.push(label(e.clone(), TS_XS, t.warn));
                 }
             }
             let mut acts = row![].spacing(SP_1).align_y(Alignment::Center);

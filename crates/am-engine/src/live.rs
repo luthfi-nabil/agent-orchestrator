@@ -1268,8 +1268,11 @@ mod tests {
             .iter()
             .any(|o| matches!(o, LiveOut::Behind { seconds } if *seconds > 20))));
         r.feed(Track::Others, 80.0, &track[cut..]);
+        // the marker segment is written right after `Skipped` is told: wait for both
         assert!(
-            r.until(|g| g.iter().any(|o| matches!(o, LiveOut::Skipped { .. }))),
+            r.until(|g| g.iter().any(|o| matches!(o, LiveOut::Skipped { .. }))
+                && g.iter()
+                    .any(|o| matches!(o, LiveOut::Segment(s) if s.text == SKIPPED_TEXT))),
             "{:?}",
             r.got
                 .iter()

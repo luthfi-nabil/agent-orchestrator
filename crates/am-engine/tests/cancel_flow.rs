@@ -294,20 +294,23 @@ fn cancel_turn_fast_idle_without_stop_hook_on_telemetry_provider() {
     assert!(std::path::Path::new(&tc.3[0].path).exists());
     assert!(tc.4.is_none());
 
-    // Agent is Idle, cancelling is false, queue has PauseKind::Cancelled.
-    let av = r
-        .view()
-        .agents
-        .into_iter()
-        .find(|a| a.record.id == "ann")
-        .unwrap();
-    assert_eq!(av.state, AgentState::Idle);
-    assert!(!av.cancelling);
-    let q = r.queue("ann").unwrap();
-    assert!(q
-        .pause_reasons
-        .iter()
-        .any(|p| p.reason == PauseKind::Cancelled));
+    // Agent is Idle, cancelling is false, queue has PauseKind::Cancelled. The engine emits
+    // `TurnCancelled` first and the floor view and the queue snapshot right after it (the queue
+    // on its next tick), so the test waits for the snapshots instead of reading the cached ones
+    // the moment the first event arrives (that raced when the test binary ran in parallel).
+    r.wait("idle view and the Cancelled pause arrive", |r| {
+        let idle = r
+            .view()
+            .agents
+            .iter()
+            .find(|a| a.record.id == "ann")
+            .is_some_and(|a| a.state == AgentState::Idle && !a.cancelling);
+        idle && r.queue("ann").is_some_and(|q| {
+            q.pause_reasons
+                .iter()
+                .any(|p| p.reason == PauseKind::Cancelled)
+        })
+    });
 
     // Event log has Cancel (sent + cancelled) and activity.jsonl has turn-end: interrupted.
     let logs = eventlog::read_all(r.h.layout()).unwrap();
@@ -1809,7 +1812,8 @@ fn restart_with_question_dialog_on_screen_stops_typing_until_gone() {
     std::thread::sleep(Duration::from_millis(1100));
     assert!(
         std::fs::read(&rx_log).unwrap().is_empty(),
-        "nothing may be typed after restart while question dialog is on screen"
+        "nothing may be typed after restart while question dialog is on screen; typed: {:?}",
+        String::from_utf8_lossy(&std::fs::read(&rx_log).unwrap())
     );
     assert!(r
         .queue("ann")

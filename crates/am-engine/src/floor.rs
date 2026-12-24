@@ -85,7 +85,7 @@ pub struct Floor {
     pub(crate) handoffs: crate::handoff::Handoffs,
     /// Project workflow file (`AGENTS.md` / `CLAUDE.md`) scan & dismiss state (M24a).
     pub(crate) workflow: crate::workflow::WorkflowState,
-    pub(crate) workflow_review: crate::workflow_review::ReviewState,
+    pub(crate) ai_jobs: crate::ai_job::AiJobs,
     /// Product Requirements Documents (PRDs) & composer PRD prefs (M25).
     pub(crate) prds: crate::prd::PrdState,
     pub(crate) tick_n: u64,
@@ -206,7 +206,7 @@ impl Floor {
             sleep: Default::default(),
             handoffs: Default::default(),
             workflow,
-            workflow_review: Default::default(),
+            ai_jobs: Default::default(),
             prds: Default::default(),
             tick_n: 0,
             last_memory_check: None,
@@ -282,6 +282,7 @@ impl Floor {
         f.scan_board();
         f.meetings_open();
         f.assist_sweep();
+        f.ai_job_sweep();
         let ids: Vec<String> = f.registry.agents.iter().map(|a| a.id.clone()).collect();
         for id in ids {
             f.ensure_runtime(&id);
@@ -334,7 +335,7 @@ impl Floor {
     /// Stop every agent process, save the queues, release the floor lock. Sessions stay
     /// resumable (the saved session ids are kept).
     pub fn close(&mut self) {
-        self.workflow_review_close();
+        self.ai_job_close();
         self.meetings_close();
         let ids: Vec<String> = self.rts.keys().cloned().collect();
         for id in &ids {
@@ -1131,6 +1132,7 @@ impl Floor {
                 prd,
             }),
             EngineCommand::BoardMove { card, to } => self.board_move(&card, to),
+            EngineCommand::BoardDrop { card, from, to } => self.board_drop(&card, from, to),
             EngineCommand::MissionSave(m) => self.mission_save(m),
             EngineCommand::MissionRemove(id) => self.mission_remove(&id),
             EngineCommand::MissionRunNow(id) => self.mission_run_now(&id),
@@ -1189,18 +1191,21 @@ impl Floor {
                 self.workflow_drift_preview(target, revision)
             }
             EngineCommand::WorkflowResolve(req) => self.workflow_resolve(*req),
-            EngineCommand::WorkflowReviewStart {
-                request,
-                target,
-                expected_hashes,
-                draft,
-                provider,
-                model,
-            } => {
-                self.workflow_review_start(request, target, expected_hashes, draft, provider, model)
-            }
-            EngineCommand::WorkflowReviewCancel { run_id } => self.workflow_review_cancel(run_id),
             EngineCommand::WorkflowReviewLast => self.workflow_review_last(),
+            EngineCommand::AiJobStart(req) => self.ai_job_start(*req),
+            EngineCommand::AiJobCancel { job } => self.ai_job_cancel(job),
+            EngineCommand::AiJobList => self.ai_job_list(),
+            EngineCommand::PrdReviewHistory { id } => self.prd_review_history(id),
+            EngineCommand::PrdReviewOpen { id, name } => self.prd_review_open(id, name),
+            EngineCommand::PrdDraftList => self.prd_draft_list(),
+            EngineCommand::PrdDraftAccept {
+                draft,
+                title,
+                owner,
+                milestone,
+                text,
+            } => self.prd_draft_accept(draft, title, owner, milestone, text),
+            EngineCommand::PrdDraftDiscard { draft } => self.prd_draft_discard(draft),
             EngineCommand::PrdTemplateList { request_id } => self.prd_template_list(request_id),
             EngineCommand::PrdTemplateOpen { request_id, id } => {
                 self.prd_template_open(request_id, &id)
@@ -1467,7 +1472,7 @@ impl Floor {
         self.tick_automations();
         self.emit_automations(false);
         self.tick_workflow();
-        self.workflow_review_tick();
+        self.ai_job_tick();
         self.tick_prds();
         for id in &ids {
             if self.teardowns.is_tearing_down(id) || self.stops.is_stopping(id) {

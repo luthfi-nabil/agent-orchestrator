@@ -4,7 +4,7 @@
 //!
 //! Boundary: imports ZERO `am_core` or `am_engine` types.
 
-use iced::widget::{button, column, container, pick_list, row, scrollable, text_input, tooltip};
+use iced::widget::{button, column, container, pick_list, row, scrollable, tooltip};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message};
@@ -16,6 +16,7 @@ use crate::handoff::{
 use crate::model::*;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CandidateChoice {
@@ -98,7 +99,7 @@ pub fn lead_modal<'a>(app: &'a App, m: &'a LeadHandoffModal) -> Element<'a, Mess
 pub fn lead_modal_with<'a>(
     app: &'a App,
     m: &'a LeadHandoffModal,
-    wrap: impl Fn(HandoffMsg) -> Message + Copy + 'a,
+    wrap: impl Fn(HandoffMsg) -> Message + Copy + Send + Sync + 'static,
 ) -> Element<'a, Message> {
     let t = app.t;
     let snap = app.floor_snapshot_by_id(m.floor);
@@ -222,13 +223,17 @@ pub fn lead_modal_with<'a>(
 
     let models = models_for_provider(m.provider, &app.providers);
     let model_ctl: Element<'a, Message> = if m.provider == Provider::Custom || models.is_empty() {
-        text_input("model name", &m.model)
-            .on_input(move |s| wrap(HandoffMsg::LeadModel(s)))
-            .size(TS_SM)
-            .padding(Padding::from([5.0, SP_2]))
-            .width(Length::FillPortion(1))
-            .style(move |_, s| input_style(&t, s, m.model.trim().is_empty()))
-            .into()
+        undo_input(
+            UndoKey::new("handoff.lead_model", app.undo_scope("")),
+            "model name",
+            &m.model,
+            move |s| wrap(HandoffMsg::LeadModel(s)),
+        )
+        .size(TS_SM)
+        .padding(Padding::from([5.0, SP_2]))
+        .width(Length::FillPortion(1))
+        .style(move |_, s| input_style(&t, s, m.model.trim().is_empty()))
+        .into()
     } else {
         let cur_model = models
             .iter()
@@ -317,11 +322,12 @@ pub fn lead_modal_with<'a>(
     body = body.push(
         column![
             bold("Optional continuation note", TS_SM, t.text),
-            text_input(
+            undo_input(
+                UndoKey::new("handoff.lead_note", app.undo_scope("")),
                 "Add context or priority instructions for the resumed orchestrator…",
                 &m.note,
+                move |s| wrap(HandoffMsg::LeadNote(s))
             )
-            .on_input(move |s| wrap(HandoffMsg::LeadNote(s)))
             .size(TS_SM)
             .padding(Padding::from([6.0, SP_2]))
             .style(move |_, s| input_style(&t, s, false)),
@@ -409,7 +415,7 @@ pub fn worker_modal<'a>(app: &'a App, m: &'a WorkerHandoffModal) -> Element<'a, 
 pub fn worker_modal_with<'a>(
     app: &'a App,
     m: &'a WorkerHandoffModal,
-    wrap: impl Fn(HandoffMsg) -> Message + Copy + 'a,
+    wrap: impl Fn(HandoffMsg) -> Message + Copy + Send + Sync + 'static,
 ) -> Element<'a, Message> {
     let t = app.t;
     let snap = app.floor_snapshot_by_id(m.floor);
@@ -530,13 +536,17 @@ pub fn worker_modal_with<'a>(
             let models = models_for_provider(m.new_provider, &app.providers);
             let model_ctl: Element<'a, Message> =
                 if m.new_provider == Provider::Custom || models.is_empty() {
-                    text_input("model", &m.new_model)
-                        .on_input(move |s| wrap(HandoffMsg::WorkerNewModel(s)))
-                        .size(TS_SM)
-                        .padding(Padding::from([5.0, SP_2]))
-                        .width(Length::FillPortion(1))
-                        .style(move |_, s| input_style(&t, s, m.new_model.trim().is_empty()))
-                        .into()
+                    undo_input(
+                        UndoKey::new("handoff.worker_model", app.undo_scope("")),
+                        "model",
+                        &m.new_model,
+                        move |s| wrap(HandoffMsg::WorkerNewModel(s)),
+                    )
+                    .size(TS_SM)
+                    .padding(Padding::from([5.0, SP_2]))
+                    .width(Length::FillPortion(1))
+                    .style(move |_, s| input_style(&t, s, m.new_model.trim().is_empty()))
+                    .into()
                 } else {
                     let cur = models
                         .iter()
@@ -557,25 +567,33 @@ pub fn worker_modal_with<'a>(
                     row![
                         column![
                             bold("Name", TS_XS, t.text_muted),
-                            text_input("agent name", &m.new_name)
-                                .on_input(move |s| wrap(HandoffMsg::WorkerNewName(s)))
-                                .size(TS_SM)
-                                .padding(Padding::from([5.0, SP_2]))
-                                .style(move |_, s| input_style(
-                                    &t,
-                                    s,
-                                    m.new_name.trim().is_empty()
-                                )),
+                            undo_input(
+                                UndoKey::new("handoff.worker_name", app.undo_scope("")),
+                                "agent name",
+                                &m.new_name,
+                                move |s| wrap(HandoffMsg::WorkerNewName(s))
+                            )
+                            .size(TS_SM)
+                            .padding(Padding::from([5.0, SP_2]))
+                            .style(move |_, s| input_style(
+                                &t,
+                                s,
+                                m.new_name.trim().is_empty()
+                            )),
                         ]
                         .spacing(2)
                         .width(Length::FillPortion(1)),
                         column![
                             bold("Role", TS_XS, t.text_muted),
-                            text_input("role", &m.new_role)
-                                .on_input(move |s| wrap(HandoffMsg::WorkerNewRole(s)))
-                                .size(TS_SM)
-                                .padding(Padding::from([5.0, SP_2]))
-                                .style(move |_, s| input_style(&t, s, false)),
+                            undo_input(
+                                UndoKey::new("handoff.worker_role", app.undo_scope("")),
+                                "role",
+                                &m.new_role,
+                                move |s| wrap(HandoffMsg::WorkerNewRole(s))
+                            )
+                            .size(TS_SM)
+                            .padding(Padding::from([5.0, SP_2]))
+                            .style(move |_, s| input_style(&t, s, false)),
                         ]
                         .spacing(2)
                         .width(Length::FillPortion(1)),
@@ -592,11 +610,15 @@ pub fn worker_modal_with<'a>(
                     .spacing(SP_2),
                     column![
                         bold("Goal", TS_XS, t.text_muted),
-                        text_input("goal", &m.new_goal)
-                            .on_input(move |s| wrap(HandoffMsg::WorkerNewGoal(s)))
-                            .size(TS_SM)
-                            .padding(Padding::from([5.0, SP_2]))
-                            .style(move |_, s| input_style(&t, s, false)),
+                        undo_input(
+                            UndoKey::new("handoff.worker_goal", app.undo_scope("")),
+                            "goal",
+                            &m.new_goal,
+                            move |s| wrap(HandoffMsg::WorkerNewGoal(s))
+                        )
+                        .size(TS_SM)
+                        .padding(Padding::from([5.0, SP_2]))
+                        .style(move |_, s| input_style(&t, s, false)),
                     ]
                     .spacing(2),
                 ]
@@ -742,11 +764,15 @@ pub fn worker_modal_with<'a>(
     body = body.push(
         column![
             bold("Optional continuation note", TS_SM, t.text),
-            text_input("Optional note for the target agent…", &m.note)
-                .on_input(move |s| wrap(HandoffMsg::WorkerNote(s)))
-                .size(TS_SM)
-                .padding(Padding::from([6.0, SP_2]))
-                .style(move |_, s| input_style(&t, s, false)),
+            undo_input(
+                UndoKey::new("handoff.worker_note", app.undo_scope("")),
+                "Optional note for the target agent…",
+                &m.note,
+                move |s| wrap(HandoffMsg::WorkerNote(s))
+            )
+            .size(TS_SM)
+            .padding(Padding::from([6.0, SP_2]))
+            .style(move |_, s| input_style(&t, s, false)),
         ]
         .spacing(SP_1),
     );

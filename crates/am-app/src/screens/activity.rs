@@ -4,7 +4,7 @@
 
 use std::sync::OnceLock;
 
-use iced::widget::{button, column, container, row, scrollable, stack, text_input, Space};
+use iced::widget::{button, column, container, row, scrollable, stack, Space};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 use crate::activity::*;
@@ -12,6 +12,7 @@ use crate::app::{App, Message};
 use crate::model::*;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 fn m(a: ActivityMsg) -> Message {
     Message::Activity(a)
@@ -147,12 +148,12 @@ fn head<'a>(app: &'a App, st: &'a AgentActivity) -> El<'a> {
         chips = chips.push(chip_btn(app, st, c, counts[i]));
     }
     let n_files = files_changed(&st.entries).len();
-    let search = text_input(
+    let search = undo_input(
+        UndoKey::raw(SEARCH_ID),
         "Search input, tool, subject, agent, path, error…  ( / )",
         &st.search,
+        |s| m(ActivityMsg::Search(s)),
     )
-    .id(iced::widget::Id::new(SEARCH_ID))
-    .on_input(|s| m(ActivityMsg::Search(s)))
     .size(TS_SM)
     .padding(Padding::from([4.0, SP_2]))
     .width(Length::Fixed(280.0))

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Assisted PRD Generation · Agent Monitor (M27 mockup)</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles-m25.css">
+<link rel="stylesheet" href="styles-m27.css">
+</head>
+<body>
+<script src="common-m27.js"></script>
+<script>
+(function () {
+  const { esc } = M27;
+  const STATES = ['PRD list · AI drafts strip', 'Generation page · empty', 'Generation page · filled, no review', 'Progress · writing', 'Progress · reviewing',
+    'Preview with review notes', 'Accept dialog', 'Regenerate · extra instruction', 'Regenerate · pick which to keep', 'Discard confirm', 'Writer failed (text kept)', 'Narrow layout'];
+  const PROMPT = 'Let members sign in with a passkey instead of a password. Web first. Keep SMS codes as a fallback for one release. We need numbers we can test.';
+  const WRITER = `# Passkey sign-in
+## Problem Statement
+Members forget passwords and get locked out. Support gets 300 reset tickets a week.
+## Goals & Success Criteria
+- 40% of web sign-ins use a passkey by M9.
+## Scope
+### In scope
+- Passkey sign-in and setup on web.
+- SMS code fallback for one release.
+### Out of scope
+- Mobile apps.
+## User Stories & Functional Requirements
+- As a member I sign in with my device's passkey.
+## Open Questions
+- Do shared family PCs need a warning?`;
+  const REVISED = WRITER.replace('- 40% of web sign-ins use a passkey by M9.', '- 40% of web sign-ins use a passkey by M9.\n- Sign-in failures stay under 2%.\n## Acceptance criteria\n- A member with a passkey signs in without a password in under 10 s.');
+  const NOTES = `## Gaps
+- No acceptance criteria section.
+## Unclear or untestable requirements
+- "Web first" has no date.
+## Conflicts with board/plan
+- None found.
+## Suggestions
+- Add a failure-rate goal. A revision is included.`;
+  const TPLS = [['Built-in', '12 standard sections'], ['Blank', 'Headings chosen by the writer'], ['Custom', 'Feature brief · 3 sections · 2 subsections']];
+  let S = {};
+
+  function reset(i) {
+    S = { view: 'list', prompt: i === 1 ? '' : PROMPT, tpl: 0, review: i !== 2, step: null, applied: false, failed: i === 10, regen: i === 8, narrow: i === 11, timers: [], drafts: 2 };
+    if (i >= 1 && i <= 4 || i === 10) S.view = 'form';
+    if (i === 3) S.step = 'writing';
+    if (i === 4) S.step = 'reviewing';
+    if (i >= 5 && i <= 9) S.view = 'preview';
+    if (i === 8) S.view = 'compare';
+    if (i === 11) { S.view = 'preview'; }
+    M27.pickInit('writer', 0, 'opus-5.5', { label: 'Writer', onChange: draw });
+    M27.pickInit('reviewer', 1, null, { label: 'Reviewer', onChange: draw });
+  }
+  window.g = {
+    open() { S.view = 'form'; S.step = null; S.failed = false; draw(); M27.$('#g-prompt') && M27.$('#g-prompt').focus(); },
+    list() { S.view = 'list'; draw(); },
+    tpl(i) { S.tpl = i; draw(); },
+    review(on) { S.review = on; draw(); },
+    typed(v) { S.prompt = v; const b = M27.$('#g-run'); if (b) b.disabled = !g.canRun(); },
+    canRun() { return S.prompt.trim().length > 0 && M27.pickCheck('writer').ok && (!S.review || M27.pickCheck('reviewer').ok) && !S.step; },
+    run(regen) {
+      S.timers.forEach(clearTimeout); S.failed = false; S.step = 'writing'; S.view = 'form'; S.regenOf = !!regen; draw();
+      S.timers.push(setTimeout(() => {
+        if (!S.review) { S.step = null; S.view = regen ? 'compare' : 'preview'; draw(); return; }
+        S.step = 'reviewing'; draw();
+        S.timers.push(setTimeout(() => { S.step = null; S.view = regen ? 'compare' : 'preview'; draw(); }, 2200));
+      }, 2200));
+    },
+    cancel() { S.timers.forEach(clearTimeout); S.step = null; draw(); M27.toast('Cancelled. Your text stays in the form.', 'info'); },
+    apply() { S.applied = !S.applied; draw(); },
+    accept() {
+      M27.openDialog({ title: 'Accept as a new PRD',
+        body: `<p class="small muted" style="margin:0">Creates PRD-13 with the preview text${S.applied ? ' (reviewer\'s revision)' : ''}. The draft is then removed.</p>
+          <label class="field">Title<input class="input" id="a-title" value="Passkey sign-in" data-autofocus></label>
+          <div class="m27-split even"><label class="field">Owner (optional)<input class="input" value="Mira"></label><label class="field">Milestone (optional)<input class="input" value="M8"></label></div>
+          <div class="xs faint">Suggested title comes from the draft's first line.</div>`,
+        foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" onclick="g.created()">Create PRD-13</button>` });
+    },
+    created() { const t = M27.$('#a-title').value.trim(); if (!t) { M27.$('#a-title').classList.add('invalid'); M27.$('#a-title').setAttribute('aria-invalid', 'true'); return; }
+      M27.closeDialog(true); S.drafts = Math.max(0, S.drafts - 1); S.view = 'list'; S.created = t; draw(); M27.toast(`PRD-13 · ${esc(t)} created. It opens in the editor.`, 'info'); },
+    regenerate() {
+      M27.openDialog({ title: 'Regenerate',
+        body: `<p class="small muted" style="margin:0">A new writer run starts with the same text and choices. The current preview stays until the new one is ready; then you pick which to keep.</p>
+          <label class="field">Extra instruction (optional)<textarea class="textarea" data-autofocus placeholder="For example: shorter, add a rollout plan"></textarea></label>`,
+        foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" onclick="M27.closeDialog(true);g.run(true)">Regenerate</button>` });
+    },
+    keep(which) { S.view = 'preview'; S.applied = false; draw(); M27.toast(which === 'new' ? 'Kept the new draft. The old one was removed.' : 'Kept the old draft. The new one was removed.', 'info'); },
+    discard() {
+      M27.openDialog({ title: 'Discard this AI draft?', danger: true,
+        body: '<p style="margin:0">The draft and its review notes are deleted. No PRD is created. This cannot be undone.</p>',
+        foot: `<button class="btn" data-close data-autofocus>Cancel</button><button class="btn danger" onclick="M27.closeDialog(true);g.dropped()">Discard draft</button>` });
+    },
+    dropped() { S.drafts = Math.max(0, S.drafts - 1); S.view = 'list'; draw(); M27.toast('Draft discarded.', 'info'); },
+    edit() { M27.toast('Opens the text in the structured editor as an unsaved new PRD. Save does the same as Accept.', 'info'); }
+  };
+
+  function draftsStrip() {
+    if (!S.drafts) return '';
+    const rows = [['Passkey sign-in', 'Claude Code · opus-5.5 → Codex · gpt-6.3-astra', '14:20', 'reviewed'], ['Audit log export', 'Claude Code · sonnet-5.5 · no review', 'yesterday', 'written']].slice(0, S.drafts);
+    return `<section class="ai-drafts" aria-labelledby="d-h"><div class="ai-drafts-head"><h2 id="d-h" style="font-size:var(--ts-md)">AI drafts</h2><span class="tag draft-ai">${S.drafts}</span><span class="small muted grow">Not PRDs yet. Agents do not see them. Newest 10 kept.</span></div>
+      ${rows.map(r => `<div class="ai-draft"><span class="tag draft-ai">AI draft</span><span class="ttl grow">${r[0]}</span><span class="xs muted">${r[1]} · ${r[2]}</span><span class="tag ${r[3] === 'reviewed' ? 'ok' : ''}">${r[3]}</span><button class="btn sm primary" onclick="S_preview()">Open preview</button></div>`).join('')}</section>`;
+  }
+  window.S_preview = () => { S.view = 'preview'; draw(); };
+
+  function listView() {
+    return `<div class="page-head"><h1>PRDs</h1><span class="grow"></span><button class="btn sm">Manage templates</button><button class="btn sm" onclick="g.open()">✦ AI Assisted PRD Generation</button><button class="btn sm primary">+ New PRD</button></div>
+      <div class="page-body">${draftsStrip()}
+      <div class="m27-stack">${S.created ? `<div class="prd-row"><div class="prd-row-main"><div class="prd-row-title"><span class="prd-key draft">PRD-13</span><span class="ttl">${esc(S.created)}</span><span class="prd-status draft">Draft</span></div><div class="prd-row-meta xs muted">Owner: Mira · Milestone: M8 · just now</div></div><div class="prd-row-acts"><button class="btn sm">Edit</button></div></div>` : ''}
+      ${[['PRD-12', 'Passkey recovery', 'active'], ['PRD-11', 'Recovery codes', 'draft']].map(p => `<div class="prd-row"><div class="prd-row-main"><div class="prd-row-title"><span class="prd-key ${p[2]}">${p[0]}</span><span class="ttl">${p[1]}</span><span class="prd-status ${p[2]}">${p[2][0].toUpperCase() + p[2].slice(1)}</span></div><div class="prd-row-meta xs muted">Owner: Tariq · Milestone: M7</div></div><div class="prd-row-acts"><button class="btn sm">Edit</button><button class="btn sm">Review with AI</button></div></div>`).join('')}</div></div>`;
+  }
+
+  function formView() {
+    const busy = !!S.step;
+    const steps = S.review ? [['writing', S.step === 'writing' ? 'on' : S.step === 'reviewing' ? 'ok' : ''], ['reviewing', S.step === 'reviewing' ? 'on' : '']] : [['writing', S.step === 'writing' ? 'on' : '']];
+    return `<div class="page-head"><button class="btn sm ghost" onclick="g.list()">← PRDs</button><h1>AI Assisted PRD Generation</h1></div>
+      <div class="page-body"><div class="m27-split">
+        <div class="m27-stack">
+          <label class="field" for="g-prompt"><b style="color:var(--text)">What do you want?</b>Plain words. The writer turns this into a full PRD.</label>
+          <textarea class="textarea" id="g-prompt" rows="9" style="min-height:190px" ${busy ? 'readonly' : ''} oninput="g.typed(this.value)">${esc(S.prompt)}</textarea>
+          <div class="m27-cap">Template</div>
+          <div class="tpl-choice" role="group" aria-label="Template">${TPLS.map((t, i) => `<button aria-pressed="${S.tpl === i}" onclick="g.tpl(${i})" ${busy ? 'disabled' : ''}><b>${t[0]}</b><small>${t[1]}</small></button>`).join('')}</div>
+          ${S.tpl === 2 ? '<select class="select" aria-label="Custom template"><option>Feature brief · 3 sections · 2 subsections</option><option>Experiment · 2 sections</option></select>' : ''}
+        </div>
+        <div class="m27-stack">
+          ${M27.aiPicker('writer', { title: 'Writer' })}
+          <div class="line" style="border-top:1px solid var(--border)"></div>
+          <div class="row"><span class="ai-pick-title grow">Reviewer</span><label class="row small" style="gap:6px"><input type="checkbox" ${S.review ? '' : 'checked'} onchange="g.review(!this.checked)" ${busy ? 'disabled' : ''}> No review</label></div>
+          ${S.review ? M27.aiPicker('reviewer') : '<div class="callout"><span class="grow small">No review. The writer\'s draft goes straight to the preview.</span></div>'}
+          <div class="row" style="flex-wrap:wrap"><button class="btn primary" id="g-run" ${g.canRun() ? '' : 'disabled'} onclick="g.run()">Generate</button><span class="small faint">${S.prompt.trim() ? (S.review ? 'Two temps, one after the other.' : 'One temp.') : 'Write what you want first.'}</span></div>
+          ${busy ? M27.jobStrip('running', { what: S.regenOf ? 'Regenerate' : 'AI PRD', step: S.step, steps, model: M27.pickName(S.step === 'reviewing' ? 'reviewer' : 'writer'), temp: S.step === 'reviewing' ? 'ai-prd-review-91c' : 'ai-prd-writer-27a', elapsed: S.step === 'reviewing' ? 412 : 95, onCancel: 'g.cancel()' }) : ''}
+          ${S.failed ? M27.jobStrip('failed-invalid', { onAgain: 'g.run()' }) + '<div class="xs muted">Your text and choices are kept. Change them or run again.</div>' : ''}
+        </div></div></div>`;
+  }
+
+  function previewView() {
+    const text = S.applied ? REVISED : WRITER;
+    return `<div class="page-head"><button class="btn sm ghost" onclick="g.list()">← PRDs</button><span class="tag draft-ai">AI draft</span><h1>Passkey sign-in</h1><span class="small muted">not a PRD yet</span></div>
+      <div class="tool-row"><button class="btn sm primary" onclick="g.accept()">Accept…</button><button class="btn sm" onclick="g.edit()">Edit</button><button class="btn sm" onclick="g.regenerate()">Regenerate…</button><span class="grow"></span><button class="btn sm danger" onclick="g.discard()">Discard</button></div>
+      <div class="page-body"><div class="m27-split">
+        <section class="panel"><div class="panel-head"><h2>Preview</h2><span class="tag ${S.applied ? 'accent' : ''}">${S.applied ? "reviewer's revision" : 'writer version'}</span><span class="grow"></span><span class="xs faint">read-only</span></div>
+          <div class="panel-body">${M27.md(text)}</div></section>
+        <div class="m27-stack">
+          <section class="report"><div class="report-head"><b>Review notes</b><span class="muted">Codex · gpt-6.3-astra</span></div><div class="report-body">${M27.md(NOTES)}</div></section>
+          <div class="row" style="flex-wrap:wrap"><button class="btn${S.applied ? '' : ' primary'}" onclick="g.apply()" aria-pressed="${S.applied}">${S.applied ? '↶ Back to writer version' : "Apply reviewer's revision"}</button><span class="small faint">${S.applied ? 'The writer version is kept.' : 'Changes only this preview.'}</span></div>
+          ${S.applied ? M27.diff(WRITER.split('\n').slice(3, 6).join('\n'), REVISED.split('\n').slice(3, 9).join('\n'), 'Writer', 'Revision') : ''}
+          <div class="callout"><div class="grow small"><div><b>Asked:</b> ${esc(PROMPT.slice(0, 90))}…</div><div class="muted">Template: Built-in · Writer: Claude Code · opus-5.5 · Reviewer: Codex · gpt-6.3-astra · 14:20</div></div></div>
+        </div></div></div>`;
+  }
+
+  function compareView() {
+    const pick = (k, title, model, when, text) => `<div class="compare2-col pick"><div class="row"><b class="grow">${title}</b><span class="xs muted">${model} · ${when}</span></div><div class="report-body" style="max-height:300px;border:1px solid var(--border);border-radius:var(--r-md)">${M27.md(text)}</div><button class="btn${k === 'new' ? ' primary' : ''}" onclick="g.keep('${k}')">Keep ${k === 'new' ? 'new' : 'old'} draft</button></div>`;
+    return `<div class="page-head"><button class="btn sm ghost" onclick="g.list()">← PRDs</button><span class="tag draft-ai">AI draft</span><h1>Passkey sign-in · pick one</h1></div>
+      <div class="page-body"><p class="small muted" style="margin:0">The new draft is ready. Keep one; the other is deleted.</p>
+      <div class="compare2">${pick('old', 'Old draft', 'opus-5.5', '14:20', WRITER)}${pick('new', 'New draft', 'opus-5.5', 'just now', REVISED.replace('Passkey sign-in', 'Passkey sign-in (shorter)'))}</div></div>`;
+  }
+
+  function draw() {
+    const html = { list: listView, form: formView, preview: previewView, compare: compareView }[S.view]();
+    M27.$('#content').innerHTML = S.narrow ? `<div class="m27-depart"><b>Narrow layout:</b> drawn at 640 px. Review notes move under the preview.</div><div style="max-width:640px" class="narrow-sim">${html}</div>` : html;
+  }
+
+  M27.mount({ nav: 'PRDs', title: 'AI Assisted PRD Generation', states: STATES,
+    render(i) { if (S.timers) S.timers.forEach(clearTimeout); reset(i); draw(); if (i === 6) g.accept(); if (i === 7) g.regenerate(); if (i === 9) g.discard(); } });
+})();
+</script>
+<style>.narrow-sim .m27-split,.narrow-sim .compare2{grid-template-columns:minmax(0,1fr)}.narrow-sim .page-body{padding:var(--sp-3)}.narrow-sim .tpl-choice{grid-template-columns:minmax(0,1fr)}</style>
+</body>
+</html>

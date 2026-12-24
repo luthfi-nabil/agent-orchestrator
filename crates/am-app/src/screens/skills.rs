@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use iced::widget::{button, column, container, row, scrollable, text_input};
+use iced::widget::{button, column, container, row, scrollable};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message};
@@ -11,6 +11,7 @@ use crate::model::*;
 use crate::screens::tabs::dialog_frame;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 /// Can this folder be installed? Returns the skill name (the folder name) or the reason not.
 pub fn check_source(p: &Path) -> Result<String, String> {
@@ -61,14 +62,18 @@ pub fn view<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
         .as_ref()
         .and_then(|v| v.as_ref().ok())
         .is_some_and(|n| d.skills.iter().any(|s| &s.name == n));
-    let input = text_input(
-        "Folder with SKILL.md, for example D:\\skills\\my-skill",
-        &app.mem_ui.skill_path,
-    )
-    .on_input_maybe(
-        d.install_allowed
-            .then_some(Message::SkillPath as fn(String) -> Message),
-    )
+    let skill_ph = "Folder with SKILL.md, for example D:\\skills\\my-skill";
+    let input = if d.install_allowed {
+        undo_input(
+            UndoKey::new("skills.path", app.undo_scope(&a.id)),
+            skill_ph,
+            &app.mem_ui.skill_path,
+            Message::SkillPath,
+        )
+    } else {
+        // Install is not allowed: a read-only box with no history.
+        plain_input("install not allowed", skill_ph, &app.mem_ui.skill_path)
+    }
     .on_submit_maybe(d.install_allowed.then_some(Message::SkillInstall(false)))
     .font(MONO)
     .size(TS_SM)

@@ -12,7 +12,11 @@ mod edit_confirm_tests;
 #[cfg(test)]
 mod handoff_tests;
 #[cfg(test)]
+pub(crate) mod headless_ui;
+#[cfg(test)]
 mod m24b_step1_tests;
+#[cfg(test)]
+mod m27_fix_tests;
 #[cfg(test)]
 mod moved_win_tests;
 #[cfg(test)]
@@ -98,6 +102,7 @@ impl App {
             crate::uiprefs::load_dock(&crate::uiprefs::default_path())
         };
         let panes = build_panes(term_dock);
+        let ai_pick = crate::ai_job::AiPicks::load(&*backend);
         let mut app = Self {
             backend,
             mode,
@@ -177,6 +182,13 @@ impl App {
             mem_ui: MemUi::default(),
             workflow_ui: HashMap::new(),
             prd_ui: HashMap::new(),
+            ai_ui: HashMap::new(),
+            prd_ai: HashMap::new(),
+            prd_review_jobs: HashMap::new(),
+            ai_pick,
+            board_drag: Default::default(),
+            undo: Default::default(),
+            agents_scroll: Default::default(),
             modal: None,
             error: None,
             faults: Default::default(),
@@ -229,6 +241,26 @@ impl App {
             Ok("board") => tasks.push(Task::done(Message::Nav(Screen::Board))),
             Ok("plan") => tasks.push(Task::done(Message::Nav(Screen::Plan))),
             Ok("prds") => tasks.push(Task::done(Message::Nav(Screen::Prds))),
+            // M27 dev aids: the Manage templates page, with a saved template opened.
+            Ok(v @ ("templates" | "templates-open" | "templates-builtin")) => {
+                tasks.push(Task::done(Message::Nav(Screen::Prds)));
+                tasks.push(Self::after_ms(
+                    1200,
+                    Message::Prd(crate::prd::PrdMsg::ManageTemplates),
+                ));
+                if v == "templates-open" {
+                    tasks.push(Self::after_ms(
+                        2400,
+                        Message::Prd(crate::prd::PrdMsg::TemplateOpen("tpl-demo-100".into())),
+                    ));
+                }
+                if v == "templates-builtin" {
+                    tasks.push(Self::after_ms(
+                        2400,
+                        Message::Prd(crate::prd::PrdMsg::TemplateOpenBuiltin),
+                    ));
+                }
+            }
             Ok("card") => tasks.push(Task::done(Message::BoardSelectOpen("APP-18".into()))),
             Ok("ask") => tasks.push(Task::done(Message::Nav(Screen::Ask))),
             Ok("eventlog") => tasks.push(Task::done(Message::Nav(Screen::EventLog))),
@@ -248,10 +280,54 @@ impl App {
                 tasks.push(Task::done(Message::NewCardOpen));
             }
             Ok("open") => tasks.push(Task::done(Message::OpenFolderDialog)),
+            // M27 dev aids: open the Workflow review panel, optionally start a review 3 s later.
+            Ok(v @ ("workflow-review" | "workflow-review-run")) => {
+                tasks.push(Task::done(Message::Nav(Screen::Workflow)));
+                tasks.push(Self::after_ms(
+                    1500,
+                    Message::Workflow(crate::workflow::WorkflowMsg::OpenReview),
+                ));
+                if v == "workflow-review-run" {
+                    tasks.push(Self::after_ms(
+                        3000,
+                        Message::Workflow(crate::workflow::WorkflowMsg::StartReview),
+                    ));
+                }
+            }
+            // M27 dev aids for the PRD AI screens.
+            Ok(v @ ("prd-gen" | "prd-preview" | "prd-review" | "prd-accept" | "prd-drafts")) => {
+                use crate::prd_ai::PrdAiMsg as P;
+                tasks.push(Task::done(Message::Nav(Screen::Prds)));
+                match v {
+                    "prd-gen" => tasks.push(Self::after_ms(1500, Message::PrdAi(P::GenOpen))),
+                    "prd-preview" | "prd-accept" => {
+                        tasks.push(Self::after_ms(
+                            1500,
+                            Message::PrdAi(P::DraftOpen("draft-seed-1".into())),
+                        ));
+                        if v == "prd-accept" {
+                            tasks.push(Self::after_ms(2500, Message::PrdAi(P::AcceptOpen)));
+                        }
+                    }
+                    "prd-review" => tasks.push(Self::after_ms(
+                        1500,
+                        Message::PrdAi(P::ReviewRow("PRD-1".into())),
+                    )),
+                    _ => {}
+                }
+            }
             _ => {}
         }
         let task = Task::batch(tasks);
         (app, task)
+    }
+
+    /// A message after a pause (dev aids only).
+    fn after_ms(ms: u64, msg: Message) -> Task<Message> {
+        Task::future(async move {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            msg
+        })
     }
 
     pub fn title(&self, win: iced::window::Id) -> String {
@@ -694,6 +770,10 @@ impl App {
             self.terms.retain(|(f, _), _| *f != id);
             self.restart_pending.retain(|(f, _)| *f != id);
             self.prd_ui.remove(&id);
+            // The floor is gone: so are the undo histories of its text boxes.
+            let _ = self.update(Message::Undo(crate::undo::UndoMsg::DropScope(format!(
+                "f{id}/"
+            ))));
         }
         let path = self.tabs[i].path.clone();
         self.closed.retain(|c| *c != path);
@@ -865,7 +945,14 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let ticked = matches!(message, Message::Tick);
+        if let Message::WindowFocusIn(win, false) = &message {
+            self.board_drag_hook(crate::board_drag::DragMsg::Unfocused(*win));
+        }
         let task = self.update_main(message);
+        self.undo_doc_sync();
+        if !ticked {
+            self.undo_scope_sync();
+        }
         self.activity_sync();
         self.app_capture_sync();
         let mut tasks = vec![task];
@@ -974,6 +1061,7 @@ impl App {
                 Task::none()
             }
             Message::WindowEscape(win) => {
+                self.board_drag_hook(crate::board_drag::DragMsg::Escape(win));
                 if self.is_main_win(win) {
                     return self.update_nav(Message::Escape);
                 }
@@ -1022,6 +1110,7 @@ impl App {
                 Task::none()
             }
             Message::WindowDragEnd(win) => {
+                self.board_drag_hook(crate::board_drag::DragMsg::WindowEnd(win));
                 if self.is_main_win(win) {
                     return self.update_nav(Message::DragEnd);
                 }
@@ -1283,6 +1372,11 @@ impl App {
             }
             Message::Workflow(m) => self.update_workflow(m),
             Message::Prd(m) => self.update_prd(m),
+            Message::PrdAi(m) => self.update_prd_ai(m),
+            Message::AiJob(m) => self.update_ai_job(m),
+            Message::BoardDrag(m) => self.update_board_drag(m),
+            Message::Undo(m) => self.update_undo(m),
+            Message::AgentsScroll(m) => self.update_agents_scroll(m),
         }
     }
 

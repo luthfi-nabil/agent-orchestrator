@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use iced::widget::{column, container, progress_bar, row, text_input};
+use iced::widget::{column, container, progress_bar, row};
 use iced::{border, Alignment, Border, Element, Length, Padding};
 
 use crate::app::{App, Message, Screen};
@@ -13,6 +13,7 @@ use crate::model::*;
 use crate::screens::fleet::{breaker_chip, pause_chip};
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 /// Number fields of the screen that are typed and applied on Enter.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -93,14 +94,18 @@ fn input_box<'a>(
         .get(&field)
         .is_some_and(|d| parse_tokens(d).is_none());
     let f2 = field.clone();
-    text_input("n/a", &shown)
-        .on_input(move |v| Message::GuardDraft(f2.clone(), v))
-        .on_submit(Message::GuardCommit(field))
-        .size(TS_SM)
-        .padding(Padding::from([4.0, SP_2]))
-        .width(Length::Fixed(w))
-        .style(move |_, s| input_style(&t, s, bad))
-        .into()
+    undo_input(
+        UndoKey::new("guard.tokens", app.undo_scope(&format!("{field:?}"))),
+        "n/a",
+        &shown,
+        move |v| Message::GuardDraft(f2.clone(), v),
+    )
+    .on_submit(Message::GuardCommit(field))
+    .size(TS_SM)
+    .padding(Padding::from([4.0, SP_2]))
+    .width(Length::Fixed(w))
+    .style(move |_, s| input_style(&t, s, bad))
+    .into()
 }
 
 fn pct_box<'a>(app: &'a App, field: GuardField, current: u8) -> Element<'a, Message> {
@@ -117,14 +122,18 @@ fn pct_box<'a>(app: &'a App, field: GuardField, current: u8) -> Element<'a, Mess
         .get(&field)
         .is_some_and(|d| parse_pct(d).is_none());
     let f2 = field.clone();
-    text_input("80", &shown)
-        .on_input(move |v| Message::GuardDraft(f2.clone(), v))
-        .on_submit(Message::GuardCommit(field))
-        .size(TS_XS)
-        .padding(Padding::from([3.0, 6.0]))
-        .width(Length::Fixed(44.0))
-        .style(move |_, s| input_style(&t, s, bad))
-        .into()
+    undo_input(
+        UndoKey::new("guard.pct", app.undo_scope(&format!("{field:?}"))),
+        "80",
+        &shown,
+        move |v| Message::GuardDraft(f2.clone(), v),
+    )
+    .on_submit(Message::GuardCommit(field))
+    .size(TS_XS)
+    .padding(Padding::from([3.0, 6.0]))
+    .width(Length::Fixed(44.0))
+    .style(move |_, s| input_style(&t, s, bad))
+    .into()
 }
 
 pub fn meter_at<'a>(

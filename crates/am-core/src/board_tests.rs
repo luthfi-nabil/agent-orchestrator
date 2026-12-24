@@ -337,3 +337,36 @@ fn card_prd_is_backward_compatible_normalizes_and_patches() {
     .unwrap();
     assert_eq!(b.card("AMN-1").unwrap().prd, None);
 }
+
+#[test]
+fn move_from_moves_only_when_the_card_is_still_in_the_source_column() {
+    let mut b = board(r#"[{"id":"AMN-1","title":"a","status":"todo","assignee":"dev"}]"#);
+    b.move_from("amn-1", Status::Todo, Status::Done).unwrap();
+    assert_eq!(b.cards[0].status, Status::Done);
+    // the assignee stays, as for every move
+    assert_eq!(b.cards[0].assignee.as_deref(), Some("dev"));
+}
+
+#[test]
+fn move_from_refuses_a_card_that_moved_elsewhere_and_leaves_it() {
+    let mut b = board(r#"[{"id":"AMN-12","title":"a","status":"doing"}]"#);
+    let e = b
+        .move_from("AMN-12", Status::Todo, Status::Done)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("AMN-12 moved to doing elsewhere. Not moved."),
+        "{e}"
+    );
+    assert_eq!(b.cards[0].status, Status::Doing);
+}
+
+#[test]
+fn move_from_refuses_a_missing_card() {
+    let mut b = board(r#"[{"id":"AMN-1","title":"a"}]"#);
+    let e = b
+        .move_from("AMN-12", Status::Todo, Status::Done)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("AMN-12 no longer exists"), "{e}");
+}

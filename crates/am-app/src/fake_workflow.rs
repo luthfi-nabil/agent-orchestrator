@@ -51,6 +51,22 @@ fn demo_hash(bytes: &[u8]) -> String {
 
 impl DemoWorkflow {
     pub fn seed(root: &Path) -> Self {
+        let mut demo = Self::empty(root);
+        // Dev aid (screenshots): a demo master and a root file.
+        if std::env::var_os("AM_DEMO_SEED").is_some() {
+            demo.set_file(
+                WorkflowTarget::SavedConfigMd,
+                "# Team workflow\n\n## Validation\n\nRun unit tests before handoff.\n\n## Delivery\n\nWait for user approval.\n",
+            );
+            demo.set_file(
+                WorkflowTarget::AgentsMd,
+                "# Team workflow\n\n## Validation\n\nRun unit tests before handoff.\n\n## Delivery\n\nWait for user approval.\n",
+            );
+        }
+        demo
+    }
+
+    fn empty(root: &Path) -> Self {
         Self {
             root: root.to_path_buf(),
             files: HashMap::new(),
@@ -572,75 +588,12 @@ impl DemoWorkflow {
                     0,
                 ))
             }
-            EngineCommand::WorkflowReviewStart {
-                request,
-                target,
-                expected_hashes,
-                draft,
-                provider,
-                model,
-            } => {
-                use crate::workflow::{
-                    WorkflowReviewEvent, WorkflowReviewPhase, WorkflowReviewReport,
-                };
-                let stale = expected_hashes
-                    .iter()
-                    .any(|r| self.revision(WorkflowTarget::from_core(r.target)).hash != r.hash);
-                let report = (!stale).then(|| WorkflowReviewReport { target: *target, expected_hashes: expected_hashes.clone(), draft_hash: draft.as_ref().map(|d| am_core::prd_template::sha(d.text.as_bytes())), provider: provider.clone(), model: model.clone(), time: chrono::Utc::now().to_rfc3339(), markdown: "## Issues\nDemo review: consolidate overlapping rules.\n\n```workflow-rewrite\n# Workflow\n\n## Rules\n\n- Verify changes before saving.\n```".into() });
-                if let Some(report) = &report {
-                    self.review_report = Some(report.clone());
-                }
-                let phase = if stale {
-                    WorkflowReviewPhase::Failed
-                } else {
-                    WorkflowReviewPhase::Completed
-                };
-                let events = [
-                    WorkflowReviewPhase::Preparing,
-                    WorkflowReviewPhase::Running,
-                    phase,
-                ]
-                .into_iter()
-                .map(|phase| EngineEvent::Workflow {
-                    floor: fid,
-                    note: WorkflowNote::Review(WorkflowReviewEvent {
-                        run_id: request.clone(),
-                        report: (phase == WorkflowReviewPhase::Completed)
-                            .then(|| report.clone())
-                            .flatten(),
-                        reason: (phase == WorkflowReviewPhase::Failed)
-                            .then(|| "Workflow changed".into()),
-                        phase,
-                    }),
-                })
-                .collect();
-                Some((events, false, 0))
-            }
-            EngineCommand::WorkflowReviewCancel { run_id } => Some((
-                vec![EngineEvent::Workflow {
-                    floor: fid,
-                    note: WorkflowNote::Review(crate::workflow::WorkflowReviewEvent {
-                        run_id: run_id.clone(),
-                        phase: crate::workflow::WorkflowReviewPhase::Cancelled,
-                        reason: None,
-                        report: None,
-                    }),
-                }],
-                false,
-                0,
-            )),
             EngineCommand::WorkflowReviewLast => Some((
                 vec![EngineEvent::Workflow {
                     floor: fid,
-                    note: WorkflowNote::Review(crate::workflow::WorkflowReviewEvent {
-                        run_id: String::new(),
-                        phase: if self.review_report.is_some() {
-                            crate::workflow::WorkflowReviewPhase::Completed
-                        } else {
-                            crate::workflow::WorkflowReviewPhase::Unavailable
-                        },
-                        reason: None,
+                    note: WorkflowNote::Review(crate::workflow::WorkflowLastReview {
                         report: self.review_report.clone(),
+                        reason: None,
                     }),
                 }],
                 false,

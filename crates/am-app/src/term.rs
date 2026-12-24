@@ -983,6 +983,27 @@ mod tests {
         })
     }
 
+    /// A6.4 (m27-fix2): with the terminal focused, Ctrl+Z is the terminal's key (SUB, 0x1a): the
+    /// canvas publishes it and captures the event, so the window listener never sees a free
+    /// Ctrl+Z to turn into an undo request. Ctrl+Y and Ctrl+Shift+Z go the same way.
+    #[test]
+    fn a6_4_ctrl_z_with_the_terminal_focused_goes_to_the_terminal_and_is_captured() {
+        let s = snap(&["x"]);
+        for (k, m, byte) in [
+            ("z", Modifiers::CTRL, 0x1a_u8),
+            ("y", Modifiers::CTRL, 0x19),
+            ("Z", Modifiers::CTRL | Modifiers::SHIFT, 0x1a),
+        ] {
+            let mut st = TermState::default();
+            let (msg, captured) = drive(&s, true, &mut st, key(Key::Character(k.into()), m), None);
+            assert!(captured, "{k}: the terminal must take the key");
+            match msg {
+                Some(Message::TermKey(b)) => assert_eq!(b, vec![byte], "{k}"),
+                other => panic!("{k}: expected TermKey, got {other:?}"),
+            }
+        }
+    }
+
     #[test]
     fn the_wheel_scrolls_back_and_forward_inside_the_canvas_only() {
         let s = long(100, false);

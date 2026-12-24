@@ -289,7 +289,314 @@ fn floor_header<'a>(
         .into()
 }
 
+/// Narrowest width (px) the list cells need; below it the table scrolls sideways (M27 F6).
+const MOVED_LIST_MIN_NARROW: f32 = 480.0;
+/// Widths of the scrolling columns of the pinned layout (the names column is `NAME_W`).
+const C_PROV: f32 = 210.0;
+const C_STATE: f32 = 184.0;
+const C_Q: f32 = 72.0;
+const C_ACT: f32 = 158.0;
+const MOVED_LIST_MIN_WIDE: f32 = 760.0;
+
 fn list_pane<'a>(
+    app: &'a App,
+    mw: &'a MovedFloorWin,
+    floor: &'a FloorSnapshot,
+    narrow: bool,
+) -> Element<'a, Message> {
+    let t = app.t;
+    let min_w = if narrow {
+        MOVED_LIST_MIN_NARROW
+    } else {
+        MOVED_LIST_MIN_WIDE
+    };
+    let body: Element<'a, Message> = iced::widget::responsive(move |size| {
+        if size.width >= min_w {
+            moved_table(app, mw, floor, narrow)
+        } else {
+            // Too narrow for the columns: the names stay pinned, the rest scrolls sideways.
+            pinned_table(app, mw, floor, narrow)
+        }
+    })
+    .into();
+    container(body)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| fill(t.bg_surface))
+        .into()
+}
+
+/// The rows of the moved list: group captions and agents, in the order of the wide table.
+enum Ent<'a> {
+    Group(String),
+    Agent(&'a AgentInfo),
+}
+
+fn entries(floor: &FloorSnapshot) -> Vec<Ent<'_>> {
+    let by = |kind: AgentKind| -> Vec<&AgentInfo> {
+        floor
+            .agents
+            .iter()
+            .filter(|a| a.kind == kind && !a.is_archived())
+            .collect()
+    };
+    let (lead, agents, temps) = (
+        by(AgentKind::Lead),
+        by(AgentKind::Agent),
+        by(AgentKind::Temp),
+    );
+    let archived: Vec<&AgentInfo> = floor.agents.iter().filter(|a| a.is_archived()).collect();
+    let mut out = Vec::new();
+    if !lead.is_empty() {
+        out.push(Ent::Group("Orchestrator".to_string()));
+        out.extend(lead.into_iter().map(Ent::Agent));
+    }
+    if !agents.is_empty() {
+        out.push(Ent::Group(format!("Agents · {}", agents.len())));
+        out.extend(agents.into_iter().map(Ent::Agent));
+    }
+    if !temps.is_empty() {
+        out.push(Ent::Group(format!(
+            "Temps · {} running · cap {}",
+            temps.len(),
+            floor.temps.cap
+        )));
+        out.extend(temps.into_iter().map(Ent::Agent));
+    }
+    if !archived.is_empty() {
+        out.push(Ent::Group(format!("Archived · {}", archived.len())));
+        out.extend(archived.into_iter().map(Ent::Agent));
+    }
+    out
+}
+
+/// Width of the scrolling part of the pinned layout.
+fn pinned_table_w(narrow: bool) -> f32 {
+    let cols = if narrow { 3.0 } else { 4.0 };
+    let prov = if narrow { 0.0 } else { C_PROV };
+    prov + C_STATE + C_Q + C_ACT + SP_2 * (cols - 1.0) + SP_3 * 2.0
+}
+
+/// Half a row of the pinned layout: select on press, hover shared by both halves.
+fn pinned_half<'a>(
+    win: iced::window::Id,
+    a: &AgentInfo,
+    content: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    use crate::agents_scroll::AgentsScrollMsg;
+    mouse_area(content)
+        .on_press(msg(win, FloorWinMsg::SelectAgent(a.id.clone())))
+        .on_enter(msg(
+            win,
+            FloorWinMsg::AgentsScroll(AgentsScrollMsg::Hover(Some(a.id.clone()))),
+        ))
+        .on_exit(msg(
+            win,
+            FloorWinMsg::AgentsScroll(AgentsScrollMsg::Hover(None)),
+        ))
+        .interaction(iced::mouse::Interaction::Pointer)
+        .into()
+}
+
+/// The list below its minimum width: names pinned on the left (scroll down only), a header and a
+/// body that scroll sideways on the right; the body also scrolls down and drives the others. The
+/// offsets and widget ids belong to this window (`mw.scroll`), as in `screens/floor.rs`.
+pub(crate) fn pinned_table<'a>(
+    app: &'a App,
+    mw: &'a MovedFloorWin,
+    floor: &'a FloorSnapshot,
+    narrow: bool,
+) -> Element<'a, Message> {
+    use crate::agents_scroll::AgentsScrollMsg;
+    use iced::widget::scrollable::{Direction, Scrollbar};
+    let t = app.t;
+    let win = mw.win;
+    let table_w = pinned_table_w(narrow);
+    let name_w = super::floor::NAME_W;
+    let th = |s: &'static str, w: f32| -> Element<'a, Message> {
+        container(label(s, TS_XS, t.text_faint).font(UI_BOLD))
+            .width(Length::Fixed(w))
+            .into()
+    };
+
+    let head_left = container(label("AGENT", TS_XS, t.text_faint).font(UI_BOLD))
+        .width(Length::Fixed(name_w))
+        .height(Length::Fixed(28.0))
+        .padding(Padding {
+            left: SP_3 + 3.0,
+            ..Padding::ZERO
+        })
+        .align_y(Alignment::Center);
+    let mut head_cells = row![].spacing(SP_2).align_y(Alignment::Center);
+    if !narrow {
+        head_cells = head_cells.push(th("PROVIDER · MODEL", C_PROV));
+    }
+    head_cells = head_cells
+        .push(th("STATE", C_STATE))
+        .push(th("QUEUE", C_Q))
+        .push(th("", C_ACT));
+    let head_right = scrollable(
+        container(head_cells)
+            .padding(Padding::from([0.0, SP_3]))
+            .width(Length::Fixed(table_w))
+            .height(Length::Fixed(28.0))
+            .align_y(Alignment::Center),
+    )
+    .id(mw.scroll.header())
+    .direction(Direction::Horizontal(Scrollbar::hidden()))
+    .on_scroll(move |vp| {
+        msg(
+            win,
+            FloorWinMsg::AgentsScroll(AgentsScrollMsg::Header {
+                x: vp.absolute_offset().x,
+            }),
+        )
+    })
+    .width(Length::Fill);
+    let header = row![head_left, head_right];
+
+    let line = t.border;
+    let sep = move |w: f32| -> Element<'a, Message> {
+        container(Space::new())
+            .width(Length::Fixed(w))
+            .height(Length::Fixed(1.0))
+            .style(move |_| fill(line))
+            .into()
+    };
+    let mut left = column![];
+    let mut right = column![];
+    let ents = entries(floor);
+    for e in &ents {
+        match e {
+            Ent::Group(title) => {
+                left = left.push(
+                    container(group_label(t, title.clone()))
+                        .width(Length::Fixed(name_w))
+                        .height(Length::Fixed(26.0))
+                        .clip(true),
+                );
+                right = right.push(
+                    container(Space::new())
+                        .width(Length::Fixed(table_w))
+                        .height(Length::Fixed(26.0)),
+                );
+            }
+            Ent::Agent(a) => {
+                let a: &'a AgentInfo = a;
+                let selected = mw.selected.as_deref() == Some(a.id.as_str());
+                let bg = if selected {
+                    t.bg_selected
+                } else if mw.scroll.hover.as_deref() == Some(a.id.as_str()) {
+                    t.bg_raised
+                } else {
+                    t.bg_surface
+                };
+                let bar = if selected {
+                    t.accent
+                } else {
+                    iced::Color::TRANSPARENT
+                };
+                let c = agent_cells(app, mw, floor, a, narrow);
+                let name_cell = row![
+                    container(Space::new())
+                        .width(Length::Fixed(3.0))
+                        .height(Length::Fill)
+                        .style(move |_| fill(bar)),
+                    container(c.who)
+                        .width(Length::Fill)
+                        .padding(Padding {
+                            left: SP_3,
+                            right: SP_2,
+                            ..Padding::ZERO
+                        })
+                        .clip(true),
+                ]
+                .align_y(Alignment::Center);
+                left = left.push(column![
+                    pinned_half(
+                        win,
+                        a,
+                        container(name_cell)
+                            .width(Length::Fixed(name_w))
+                            .height(Length::Fixed(H_ROW))
+                            .style(move |_| fill(bg))
+                    ),
+                    sep(name_w),
+                ]);
+                let mut cells = row![].spacing(SP_2).align_y(Alignment::Center);
+                if let Some(p) = c.prov {
+                    cells = cells.push(container(p).width(Length::Fixed(C_PROV)).clip(true));
+                }
+                cells = cells
+                    .push(container(c.state).width(Length::Fixed(C_STATE)).clip(true))
+                    .push(container(c.queue).width(Length::Fixed(C_Q)).clip(true))
+                    .push(
+                        container(c.action)
+                            .width(Length::Fixed(C_ACT))
+                            .align_right(Length::Fixed(C_ACT)),
+                    );
+                right = right.push(column![
+                    pinned_half(
+                        win,
+                        a,
+                        container(cells)
+                            .width(Length::Fixed(table_w))
+                            .height(Length::Fixed(H_ROW))
+                            .padding(Padding::from([0.0, SP_3]))
+                            .align_y(Alignment::Center)
+                            .style(move |_| fill(bg))
+                    ),
+                    sep(table_w),
+                ]);
+            }
+        }
+    }
+    if ents.is_empty() {
+        return column![
+            header,
+            hline(&t),
+            container(label("No agents in this folder yet.", TS_SM, t.text_faint))
+                .padding(SP_4)
+                .center_x(Length::Fill),
+        ]
+        .into();
+    }
+    let names = scrollable(left)
+        .id(mw.scroll.names())
+        .direction(Direction::Vertical(Scrollbar::hidden()))
+        .on_scroll(move |vp| {
+            msg(
+                win,
+                FloorWinMsg::AgentsScroll(AgentsScrollMsg::Names {
+                    y: vp.absolute_offset().y,
+                }),
+            )
+        })
+        .width(Length::Fixed(name_w))
+        .height(Length::Fill);
+    let body = scrollable(right)
+        .id(mw.scroll.body())
+        .direction(Direction::Both {
+            vertical: Scrollbar::default(),
+            horizontal: Scrollbar::default(),
+        })
+        .on_scroll(move |vp| {
+            let o = vp.absolute_offset();
+            msg(
+                win,
+                FloorWinMsg::AgentsScroll(AgentsScrollMsg::Scrolled {
+                    win,
+                    x: o.x,
+                    y: o.y,
+                }),
+            )
+        })
+        .width(Length::Fill)
+        .height(Length::Fill);
+    column![header, hline(&t), row![names, body].height(Length::Fill)].into()
+}
+
+fn moved_table<'a>(
     app: &'a App,
     mw: &'a MovedFloorWin,
     floor: &'a FloorSnapshot,
@@ -374,18 +681,13 @@ fn list_pane<'a>(
         );
     }
 
-    container(
-        column![
-            header,
-            hline(&t),
-            scrollable(rows).width(Length::Fill).height(Length::Fill),
-        ]
-        .width(Length::Fill)
-        .height(Length::Fill),
-    )
+    column![
+        header,
+        hline(&t),
+        scrollable(rows).width(Length::Fill).height(Length::Fill),
+    ]
     .width(Length::Fill)
     .height(Length::Fill)
-    .style(move |_| fill(t.bg_surface))
     .into()
 }
 
@@ -401,16 +703,25 @@ fn group_label<'a>(t: Tokens, text_: String) -> Element<'a, Message> {
         .into()
 }
 
-fn agent_row<'a>(
+/// The cells of one agent row, shared by the wide table and the pinned layout.
+struct Cells<'a> {
+    who: Element<'a, Message>,
+    /// The provider and model (hidden in the narrow layout).
+    prov: Option<Element<'a, Message>>,
+    state: Element<'a, Message>,
+    queue: Element<'a, Message>,
+    action: Element<'a, Message>,
+}
+
+fn agent_cells<'a>(
     app: &'a App,
     mw: &'a MovedFloorWin,
     floor: &'a FloorSnapshot,
     a: &'a AgentInfo,
     narrow: bool,
-) -> Element<'a, Message> {
+) -> Cells<'a> {
     let t = app.t;
     let win = mw.win;
-    let selected = mw.selected.as_deref() == Some(a.id.as_str());
     let fg = if a.is_archived() {
         t.text_faint
     } else {
@@ -443,10 +754,7 @@ fn agent_row<'a>(
     .spacing(SP_2)
     .align_y(Alignment::Center);
 
-    let mut r = row![container(who).width(Length::FillPortion(35))]
-        .spacing(SP_2)
-        .align_y(Alignment::Center);
-    if !narrow {
+    let prov: Option<Element<'a, Message>> = (!narrow).then(|| {
         let prov_text = format!("{} · {}", a.provider.name(), a.model);
         let mut prov_row = row![label(ellipsize(&prov_text, 28), TS_XS, t.text_muted)]
             .spacing(SP_1)
@@ -454,12 +762,8 @@ fn agent_row<'a>(
         if let Some(b) = super::skip::skip_badge(app, a) {
             prov_row = prov_row.push(b);
         }
-        r = r.push(
-            container(prov_row)
-                .width(Length::FillPortion(35))
-                .clip(true),
-        );
-    }
+        prov_row.into()
+    });
 
     let mut row_acts = row![].spacing(SP_1).align_y(Alignment::Center);
     if a.kind == AgentKind::Temp || a.assist || a.is_archived() {
@@ -515,11 +819,37 @@ fn agent_row<'a>(
         other => other,
     });
 
+    Cells {
+        who: who.into(),
+        prov,
+        state: state_el,
+        queue: queue_cell(t, win, a),
+        action: row_action,
+    }
+}
+
+fn agent_row<'a>(
+    app: &'a App,
+    mw: &'a MovedFloorWin,
+    floor: &'a FloorSnapshot,
+    a: &'a AgentInfo,
+    narrow: bool,
+) -> Element<'a, Message> {
+    let t = app.t;
+    let win = mw.win;
+    let selected = mw.selected.as_deref() == Some(a.id.as_str());
+    let c = agent_cells(app, mw, floor, a, narrow);
+    let mut r = row![container(c.who).width(Length::FillPortion(35))]
+        .spacing(SP_2)
+        .align_y(Alignment::Center);
+    if let Some(prov) = c.prov {
+        r = r.push(container(prov).width(Length::FillPortion(35)).clip(true));
+    }
     r = r
-        .push(container(state_el).width(Length::Fixed(184.0)))
-        .push(container(queue_cell(t, win, a)).width(Length::Fixed(72.0)))
+        .push(container(c.state).width(Length::Fixed(184.0)))
+        .push(container(c.queue).width(Length::Fixed(72.0)))
         .push(
-            container(row_action)
+            container(c.action)
                 .width(Length::Fixed(158.0))
                 .align_right(Length::Fixed(158.0)),
         );
@@ -710,7 +1040,7 @@ fn terminal_pane<'a>(
     .align_y(Alignment::Center)
     .style(move |_| fill(t.bg_surface));
 
-    let find_id = iced::widget::Id::from(format!("term-find-{}", mw.tab_key));
+    let find_id = format!("term-find-{}", mw.tab_key);
     let canvas_el = super::floor::terminal_canvas_ctx(
         t,
         app.term_snapshot(mw.floor, &a.id),

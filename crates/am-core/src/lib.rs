@@ -4,6 +4,7 @@
 
 pub mod activity;
 pub mod agentreq;
+pub mod ai_job;
 pub mod appstate;
 pub mod assist;
 pub mod attachment;

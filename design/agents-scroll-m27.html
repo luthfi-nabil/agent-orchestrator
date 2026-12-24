@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agents list scrolling · Agent Monitor (M27 mockup)</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles-m25.css">
+<link rel="stylesheet" href="styles-m27.css">
+</head>
+<body>
+<script src="common-m27.js"></script>
+<script>
+(function () {
+  const { esc, $, $$ } = M27;
+  const STATES = ['Full width (today, unchanged)', 'Narrow · pinned names + both scrollbars', 'Scrolled right · actions reachable', 'Scrolled down · names follow',
+    'Archived open', 'Shared hover across both panes', 'Moved folder window'];
+  // fixed column widths for the scrolling part (px), as constants in screens/floor.rs
+  const COLS = [['PROVIDER · MODEL', 210], ['STATE', 196], ['LAST TOOL', 150], ['TOKENS', 66, 1], ['COST (EST.)', 80, 1], ['CONTEXT', 112], ['QUEUE', 72], ['', 276]];
+  const A = (id, name, kind, prov, st, tool, tok, cost, ctx, q) => ({ id, name, kind, prov, st, tool, tok, cost, ctx, q });
+  const GROUPS = [
+    ['Orchestrator', [A('lead', 'lead', 'lead', 'Claude Code · opus-5.5', 'active', 'Read board.md', '182k', '$4.10', 64, 0)]],
+    ['Agents', [A('be-1', 'be-1 · Backend', '', 'Claude Code · sonnet-5.5', 'active', 'Edit ai_job.rs', '96k', '$1.92', 48, 1),
+      A('be-2', 'be-2 · Backend', '', 'Codex · gpt-6.2-sol', 'idle', 'Bash cargo test', 'n/a', 'n/a', 22, 0),
+      A('fe-a', 'fe-a · Frontend', '', 'Claude Code · sonnet-5.5', 'active', 'Edit screens/ai_pick.rs', '71k', '$1.30', 37, 2),
+      A('fe-b', 'fe-b · Frontend', '', 'Antigravity · claude-sonnet-5-5-medium', 'paused', 'Write board_drag.rs', 'n/a', 'n/a', 81, 0),
+      A('test', 'tester', '', 'Claude Code · sonnet-5.5', 'idle', '—', '12k', '$0.20', 9, 0),
+      A('docs', 'docs', '', 'Claude Code · haiku-5.5', 'sleeping', '—', '4k', '$0.03', 3, 0)]],
+    ['Temps', [A('ai-review-3f2', 'AI review', 'temp', 'Claude Code · opus-5.5', 'active', 'Read input.md', '18k', '$0.41', 12, 0),
+      A('m27-design', 'm27-design', 'temp', 'Claude Code · opus-5.5', 'active', 'Write agents-scroll-m27.html', '140k', '$3.80', 71, 0)]],
+    ['Archived', [A('old-1', 'm26-review', '', 'Claude Code · opus-5.5', 'archived', '—', '210k', '$5.10', 0, 0),
+      A('old-2', 'm26-fe', '', 'Claude Code · sonnet-5.5', 'archived', '—', '120k', '$2.10', 0, 0),
+      A('old-3', 'hf-installer', '', 'Codex · gpt-6.2-sol', 'archived', '—', 'n/a', 'n/a', 0, 0)]],
+  ];
+  let S = { mode: 'narrow', sel: 'be-1', hov: null, archOpen: false };
+
+  const badge = st => `<span class="badge state-${st === 'sleeping' ? 'idle' : st}"><span class="dot"></span>${st}</span>`;
+  const meter = p => `<span class="meter"><span class="track"><span class="fill${p >= 80 ? ' danger' : p >= 60 ? ' warn' : ''}" style="width:${p}%"></span></span><span class="xs muted">${p}%</span></span>`;
+  function cells(a) {
+    const v = [esc(a.prov), badge(a.st), `<span class="mono xs">${esc(a.tool)}</span>`, a.tok, a.cost, meter(a.ctx), a.q ? `<span class="count">${a.q}</span>` : '<span class="faint">—</span>',
+      a.st === 'archived' ? `<span class="ag-acts"><button class="btn sm" onclick="ag.act(event,'Restore','${a.name}')">Restore</button></span>`
+        : `<span class="ag-acts"><button class="btn sm" onclick="ag.act(event,'Sleep','${a.name}')">Sleep</button><button class="btn sm" onclick="ag.act(event,'Hand off','${a.name}')">Hand off</button><button class="btn sm" onclick="ag.act(event,'Archive','${a.name}')">Archive</button><button class="btn sm danger" onclick="ag.act(event,'Stop','${a.name}')">Stop</button></span>`];
+    return v.map((x, i) => `<span class="ag-c${COLS[i][2] ? ' num' : ''}" style="width:${COLS[i][1]}px">${x}</span>`).join('');
+  }
+  function nameCell(a) {
+    return `<span class="ag-name">${a.kind === 'lead' ? '<span class="tag lead">lead</span>' : a.kind === 'temp' ? '<span class="tag temp">temp</span>' : ''}<span class="nm" title="${esc(a.name)}">${esc(a.name)}</span></span>`;
+  }
+  function rowAttrs(a) { return `data-row="${a.id}" class="ag-r${S.sel === a.id ? ' sel' : ''}${S.hov === a.id ? ' hov' : ''}${a.st === 'archived' ? ' arch' : ''}"`; }
+  function groupRow(name, n, side) {
+    const label = name === 'Archived' ? `<button aria-expanded="${S.archOpen}" onclick="ag.arch()" ${side === 'r' ? 'tabindex="-1" aria-hidden="true"' : ''}>${S.archOpen ? '▾' : '▸'} ARCHIVED (${n})</button>` : `${name.toUpperCase()} (${n})`;
+    return `<div class="ag-r grp"><span class="ag-cells">${side === 'r' && name !== 'Archived' ? '' : side === 'r' ? '' : label}</span></div>`;
+  }
+  function visible(g) { return g[0] === 'Archived' && !S.archOpen ? [] : g[1]; }
+
+  function pinned() {
+    const total = COLS.reduce((s, c) => s + c[1], 0) + COLS.length * 8 + 24;
+    const head = `<div class="ag-cells" style="width:${total}px">${COLS.map(c => `<span class="ag-th ag-c${c[2] ? ' num' : ''}" style="width:${c[1]}px">${c[0]}</span>`).join('')}</div>`;
+    let L = '', R = '';
+    for (const g of GROUPS) {
+      L += groupRow(g[0], g[1].length, 'l'); R += `<div class="ag-r grp" style="width:${total}px"></div>`;
+      for (const a of visible(g)) {
+        L += `<div ${rowAttrs(a)} tabindex="0" role="row" aria-selected="${S.sel === a.id}" onclick="ag.sel('${a.id}')" onkeydown="if(event.key==='Enter')ag.sel('${a.id}')">${nameCell(a)}</div>`;
+        R += `<div ${rowAttrs(a)} style="width:${total}px" onclick="ag.sel('${a.id}')"><span class="ag-cells">${cells(a)}</span></div>`;
+      }
+    }
+    return `<div class="ag-pane" id="pane"><div class="ag-grid">
+      <div class="ag-hl"><span class="ag-th">AGENT</span></div>
+      <div class="ag-hr" id="hr">${head}</div>
+      <div class="ag-bl" id="bl" role="rowgroup" aria-label="Agent names (pinned)">${L}<div class="ag-spacer" aria-hidden="true"></div></div>
+      <div class="ag-br" id="br" tabindex="0" aria-label="Agent details. Scroll sideways for the actions.">${R}</div>
+    </div><div class="ag-scrollnote"><span>◀ ▶ scroll for Sleep, Hand off, Archive, Stop · the name column stays put</span><span class="grow"></span><span id="pos" class="mono">x 0 · y 0</span></div></div>`;
+  }
+  function full() {
+    const head = `<div class="ag-cells"><span class="ag-th ag-c" style="width:220px">AGENT</span>${COLS.map(c => `<span class="ag-th ag-c${c[2] ? ' num' : ''}" style="width:${c[1]}px">${c[0]}</span>`).join('')}</div>`;
+    let R = '';
+    for (const g of GROUPS) {
+      R += `<div class="ag-r grp"><span class="ag-cells">${g[0] === 'Archived' ? `<button aria-expanded="${S.archOpen}" onclick="ag.arch()">${S.archOpen ? '▾' : '▸'} ARCHIVED (${g[1].length})</button>` : g[0].toUpperCase() + ' (' + g[1].length + ')'}</span></div>`;
+      for (const a of visible(g)) R += `<div ${rowAttrs(a)} tabindex="0" onclick="ag.sel('${a.id}')"><span class="ag-cells"><span class="ag-c" style="width:220px">${nameCell(a)}</span>${cells(a)}</span></div>`;
+    }
+    return `<div class="ag-full-zoom" id="zoomer"><div class="ag-pane ag-full"><div class="ag-grid"><div class="ag-hr">${head}</div><div class="ag-br">${R}</div></div></div></div>`;
+  }
+
+  window.ag = {
+    sel(id) { S.sel = id; $$('[data-row]').forEach(r => { const on = r.dataset.row === id; r.classList.toggle('sel', on); if (r.hasAttribute('aria-selected')) r.setAttribute('aria-selected', on); });
+      const a = GROUPS.flatMap(g => g[1]).find(x => x.id === id); $('#term-title') && ($('#term-title').textContent = a.name); },
+    arch() { const br = $('#br'), keep = br ? [br.scrollLeft, br.scrollTop] : null; S.archOpen = !S.archOpen; draw(); if (keep) { $('#br').scrollLeft = keep[0]; $('#br').scrollTop = keep[1]; sync(); } },
+    act(ev, what, who) { ev.stopPropagation(); M27.toast(`${what}: ${esc(who)} (same action as today).`, 'info'); }
+  };
+
+  function sync() {
+    const br = $('#br'); if (!br) return;
+    const hr = $('#hr'), bl = $('#bl');
+    if (Math.abs(hr.scrollLeft - br.scrollLeft) >= 0.5) hr.scrollLeft = br.scrollLeft;
+    if (Math.abs(bl.scrollTop - br.scrollTop) >= 0.5) bl.scrollTop = br.scrollTop;
+    $('#pos').textContent = `x ${Math.round(br.scrollLeft)} · y ${Math.round(br.scrollTop)}`;
+  }
+  function wire() {
+    const br = $('#br');
+    if (br) {
+      br.addEventListener('scroll', sync);
+      $('#bl').addEventListener('wheel', ev => { ev.preventDefault(); br.scrollTop += ev.deltaY; }, { passive: false });
+      $('#hr').addEventListener('wheel', ev => { ev.preventDefault(); br.scrollLeft += ev.deltaY || ev.deltaX; }, { passive: false });
+    }
+    $$('[data-row]').forEach(r => {
+      r.addEventListener('mouseenter', () => { S.hov = r.dataset.row; $$(`[data-row="${S.hov}"]`).forEach(x => x.classList.add('hov')); });
+      r.addEventListener('mouseleave', () => { $$(`[data-row="${r.dataset.row}"]`).forEach(x => x.classList.remove('hov')); S.hov = null; });
+    });
+    const z = $('#zoomer');
+    if (z) { const w = z.parentElement.clientWidth; z.style.zoom = Math.min(1, w / 1580).toFixed(3); }
+  }
+
+  function draw() {
+    const sel = GROUPS.flatMap(g => g[1]).find(a => a.id === S.sel);
+    $('#content').innerHTML = `<div class="page-head"><h1>Agents</h1><span class="faint xs">7 agents · 2 temps</span><span class="grow"></span><input class="input" style="width:200px;height:28px" placeholder="Filter agents" aria-label="Filter agents"><button class="btn sm primary">+ New agent</button></div>
+      <div class="page-body" style="gap:var(--sp-3)">
+      ${S.mode === 'full' ? '<div class="m27-depart"><b>Full width:</b> drawn as a 1,600 px window and scaled down to fit. At 1,240 px or more of list width nothing changes from today: no sideways scroll, actions at the right.</div>' : '<div class="callout info"><span class="grow small">The list is narrower than 1,240 px, so it switches to pinned names + scrolling. Scroll sideways in the right part: the header follows, the names stay. Scroll down anywhere: both parts move together.</span></div>'}
+      ${S.mode === 'full' ? full() : pinned()}
+      <div class="ag-term" aria-label="Terminal of the selected agent (unchanged)"><div class="row" style="color:var(--text-muted)"><b id="term-title" style="color:var(--term-fg)">${esc(sel.name)}</b><span class="grow"></span>terminal split unchanged</div>
+      <div>› cargo test -p am-engine ai_job -- --test-threads=1</div><div style="color:var(--ansi-2)">test ai_job::tests::refuses_when_temps_off ... ok</div></div></div>`;
+    wire();
+  }
+
+  M27.mount({ nav: 'Agents', title: 'Agents list scrolling', states: STATES,
+    render(i) {
+      S = { mode: i === 0 ? 'full' : 'narrow', sel: 'be-1', hov: null, archOpen: i === 4 };
+      M27.moved(i === 6);
+      draw();
+      const br = $('#br');
+      if (br && i === 2) { br.scrollLeft = br.scrollWidth; sync(); }
+      if (br && (i === 3 || i === 4)) { br.scrollTop = i === 4 ? br.scrollHeight : 160; sync(); }
+      if (i === 5) { S.hov = 'fe-a'; $$('[data-row="fe-a"]').forEach(x => x.classList.add('hov')); }
+    } });
+  window.addEventListener('resize', () => { const z = $('#zoomer'); if (z) z.style.zoom = Math.min(1, z.parentElement.clientWidth / 1580).toFixed(3); });
+})();
+</script>
+</body>
+</html>

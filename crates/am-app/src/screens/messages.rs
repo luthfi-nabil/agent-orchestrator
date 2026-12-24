@@ -3,13 +3,14 @@
 //! Sending moved to the composer under each terminal and to the Chat screen (milestone 7); the
 //! old compose dialog is gone.
 
-use iced::widget::{button, column, container, row, scrollable, text_input};
+use iced::widget::{button, column, container, row, scrollable};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message, MsgDir};
 use crate::model::*;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 #[derive(Debug)]
 pub struct MsgUi {
@@ -123,13 +124,17 @@ pub fn agent_tab<'a>(app: &'a App, agent_id: &'a str) -> Element<'a, Message> {
 
 fn search_box<'a>(app: &App, ph: &'static str, w: f32) -> Element<'a, Message> {
     let t = app.t;
-    text_input(ph, &app.msg_ui.search)
-        .on_input(Message::MsgSearch)
-        .size(TS_SM)
-        .padding(Padding::from([4.0, SP_2]))
-        .width(Length::Fixed(w))
-        .style(move |_, s| input_style(&t, s, false))
-        .into()
+    undo_input(
+        UndoKey::new("messages.search", app.undo_scope("")),
+        ph,
+        &app.msg_ui.search,
+        Message::MsgSearch,
+    )
+    .size(TS_SM)
+    .padding(Padding::from([4.0, SP_2]))
+    .width(Length::Fixed(w))
+    .style(move |_, s| input_style(&t, s, false))
+    .into()
 }
 
 // ---------------------------------------------------------------- floor-wide

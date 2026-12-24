@@ -7,7 +7,7 @@
 //! suggestions newest first, "Ask the assistant". The assistant only suggests: no button here moves
 //! a card or messages an agent (plan 11, decision "suggest only"). No tokens, no cost, no turn count.
 
-use iced::widget::{column, container, rich_text, row, scrollable, span, text_input};
+use iced::widget::{column, container, rich_text, row, scrollable, span};
 use iced::{Alignment, Color, Length, Padding};
 
 use crate::app::{App, Message};
@@ -15,6 +15,7 @@ use crate::assist::*;
 use crate::media::*;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 fn m(x: MediaMsg) -> Message {
     Message::Media(x)
@@ -376,12 +377,16 @@ fn ask_box<'a>(app: &'a App) -> El<'a> {
     }
     col.push(
         row![
-            text_input("Ask the assistant, e.g. is the login page done?", &p.ask)
-                .on_input(|s| m(MediaMsg::AssistAskEdit(s)))
-                .on_submit(m(MediaMsg::AssistAskSend))
-                .size(TS_MD)
-                .padding(Padding::from([6.0, SP_3]))
-                .style(move |_, s| input_style(&tt, s, false)),
+            undo_input(
+                UndoKey::new("assist.ask", app.undo_scope("")),
+                "Ask the assistant, e.g. is the login page done?",
+                &p.ask,
+                |s| m(MediaMsg::AssistAskEdit(s))
+            )
+            .on_submit(m(MediaMsg::AssistAskSend))
+            .size(TS_MD)
+            .padding(Padding::from([6.0, SP_3]))
+            .style(move |_, s| input_style(&tt, s, false)),
             btn(
                 &t,
                 "Ask",

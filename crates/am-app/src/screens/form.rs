@@ -1,12 +1,13 @@
 //! S3 New / edit agent dialog (mockup: design/agent-form.html).
 
-use iced::widget::{button, column, container, pick_list, row, text_editor, text_input};
+use iced::widget::{button, column, container, pick_list, row, text_editor};
 use iced::{border, Alignment, Background, Border, Element, Length, Padding};
 
 use crate::app::{App, FormMsg, Message};
 use crate::model::*;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
@@ -365,11 +366,15 @@ pub fn view<'a>(app: &'a App, f: &'a FormState) -> Element<'a, Message> {
                  on: fn(String) -> FormMsg,
                  mono_font: bool|
      -> Element<'a, Message> {
-        let mut i = text_input(ph, v)
-            .on_input(move |s| Message::Form(on(s)))
-            .size(TS_MD)
-            .padding(Padding::from([6.0, SP_3]))
-            .style(move |_, s| input_style(&t, s, invalid));
+        let mut i = undo_input(
+            UndoKey::new("form.field", app.undo_scope(ph)),
+            ph,
+            v,
+            move |s| Message::Form(on(s)),
+        )
+        .size(TS_MD)
+        .padding(Padding::from([6.0, SP_3]))
+        .style(move |_, s| input_style(&t, s, invalid));
         if mono_font {
             i = i.font(MONO);
         }
@@ -694,32 +699,35 @@ pub fn view<'a>(app: &'a App, f: &'a FormState) -> Element<'a, Message> {
     ));
 
     let goal_invalid = err_for(Field::Goal).is_some();
-    let goal = text_editor(&f.goal)
-        .placeholder(
-            "What should this agent achieve? Mention the folders, mockups and who it reports to.",
-        )
-        .on_action(|a| Message::Form(FormMsg::Goal(a)))
-        .size(TS_MD)
-        .height(Length::Fixed(96.0))
-        .padding(Padding::from([SP_2, SP_3]))
-        .style(move |_, status| {
-            let line = match status {
-                text_editor::Status::Focused { .. } => t.focus,
-                _ if goal_invalid => t.danger,
-                _ => t.border_strong,
-            };
-            text_editor::Style {
-                background: Background::Color(t.bg_raised),
-                border: Border {
-                    color: line,
-                    width: 1.0,
-                    radius: border::radius(R_MD),
-                },
-                placeholder: t.text_faint,
-                value: t.text,
-                selection: tint(t.accent, 0.35),
-            }
-        });
+    let goal = undo_editor(
+        UndoKey::new("form.goal", app.undo_scope("")),
+        &f.goal,
+        |a| Message::Form(FormMsg::Goal(a)),
+    )
+    .placeholder(
+        "What should this agent achieve? Mention the folders, mockups and who it reports to.",
+    )
+    .size(TS_MD)
+    .height(Length::Fixed(96.0))
+    .padding(Padding::from([SP_2, SP_3]))
+    .style(move |_, status| {
+        let line = match status {
+            text_editor::Status::Focused { .. } => t.focus,
+            _ if goal_invalid => t.danger,
+            _ => t.border_strong,
+        };
+        text_editor::Style {
+            background: Background::Color(t.bg_raised),
+            border: Border {
+                color: line,
+                width: 1.0,
+                radius: border::radius(R_MD),
+            },
+            placeholder: t.text_faint,
+            value: t.text,
+            selection: tint(t.accent, 0.35),
+        }
+    });
     body = body.push(field("Goal", goal.into(), None, err_for(Field::Goal)));
 
     // skip permissions (milestone 13): three cards, then the mode used when not skipped

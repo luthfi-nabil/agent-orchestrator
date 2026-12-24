@@ -198,7 +198,7 @@ impl Floor {
         }
     }
 
-    fn create_custom_document(
+    pub(crate) fn create_custom_document(
         &mut self,
         title: String,
         owner: String,

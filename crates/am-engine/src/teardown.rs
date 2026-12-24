@@ -463,6 +463,7 @@ impl Floor {
         self.log(EventKind::TempDone, Some(id), json!({ "why": why }));
         self.notes_temp_ended(id, why);
         self.assist_temp_ended(id, why);
+        self.ai_job_temp_ended(id, why);
     }
 }
 

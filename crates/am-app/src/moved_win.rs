@@ -53,6 +53,8 @@ pub enum OpenInMainTarget {
 /// Messages originating inside a specific moved floor window.
 #[derive(Debug, Clone)]
 pub enum FloorWinMsg {
+    /// The pinned names / header / body of this window's list moved (M27 F6).
+    AgentsScroll(crate::agents_scroll::AgentsScrollMsg),
     SelectAgent(String),
     PaneResized(pane_grid::ResizeEvent),
     MoveBack,
@@ -75,7 +77,10 @@ pub enum FloorWinMsg {
     PopOut(String),
     TermKey(Vec<u8>),
     TermFocus(bool),
-    TermResized { cols: u16, rows: u16 },
+    TermResized {
+        cols: u16,
+        rows: u16,
+    },
     TermPaste,
     TermPasteText(Option<String>),
     TermCopy(String),
@@ -117,6 +122,8 @@ pub struct MovedFloorWin {
     pub composer_drag: Option<(Option<f32>, f32)>,
     /// False while opened hidden waiting for HWND to apply `WDA_EXCLUDEFROMCAPTURE` (S12).
     pub shown: bool,
+    /// Scroll state of this window's Agents list (own offsets, own widget ids; M27 F6).
+    pub scroll: crate::agents_scroll::AgentsScrollState,
 }
 
 impl MovedFloorWin {
@@ -155,6 +162,7 @@ impl MovedFloorWin {
             place_dirty: None,
             composer_drag: None,
             shown,
+            scroll: crate::agents_scroll::AgentsScrollState::for_window(tab_key),
         }
     }
 }

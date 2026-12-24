@@ -142,6 +142,17 @@ pub const SHEET: &[(&str, &[Row])] = &[
         ],
     ),
     (
+        "Text boxes",
+        &[
+            row("Ctrl+Z", "Undo in the focused text box", false),
+            row(
+                "Ctrl+Y / Ctrl+Shift+Z",
+                "Redo in the focused text box",
+                false,
+            ),
+        ],
+    ),
+    (
         "Help and errors",
         &[
             row("F1", "This sheet", false),
@@ -249,6 +260,7 @@ mod tests {
             "F1",
             "Ctrl+Shift+E",
             "Ctrl+Tab",
+            "Ctrl+Z",
         ] {
             assert!(listed.contains(&k), "{k}");
         }

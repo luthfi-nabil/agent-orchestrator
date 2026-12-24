@@ -291,6 +291,9 @@ impl Floor {
                 if rec.is_assist() {
                     return Err(self.drop_assist_by_limit(&rec, &why));
                 }
+                if rec.is_ai_job() {
+                    return Err(self.drop_ai_job_by_limit(&rec, &why));
+                }
                 return Err(self.refuse_temp_by_limit(&rec, parent, &why));
             }
         }

@@ -1,13 +1,14 @@
 //! S7 Guardrails, milestone 1 part: temps switch, cap, running/held/finished temps
 //! (mockup: design/guardrails.html). Budgets and breaker are placeholders for M4.
 
-use iced::widget::{column, container, row, scrollable, text_input, toggler};
+use iced::widget::{column, container, row, scrollable, toggler};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message};
 use crate::model::*;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let t = app.t;
@@ -523,13 +524,17 @@ fn sleep_panel<'a>(app: &'a App, floor: &'a FloorSnapshot) -> Element<'a, Messag
             || val.trim().parse::<u32>().is_ok_and(|n| n == 0 || n > 480);
         auto_ctl = auto_ctl
             .push(
-                text_input("min", &val)
-                    .on_input(Message::AutoSleepDraft)
-                    .on_submit(Message::AutoSleepCommit)
-                    .size(TS_SM)
-                    .padding(Padding::from([4.0, SP_2]))
-                    .width(Length::Fixed(64.0))
-                    .style(move |_, s| input_style(&t, s, invalid)),
+                undo_input(
+                    UndoKey::new("guardrails.autosleep", app.undo_scope("")),
+                    "min",
+                    &val,
+                    Message::AutoSleepDraft,
+                )
+                .on_submit(Message::AutoSleepCommit)
+                .size(TS_SM)
+                .padding(Padding::from([4.0, SP_2]))
+                .width(Length::Fixed(64.0))
+                .style(move |_, s| input_style(&t, s, invalid)),
             )
             .push(label("min", TS_XS, t.text_muted))
             .push(btn_sm(

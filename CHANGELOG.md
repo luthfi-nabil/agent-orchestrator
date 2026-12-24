@@ -1,6 +1,73 @@
 # Changelog
 
 All notable changes to **Agent Monitor** (desktop app) are documented in this file.
+
+## [0.2.2] - 2026-12-24
+
+Feature release. It adds **AI review of workflow files and PRDs**, **AI Assisted PRD Generation**, **PRD template subsections**, **board drag and drop**, **undo and redo in text boxes**, and an **Agents list that scrolls both ways**. It also fixes a queued message that could be typed too early after a restart, makes the installer say why it refuses a folder, and stops inherited `*_TOKEN` variables from reaching agents.
+
+### AI Review of Workflow Files and PRDs
+- **Review with AI**: The workflow editor and the PRD editor have a **Review with AI** button. The PRD list has it on each row. Each review has a **Provider** and a **Model** dropdown, filled from the Providers settings. Your last choice is remembered after a restart.
+- **Run by a temporary agent**: Each review runs in a temp agent that uses your own subscription CLI. The temp works in `.agentmonitor\ai-jobs\`. While it runs, the panel shows the elapsed time and **Cancel**. **Cancel** stops the temp.
+- **Checks before a run**: A provider that is not logged in, or a model that is not in its list, disables **Review** and gives the reason. A usage window at 90% or more shows a warning. At 100% the review is refused and the reset time is shown.
+- **One PRD review at a time**: A second PRD review in the same folder is refused while one runs. A workflow review can run at the same time.
+- **Read-only reports**: A report covers gaps, unclear or untestable requirements, missing acceptance criteria, conflicts with the board, risks and suggestions. A suggested rewrite loads into the editor as an unsaved draft with a diff. Nothing is written to a file until you save.
+- **Saved reports**: The last workflow report is kept in `.agentmonitor\workflow-review.json`. PRD reports are kept in `.agentmonitor\prds\reviews\`, with the newest 10 per PRD, and the panel lists the history.
+- **Changed-file warning**: If a reviewed file changes while the review runs, the app warns you and marks the report stale. **Apply** is disabled for a stale report. Nothing is restored automatically.
+- **Timeouts and restarts**: A review stops after 15 minutes. A review that was running when the app closed shows **Interrupted** with **Run again** after the next start.
+- **Closing a running review**: **Close** returns to the editor and the review keeps running. Its strip stays in the editor toolbar with **Cancel** and **Show** (**Show review** in the workflow editor).
+
+### AI Assisted PRD Generation
+- **New page**: **✦ AI Assisted PRD Generation** is in the PRD list header. Type what you want, then choose a template (Built-in, Blank or a custom template), a **Writer** provider and model, and a **Reviewer** provider and model or **No review**. Click **Generate**.
+- **Writer, then reviewer**: The writer writes the draft in a temp. Then the reviewer, which can use another provider and model, writes review notes and may propose a revision. The strip shows "Writing" and then "Reviewing".
+- **AI drafts**: Drafts are listed above the PRD list under **AI drafts**. They are kept in `.agentmonitor\prds\drafts\`, the newest 10, and survive a restart. Agents do not see drafts. A draft is not a PRD until you accept it.
+- **Preview**: The preview shows the draft and the review notes. When the reviewer proposed a revision, **Apply reviewer's revision** uses it in the preview; **Show writer version** shows the original.
+- **Accept…**: Asks for a title (suggested), an owner and a milestone, then creates the next PRD number with the draft's sections and subsections.
+- **Edit and Drop my edits**: **Edit** opens the draft text in a plain text box in the preview. Your text is what **Accept…** saves. **Drop my edits** goes back to the draft.
+- **Regenerate…**: Adds an optional instruction and starts a new job. The old preview stays until the new one is ready, and then you choose which one to keep.
+- **Discard**: Asks first, then deletes the draft.
+- **Writer failure**: If the writer ends without a report, no draft is kept and the text you typed stays in the form.
+
+### PRD Templates
+- **Subsections**: In the template builder, **+ Add subsection** adds a `###` heading under the selected section. A new PRD made from the template keeps it as a `###` under its `##` section. Templates saved before this version load unchanged.
+- **Remove section**: Removing a section that has subsections asks first.
+- **Delete template**: For a custom template, a **Delete template** button is at the top of the page. It asks "Delete template" with the template name, and **Delete** or **Cancel**. The template is removed for every project on this PC. PRDs made from it stay. Built-in templates have no Delete.
+
+### Board Drag and Drop
+- **Drag a card**: Press a card and move it at least 6 px, then release over another column to change its status. The target column is highlighted during the drag. A click without movement still selects the card.
+- **Cancel a drag**: Press Esc, release outside a column, or switch focus away. Nothing changes.
+- **Edge scrolling**: Near the top or bottom edge of a column, the column scrolls during the drag.
+- **Refused drop**: If the card was changed outside the app during the drag, the drop is refused with a message such as "AMN-12 moved to doing elsewhere. Not moved." The file keeps the outside value.
+- **Unchanged**: The ← → buttons and the Status list work as before. A done card keeps its assignee. The By PRD view has no drag.
+
+### Undo and Redo in Text Boxes
+- **Keys**: **Ctrl+Z** undoes and **Ctrl+Y** or **Ctrl+Shift+Z** redoes in the focused text box. This works in the text boxes of the app, including the agent forms, the PRD and workflow editors, the board card fields, the composer and the chat box.
+- **Steps**: Each box keeps up to 200 steps. Typing in one box is grouped into steps, and a paste is its own step.
+- **Memory only**: Undo history is not saved. It is cleared when the app closes, when a folder tab closes, and when a dialog or a PRD closes.
+- **Secret fields excluded**: The secret value in Connections and the Providers environment editor have no undo history, so Ctrl+Z does nothing there.
+- **Terminals keep their keys**: With an agent terminal focused, Ctrl+Z goes to the terminal. The keyboard shortcut sheet lists the keys under "Text boxes".
+
+### Agents List Scrolling
+- **Narrow windows**: When the Agents list is narrower than its full table, it scrolls sideways and up and down, and the Agent name column stays on the left.
+- **Actions**: Sleep, Hand off, Archive and Stop are at the right end of each row. Scroll right to reach them.
+- **Separate scrolling**: The main window and each moved folder window scroll on their own.
+- **Wide windows**: The layout is unchanged.
+
+### Fixed
+- **Queued message typed too early after a restart**: A queued message could be typed into an agent before the agent's screen had appeared after the app restarted. A message restored from the queue now waits until the screen shows text.
+- **Installer explains a refusal**: When setup refuses a `/DIR` that does not match the registered install folder, or a registration that is stale or was not made by this setup, an interactive run now shows a message box with the folder. Silent runs (`/SILENT` and `/VERYSILENT`) still write only to the setup log.
+- **Inherited `*_TOKEN` variables removed**: Any inherited variable whose name ends in `_TOKEN` is removed from the environment of every agent, like the API-key variables. These are kept: `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` and `COPILOT_GITHUB_TOKEN`. A token set in a provider's own environment settings stays when the agent's "allow API keys" option is on. Login checks still pass with these variables set.
+
+### Known Issues
+- **Not tried by hand**: Drag and drop, undo and redo, the Agents list scrolling, Ctrl+Z in a focused terminal and the **Close** strip were tested automatically, but not with the real mouse and keyboard in the real window.
+- **Outdated PRD review**: If you change and save a PRD after a review, **Review with AI** can still show that review as current until the app restarts. Its rewrite loads only as an unsaved draft, and Ctrl+Z takes it back.
+- **Wrong version label**: **Show** on a running PRD review can say "Your current draft" when the saved version is being reviewed.
+- **Edit on an AI draft** is one plain text box, not the structured PRD editor.
+- **Regenerate** of a draft whose custom template was deleted shows the refusal only after you click.
+- **Three-backtick code blocks**: An AI rewrite that has a three-backtick code block followed by another code block is refused, even when it is complete. The briefs ask the AI to use four or more backticks for a rewrite that contains code blocks.
+- **Custom commands**: For a custom command only, a queued message held on a blank screen goes in after 60 seconds. A command that shows its prompt later than that can still receive the message too early.
+- **Upgrade not tested on a real install**: The installer was tested with a test identity, not on a real installed copy of 0.2.1.
+
 ## [0.2.1] - 2026-12-22
 
 Hotfix release. It adds the **Codex usage limits meter**, **Refresh models** in Providers, a **safer installer** that updates in place, several security and PRD fixes from review, and **Now open source under the MIT License**.

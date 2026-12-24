@@ -1,17 +1,22 @@
 //! S5 Board (mockup: design/board.html). Four columns, cards with app-given keys, a detail
-//! pane on the right, a "New card" dialog and the ticket prefix dialog. Moves go through the
-//! ◀ ▶ buttons or the Status list (no drag and drop in Iced).
+//! pane on the right, a "New card" dialog and the ticket prefix dialog. A card moves by drag and
+//! drop (M27, `board_drag.rs`), the ◀ ▶ buttons or the Status list.
 
 use std::collections::HashSet;
 
-use iced::widget::{button, column, container, pick_list, row, scrollable, text_input};
+use iced::widget::{
+    button, column, container, mouse_area, pick_list, pin, responsive, row, scrollable, space,
+    stack,
+};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 use crate::app::{App, Message, NewCardMsg, NewCardState};
+use crate::board_drag::{column_scroll_id, DragMsg};
 use crate::model::*;
 use crate::prd::{PrdMsg, PrdStatus};
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 pub const UNASSIGNED: &str = "Unassigned";
 pub const ALL_ASSIGNEES: &str = "All assignees";
@@ -204,7 +209,12 @@ fn ask_flag<'a>(t: &Tokens, open: usize, answered: usize) -> Option<Element<'a, 
     }
 }
 
-fn card_view<'a>(app: &'a App, b: &'a BoardData, c: &'a CardView) -> Element<'a, Message> {
+fn card_view<'a>(
+    app: &'a App,
+    b: &'a BoardData,
+    c: &'a CardView,
+    draggable: bool,
+) -> Element<'a, Message> {
     let t = app.t;
     let selected = app.board_ui.selected.as_deref() == Some(c.id.as_str());
     let open = b.open_on(&c.id);
@@ -252,13 +262,19 @@ fn card_view<'a>(app: &'a App, b: &'a BoardData, c: &'a CardView) -> Element<'a,
         meta,
     ]
     .spacing(SP_1);
+    let drag = &app.board_drag;
+    let armed = draggable && drag.is_armed(&c.id);
+    let lifted = draggable && drag.is_lifted(&c.id);
+    let hovered_card = draggable && drag.hover.as_deref() == Some(c.id.as_str());
     let (bg, line, hover) = (
-        if selected {
+        if selected || armed {
             t.bg_selected
         } else {
             t.bg_surface
         },
-        if open > 0 {
+        if armed {
+            t.accent
+        } else if open > 0 {
             t.warn
         } else if selected {
             t.accent
@@ -267,22 +283,63 @@ fn card_view<'a>(app: &'a App, b: &'a BoardData, c: &'a CardView) -> Element<'a,
         },
         t.bg_raised,
     );
-    let main = button(body)
-        .width(Length::Fill)
-        .padding(SP_2)
-        .on_press(Message::BoardSelect(Some(c.id.clone())))
-        .style(move |_, s| {
-            let hovered = matches!(s, button::Status::Hovered);
-            button::Style {
-                background: Some(iced::Background::Color(if hovered { hover } else { bg })),
+    let main: Element<'a, Message> = if draggable {
+        let card_box = container(body)
+            .width(Length::Fill)
+            .padding(SP_2)
+            .style(move |_| container::Style {
+                background: Some(iced::Background::Color(if lifted {
+                    t.bg_sunken
+                } else if hovered_card && !armed {
+                    t.bg_selected
+                } else {
+                    bg
+                })),
                 border: iced::Border {
-                    color: line,
+                    color: if lifted {
+                        t.text_faint
+                    } else if hovered_card {
+                        t.border_strong
+                    } else {
+                        line
+                    },
                     width: 1.0,
                     radius: iced::border::radius(R_MD),
                 },
                 ..Default::default()
-            }
-        });
+            });
+        mouse_area(card_box)
+            .on_press(Message::BoardDrag(DragMsg::Arm {
+                card: c.id.clone(),
+                from: c.status,
+            }))
+            .on_enter(Message::BoardDrag(DragMsg::Hover(Some(c.id.clone()))))
+            .on_exit(Message::BoardDrag(DragMsg::Hover(None)))
+            .interaction(if drag.dragging() {
+                iced::mouse::Interaction::Grabbing
+            } else {
+                iced::mouse::Interaction::Grab
+            })
+            .into()
+    } else {
+        button(body)
+            .width(Length::Fill)
+            .padding(SP_2)
+            .on_press(Message::BoardSelect(Some(c.id.clone())))
+            .style(move |_, s| {
+                let hovered = matches!(s, button::Status::Hovered);
+                button::Style {
+                    background: Some(iced::Background::Color(if hovered { hover } else { bg })),
+                    border: iced::Border {
+                        color: line,
+                        width: 1.0,
+                        radius: iced::border::radius(R_MD),
+                    },
+                    ..Default::default()
+                }
+            })
+            .into()
+    };
     let mut moves = row![grow()].spacing(SP_1);
     if let Some(p) = c.status.prev() {
         moves = moves.push(btn_sm(
@@ -343,7 +400,7 @@ pub(crate) fn matches(ui: &BoardUi, c: &CardView, active_prd_filter: &str) -> bo
         && (q.is_empty() || format!("{} {}", c.id, c.title).to_lowercase().contains(&q))
 }
 
-fn column_view<'a>(
+fn column_inner<'a>(
     app: &'a App,
     b: &'a BoardData,
     st: CardStatus,
@@ -395,7 +452,7 @@ fn column_view<'a>(
         }
     }
     for c in shown {
-        cards = cards.push(card_view(app, b, c));
+        cards = cards.push(card_view(app, b, c, true));
     }
     if hidden > 0 {
         cards = cards.push(btn_sm(
@@ -413,17 +470,67 @@ fn column_view<'a>(
             Some(Message::NewCardOpen),
         ));
     }
-    let (bg, line) = (t.bg_sunken, t.border);
+    let target = app.board_drag.target() == Some(st);
+    let home = app.board_drag.home() == Some(st);
+    if target {
+        cards = column![label("Drop to move here", TS_SM, t.accent)]
+            .push(cards)
+            .spacing(SP_2);
+    }
+    let (bg, line) = if target {
+        (tint(t.accent, 0.12), t.accent)
+    } else {
+        (t.bg_sunken, t.border)
+    };
     container(
         column![
             container(head).padding(Padding::from([SP_2, SP_3])),
-            scrollable(container(cards).padding(Padding::from([0.0, SP_2]))).height(Length::Fill),
+            scrollable(container(cards).padding(Padding::from([0.0, SP_2])))
+                .id(column_scroll_id(st))
+                .height(Length::Fill),
         ]
         .spacing(SP_1),
     )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(move |_| {
+        let mut s = boxed(bg, line, R_LG);
+        if home && !target {
+            s.border.color = t.text_faint;
+        }
+        s
+    })
+    .into()
+}
+
+/// One status column. While a card is held, the column reports where the pointer is (target
+/// highlight, edge scroll). The widget tree is the same with and without a drag: Iced keeps the
+/// scroll offset by position and type, so a different tree would scroll the column to the top.
+fn column_view<'a>(
+    app: &'a App,
+    b: &'a BoardData,
+    st: CardStatus,
+    active_prd_filter: &str,
+) -> Element<'a, Message> {
+    let filter = active_prd_filter.to_owned();
+    let held = app.board_drag.drag.is_some();
+    container(responsive(move |size| {
+        let mut area = mouse_area(column_inner(app, b, st, &filter));
+        if held {
+            area = area
+                .on_move(move |p| {
+                    Message::BoardDrag(DragMsg::ColMove {
+                        col: st,
+                        y: p.y,
+                        h: size.height,
+                    })
+                })
+                .on_exit(Message::BoardDrag(DragMsg::ColExit(st)));
+        }
+        area.into()
+    }))
     .width(Length::FillPortion(1))
     .height(Length::Fill)
-    .style(move |_| boxed(bg, line, R_LG))
     .into()
 }
 
@@ -514,12 +621,16 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
                 .menu_style(move |_| menu_style(&t)),
         )
         .push(
-            text_input("Filter by key or title", &app.board_ui.text)
-                .on_input(Message::BoardFilter)
-                .size(TS_SM)
-                .width(Length::Fixed(180.0))
-                .padding(Padding::from([4.0, SP_2]))
-                .style(move |_, s| input_style(&t, s, false)),
+            undo_input(
+                UndoKey::new("board.filter", app.undo_scope("")),
+                "Filter by key or title",
+                &app.board_ui.text,
+                Message::BoardFilter,
+            )
+            .size(TS_SM)
+            .width(Length::Fixed(180.0))
+            .padding(Padding::from([4.0, SP_2]))
+            .style(move |_, s| input_style(&t, s, false)),
         )
         .push(btn(
             &t,
@@ -540,14 +651,22 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
             Some(Message::NewCardOpen),
         ));
 
-    let mut page =
-        column![container(head.wrap().vertical_spacing(SP_2)).padding(Padding::from([SP_3, SP_4]))]
-            .spacing(SP_2);
-    if has_prds && app.board_ui.strip_open {
-        page = page.push(prd_parent_strip(app, floor, active_prd_filter));
-    }
-    if let Some(e) = &b.error {
-        page = page.push(
+    // The strip and the warning keep their place in the tree whether they show or not, so the
+    // columns below keep their scroll offset. Each brings its own bottom gap.
+    let below = |e: Element<'a, Message>| {
+        container(e).padding(Padding {
+            bottom: SP_2,
+            ..Padding::ZERO
+        })
+    };
+    let nothing = || -> Element<'a, Message> { space().into() };
+    let strip = if has_prds && app.board_ui.strip_open {
+        below(prd_parent_strip(app, floor, active_prd_filter)).into()
+    } else {
+        nothing()
+    };
+    let warning: Element<'a, Message> = if let Some(e) = &b.error {
+        below(
             container(callout(
                 &t,
                 CalloutKind::Warn,
@@ -570,9 +689,22 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
                 .spacing(SP_3)
                 .align_y(Alignment::Center),
             ))
-            .padding(Padding::from([0.0, SP_4])),
-        );
-    }
+            .padding(Padding::from([0.0, SP_4]))
+            .into(),
+        )
+        .into()
+    } else {
+        nothing()
+    };
+    let page = column![
+        below(
+            container(head.wrap().vertical_spacing(SP_2))
+                .padding(Padding::from([SP_3, SP_4]))
+                .into()
+        ),
+        strip,
+        warning,
+    ];
     let main_area: Element<'a, Message> =
         if has_prds && app.board_ui.view_mode == BoardViewMode::ByPrd {
             by_prd_view(app, floor, active_prd_filter)
@@ -581,10 +713,14 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
             for st in CardStatus::ALL {
                 cols = cols.push(column_view(app, b, st, active_prd_filter));
             }
-            container(cols)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into()
+            board_area(
+                app,
+                b,
+                container(cols)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into(),
+            )
         };
     let mut body = row![main_area].spacing(SP_3).height(Length::Fill);
     if let Some(c) = app.board_ui.selected.as_deref().and_then(|id| b.card(id)) {
@@ -597,6 +733,89 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
         left: SP_4,
     }))
     .into()
+}
+
+/// The board body with the drag layer: the pointer position for the ghost, the ghost itself and
+/// the notice of a cancelled or refused drop.
+fn board_area<'a>(
+    app: &'a App,
+    b: &'a BoardData,
+    cols: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let t = app.t;
+    let drag = &app.board_drag;
+    let mut area = mouse_area(cols);
+    if drag.drag.is_some() {
+        area = area
+            .on_move(|p| Message::BoardDrag(DragMsg::Move(p)))
+            .on_exit(Message::BoardDrag(DragMsg::BoardExit));
+    }
+    // The notice has a fixed slot and the ghost a fixed layer, so the columns never move in the
+    // widget tree.
+    let slot: Element<'a, Message> = if let Some(n) = &drag.notice {
+        container(callout(
+            &t,
+            CalloutKind::Warn,
+            "!",
+            row![
+                label(n.clone(), TS_SM, t.text),
+                grow(),
+                btn_sm(
+                    &t,
+                    "✕",
+                    Btn::Ghost,
+                    Some(Message::BoardDrag(DragMsg::DismissNotice))
+                ),
+            ]
+            .spacing(SP_3)
+            .align_y(Alignment::Center),
+        ))
+        .padding(Padding {
+            bottom: SP_2,
+            ..Padding::ZERO
+        })
+        .into()
+    } else {
+        space().into()
+    };
+    let base: Element<'a, Message> = area.into();
+    let ghost = drag
+        .drag
+        .as_ref()
+        .filter(|d| d.active)
+        .and_then(|d| b.card(&d.card).map(|c| (d, c)));
+    let layer: Element<'a, Message> = match ghost {
+        Some((d, c)) => {
+            let line = t.accent;
+            let card = container(
+                column![
+                    mono(
+                        match &c.prd {
+                            Some(p) => format!("{} · {p}", c.id),
+                            None => c.id.clone(),
+                        },
+                        TS_XS,
+                        t.text_muted
+                    ),
+                    label(ellipsize(&c.title, 40), TS_SM, t.text),
+                ]
+                .spacing(2),
+            )
+            .width(Length::Fixed(240.0))
+            .padding(Padding::from([SP_2, SP_3]))
+            .style(move |_| boxed(t.bg_raised, line, R_MD));
+            pin(card)
+                .x(d.pos.x + 12.0)
+                .y(d.pos.y + 8.0)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        }
+        None => space().into(),
+    };
+    column![slot, stack![base, layer]]
+        .height(Length::Fill)
+        .into()
 }
 
 fn prd_parent_strip<'a>(
@@ -865,7 +1084,7 @@ fn by_prd_view<'a>(
                     list = list.push(label("—", TS_XS, t.text_faint));
                 } else {
                     for c in col_cards {
-                        list = list.push(card_view(app, b, c));
+                        list = list.push(card_view(app, b, c, false));
                     }
                 }
                 cols = cols.push(
@@ -907,12 +1126,16 @@ fn detail<'a>(app: &'a App, b: &'a BoardData, c: &'a CardView) -> Element<'a, Me
         Some((id, s)) if *id == c.id => s.as_str(),
         _ => c.title.as_str(),
     };
-    let title = text_input("Title", title_val)
-        .on_input(Message::BoardTitle)
-        .on_submit(Message::BoardTitleSave)
-        .size(TS_LG)
-        .padding(Padding::from([6.0, SP_2]))
-        .style(move |_, s| input_style(&t, s, false));
+    let title = undo_input(
+        UndoKey::new("board.title", app.undo_scope(&c.id)),
+        "Title",
+        title_val,
+        Message::BoardTitle,
+    )
+    .on_submit(Message::BoardTitleSave)
+    .size(TS_LG)
+    .padding(Padding::from([6.0, SP_2]))
+    .style(move |_, s| input_style(&t, s, false));
 
     let status_pick = pick_list(CardStatus::ALL, Some(c.status), {
         let id = c.id.clone();
@@ -981,13 +1204,17 @@ fn detail<'a>(app: &'a App, b: &'a BoardData, c: &'a CardView) -> Element<'a, Me
         _ => c.deps.join(", "),
     };
     let deps_edit = row![
-        text_input("INV-17, INV-12", &deps_text)
-            .on_input(Message::BoardDeps)
-            .on_submit(Message::BoardDepsSave)
-            .font(MONO)
-            .size(TS_SM)
-            .padding(Padding::from([4.0, SP_2]))
-            .style(move |_, st| input_style(&t, st, false)),
+        undo_input(
+            UndoKey::new("board.deps", app.undo_scope(&c.id)),
+            "INV-17, INV-12",
+            &deps_text,
+            Message::BoardDeps,
+        )
+        .on_submit(Message::BoardDepsSave)
+        .font(MONO)
+        .size(TS_SM)
+        .padding(Padding::from([4.0, SP_2]))
+        .style(move |_, st| input_style(&t, st, false)),
         btn_sm(&t, "Save", Btn::Default, Some(Message::BoardDepsSave)),
     ]
     .spacing(SP_1)
@@ -1179,12 +1406,16 @@ pub fn new_card_dialog<'a>(app: &'a App, s: &'a NewCardState) -> Element<'a, Mes
             .spacing(SP_1)
             .into()
     };
-    let title = text_input("What needs doing", &s.title)
-        .on_input(|v| Message::NewCard(NewCardMsg::Title(v)))
-        .on_submit(Message::NewCard(NewCardMsg::Submit))
-        .size(TS_MD)
-        .padding(Padding::from([6.0, SP_3]))
-        .style(move |_, st| input_style(&t, st, s.show_errors && s.title.trim().is_empty()));
+    let title = undo_input(
+        UndoKey::new("board.newcard.title", app.undo_scope("")),
+        "What needs doing",
+        &s.title,
+        |v| Message::NewCard(NewCardMsg::Title(v)),
+    )
+    .on_submit(Message::NewCard(NewCardMsg::Submit))
+    .size(TS_MD)
+    .padding(Padding::from([6.0, SP_3]))
+    .style(move |_, st| input_style(&t, st, s.show_errors && s.title.trim().is_empty()));
     let who = pick_list(assignees(app, None), Some(s.assignee.clone()), |v| {
         Message::NewCard(NewCardMsg::Assignee(v))
     })
@@ -1203,12 +1434,16 @@ pub fn new_card_dialog<'a>(app: &'a App, s: &'a NewCardState) -> Element<'a, Mes
     .width(Length::Fill)
     .style(move |_, st| pick_style(&t, st))
     .menu_style(move |_| menu_style(&t));
-    let deps = text_input("INV-17, INV-12", &s.deps)
-        .on_input(|v| Message::NewCard(NewCardMsg::Deps(v)))
-        .font(MONO)
-        .size(TS_MD)
-        .padding(Padding::from([6.0, SP_3]))
-        .style(move |_, st| input_style(&t, st, err.is_some() && !s.title.trim().is_empty()));
+    let deps = undo_input(
+        UndoKey::new("board.newcard.deps", app.undo_scope("")),
+        "INV-17, INV-12",
+        &s.deps,
+        |v| Message::NewCard(NewCardMsg::Deps(v)),
+    )
+    .font(MONO)
+    .size(TS_MD)
+    .padding(Padding::from([6.0, SP_3]))
+    .style(move |_, st| input_style(&t, st, err.is_some() && !s.title.trim().is_empty()));
     let col = pick_list(CardStatus::ALL, Some(s.status), |v| {
         Message::NewCard(NewCardMsg::Status(v))
     })
@@ -1296,18 +1531,28 @@ pub fn new_card_dialog<'a>(app: &'a App, s: &'a NewCardState) -> Element<'a, Mes
     .into()
 }
 
+/// What the ticket prefix box keeps of the typed text: upper case, at most 6 characters.
+pub fn normalize_prefix(s: String) -> String {
+    s.to_uppercase().chars().take(6).collect()
+}
+
 pub fn prefix_dialog<'a>(app: &'a App, value: &'a str) -> Element<'a, Message> {
     let t = app.t;
     let valid = valid_prefix(value);
     let next = app.floor.as_ref().map_or(0, |f| f.board.next_ticket);
-    let input = text_input("INV", value)
-        .on_input(Message::PrefixEdit)
-        .on_submit(Message::PrefixSave)
-        .font(MONO)
-        .size(TS_MD)
-        .width(Length::Fixed(120.0))
-        .padding(Padding::from([6.0, SP_3]))
-        .style(move |_, s| input_style(&t, s, !valid));
+    let input = undo_input_with(
+        UndoKey::new("board.prefix", app.undo_scope("")),
+        "INV",
+        value,
+        normalize_prefix,
+        Message::PrefixEdit,
+    )
+    .on_submit(Message::PrefixSave)
+    .font(MONO)
+    .size(TS_MD)
+    .width(Length::Fixed(120.0))
+    .padding(Padding::from([6.0, SP_3]))
+    .style(move |_, s| input_style(&t, s, !valid));
     let (bg, line) = (t.bg_surface, t.border_strong);
     container(
         column![

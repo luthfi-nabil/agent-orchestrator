@@ -180,6 +180,10 @@ impl App {
             }
         }
         if let (Some((k, n)), Some(tk)) = (freed, tab_key) {
+            if n.kind == NoticeKind::Ok {
+                // Send restarts the box's undo history.
+                self.undo.reset(&crate::composer::undo_key(floor, &k).id());
+            }
             let d = self.composer.drafts.entry((tk, k)).or_default();
             if n.kind == NoticeKind::Ok {
                 let to = d.to.clone();

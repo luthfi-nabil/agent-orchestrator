@@ -7,6 +7,8 @@
 
 mod activity;
 mod agent_requests;
+mod ai_job;
+mod ai_job_brief;
 pub mod api;
 pub mod applog;
 pub mod approval;
@@ -79,6 +81,7 @@ mod limits_tests;
 pub mod model_detect;
 pub mod opencode_models;
 mod prd;
+mod prd_ai;
 mod prd_asset;
 mod prd_template;
 mod prompt_history;

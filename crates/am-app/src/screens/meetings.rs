@@ -3,15 +3,14 @@
 //! and the recording bar are M10-F04 and M10-F03. Without the `media` feature the screen says so
 //! (F18.10c). Criteria: F18.1a, F18.1e, F18.3a, F18.8b, F18.9b, F18.9d.
 
-use iced::widget::{
-    column, container, mouse_area, opaque, pick_list, row, scrollable, stack, text_input,
-};
+use iced::widget::{column, container, mouse_area, opaque, pick_list, row, scrollable, stack};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 use crate::app::{App, Message};
 use crate::media::*;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 fn m(x: MediaMsg) -> Message {
     Message::Media(x)
@@ -466,12 +465,16 @@ pub fn start_dialog(app: &App) -> Option<El<'_>> {
     let tt = t;
     let title = column![
         label("Title", TS_SM, t.text_muted),
-        text_input("meeting", &f.title)
-            .on_input(|s| m(MediaMsg::DTitle(s)))
-            .on_submit(m(MediaMsg::DStart))
-            .size(TS_MD)
-            .padding(Padding::from([6.0, SP_3]))
-            .style(move |_, s| input_style(&tt, s, false)),
+        undo_input(
+            UndoKey::new("meetings.title", app.undo_scope("")),
+            "meeting",
+            &f.title,
+            |s| m(MediaMsg::DTitle(s))
+        )
+        .on_submit(m(MediaMsg::DStart))
+        .size(TS_MD)
+        .padding(Padding::from([6.0, SP_3]))
+        .style(move |_, s| input_style(&tt, s, false)),
         label(
             format!("Folder: {}", folder_preview(&f.date, &f.time, &f.title)),
             TS_XS,

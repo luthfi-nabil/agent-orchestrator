@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRD templates · Agent Monitor (M27 mockup)</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles-m25.css">
+<link rel="stylesheet" href="styles-m27.css">
+</head>
+<body>
+<script src="common-m27.js"></script>
+<script>
+(function () {
+  const { esc } = M27;
+  const STATES = ['Custom template · Delete at the top', 'Delete confirm', 'Subsections indented', 'Subsection just added', 'Remove section with subsections',
+    'Built-in template (no Delete)', 'Delete failed · changed elsewhere', 'Narrow layout'];
+  const base = () => [
+    { lv: 2, t: 'Opportunity', b: 'Who needs this change, and why now?' },
+    { lv: 3, t: 'Who is affected', b: '' },
+    { lv: 3, t: 'Evidence', b: 'Tickets, interviews, numbers.' },
+    { lv: 2, t: 'Scope', b: '' },
+    { lv: 3, t: 'In scope', b: '- ' },
+    { lv: 3, t: 'Out of scope', b: '- ' },
+    { lv: 2, t: 'Launch criteria', b: 'How we know it worked.' },
+  ];
+  let S = {};
+  const counts = secs => { const sub = secs.filter(s => s.lv === 3).length; return `${secs.length - sub} sections · ${sub} subsections`; };
+
+  function reset(i) {
+    S = { tpl: i === 5 ? 'builtin' : 'brief', secs: base(), sel: i === 2 ? 2 : 0, narrow: i === 7, deleted: false, conflict: i === 6 };
+    if (i === 3) { S.secs.splice(6, 0, { lv: 3, t: 'New subsection', b: '' }); S.sel = 6; }
+    if (i === 4) S.sel = 3;
+  }
+  function subtreeEnd(i) { let j = i + 1; if (S.secs[i].lv === 2) while (j < S.secs.length && S.secs[j].lv === 3) j++; return j; }
+  function parentOf(i) { let j = i; while (j > 0 && S.secs[j].lv === 3) j--; return j; }
+  window.t = {
+    sel(i) { S.sel = i; draw(); focusSel(); },
+    open(k) { S.tpl = k; S.deleted = false; draw(); },
+    addSection() { S.secs.push({ lv: 2, t: 'New section', b: '' }); S.sel = S.secs.length - 1; draw(); focusTitle(); },
+    addSub() { const p = parentOf(S.sel); const at = subtreeEnd(S.secs[S.sel].lv === 2 ? S.sel : p); const ins = S.secs[S.sel].lv === 3 ? S.sel + 1 : at; S.secs.splice(ins, 0, { lv: 3, t: 'New subsection', b: '' }); S.sel = ins; draw(); focusTitle(); M27.toast(`Added under “${esc(S.secs[p].t)}”. Saved as a ### heading.`, 'info'); },
+    move(d) {
+      const i = S.sel, s = S.secs[i];
+      if (s.lv === 3) { const j = i + d; if (j < 0 || j >= S.secs.length || S.secs[j].lv !== 3) return; [S.secs[i], S.secs[j]] = [S.secs[j], S.secs[i]]; S.sel = j; draw(); return; }
+      const end = subtreeEnd(i), block = S.secs.slice(i, end);
+      if (d < 0) { if (i === 0) return; const p = parentOf(i - 1); S.secs.splice(i, block.length); S.secs.splice(p, 0, ...block); S.sel = p; }
+      else { if (end >= S.secs.length) return; const nEnd = subtreeEnd(end); S.secs.splice(i, block.length); const at = nEnd - block.length; S.secs.splice(at, 0, ...block); S.sel = at; }
+      draw();
+    },
+    remove() {
+      const i = S.sel, s = S.secs[i], n = subtreeEnd(i) - i - 1;
+      if (s.lv === 2 && n > 0) {
+        M27.openDialog({ title: `Remove “${esc(s.t)}”?`, danger: true,
+          body: `<p style="margin:0">This section has ${n} subsection${n > 1 ? 's' : ''}. They are removed with it:</p><ul class="small" style="margin:0">${S.secs.slice(i + 1, i + 1 + n).map(x => `<li>${esc(x.t)}</li>`).join('')}</ul><p class="small muted" style="margin:0">Nothing is saved until you Save template.</p>`,
+          foot: `<button class="btn" data-close data-autofocus>Cancel</button><button class="btn danger" onclick="M27.closeDialog(true);t.doRemove()">Remove ${n + 1} headings</button>` });
+        return;
+      }
+      t.doRemove();
+    },
+    doRemove() { const i = S.sel; S.secs.splice(i, subtreeEnd(i) - i); S.sel = Math.max(0, Math.min(i, S.secs.length - 1)); draw(); },
+    title(v) { S.secs[S.sel].t = v; const b = M27.$(`[data-sec="${S.sel}"] .nm`); if (b) b.textContent = v || '(untitled)'; },
+    del() {
+      M27.openDialog({ title: 'Delete template “Feature brief”?', danger: true,
+        body: '<p style="margin:0">It is removed for every project on this PC. PRDs made from it stay.</p>',
+        foot: `<button class="btn" data-close data-autofocus>Cancel</button><button class="btn danger" onclick="M27.closeDialog(true);t.deleted()">Delete</button>` });
+    },
+    deleted() {
+      if (S.conflict) { S.conflictShown = true; draw(); return; }
+      S.deleted = true; S.tpl = null; draw(); M27.toast('Template “Feature brief” deleted. PRDs made from it are unchanged.', 'info');
+    }
+  };
+  function focusTitle() { const el = M27.$('#sec-title'); if (el) { el.focus(); el.select(); } }
+  function focusSel() { const el = M27.$(`[data-sec="${S.sel}"]`); if (el) el.focus(); }
+
+  function list() {
+    const items = [['builtin', 'Built-in', '12 sections · 2 subsections', true], ...(S.deleted ? [] : [['brief', 'Feature brief', counts(S.secs), false]]), ['exp', 'Experiment', '2 sections · 0 subsections', false]];
+    return `<div class="tpl-cards" role="list" aria-label="Templates">${items.map(x => `<div class="tpl-card${S.tpl === x[0] ? ' on' : ''}" role="listitem"><div class="grow"><b>${x[1]}</b><div class="xs muted">${x[2]}</div></div>${x[3] ? '<span class="tag">built-in</span>' : ''}<button class="btn sm" onclick="t.open('${x[0]}')" aria-label="Open ${x[1]}">${x[3] ? 'View' : 'Open'}</button></div>`).join('')}</div>`;
+  }
+
+  function builder() {
+    if (S.tpl === 'builtin') return `<div class="tpl-head"><h2>Built-in</h2><span class="tag">built-in · read-only</span><span class="xs muted">12 sections · 2 subsections</span></div>
+      <div class="callout info"><span class="grow small">The built-in template cannot be changed or deleted. Use <b>New template</b> to make your own.</span></div>
+      <div class="report"><div class="report-body">${M27.md('## Executive Summary / Overview\n## Background & Context\n## Problem Statement\n## Goals & Success Criteria\n## Target Audience / Personas\n## Scope\n### In scope\n### Out of scope\n## User Stories & Functional Requirements\n## …')}</div></div>`;
+    if (!S.tpl) return '<div class="callout"><span class="grow">Pick a template on the left, or make a new one.</span></div>';
+    if (S.tpl === 'exp') return '<div class="callout"><span class="grow">Experiment opens the same way as Feature brief.</span></div>';
+    const s = S.secs[S.sel] || S.secs[0];
+    const md = S.secs.map(x => `${x.lv === 2 ? '##' : '###'} ${x.t}${x.b ? '\n' + x.b : ''}`).join('\n\n');
+    return `<div class="tpl-head"><h2 class="grow">Feature brief</h2><span class="xs muted">${counts(S.secs)}</span><button class="btn sm">Rename…</button><button class="btn sm danger" onclick="t.del()">Delete template</button></div>
+      ${S.conflictShown ? '<div class="callout danger"><span class="grow small"><b>Not deleted.</b> The template was changed in another window. The list was refreshed; check it and try again.</span></div>' : ''}
+      <div class="m27-split even">
+        <div class="m27-stack">
+          <label class="field">Template name<input class="input" value="Feature brief"></label>
+          <div class="m27-cap">Sections</div>
+          <div class="sec-list" role="listbox" aria-label="Sections">${S.secs.map((x, i) => `<button role="option" aria-selected="${i === S.sel}" data-sec="${i}" class="${x.lv === 3 ? 'sub ' : ''}${i === S.sel ? 'on' : ''}" onclick="t.sel(${i})"><span class="lv">${x.lv === 2 ? '##' : '###'}</span><span class="nm grow">${esc(x.t) || '(untitled)'}</span></button>`).join('')}</div>
+          <div class="m27-wrap"><button class="btn sm" onclick="t.addSection()">+ Add section</button><button class="btn sm" onclick="t.addSub()">+ Add subsection</button>
+            <button class="btn sm ghost" onclick="t.move(-1)" aria-label="Move up">↑</button><button class="btn sm ghost" onclick="t.move(1)" aria-label="Move down">↓</button></div>
+        </div>
+        <div class="m27-stack">
+          <div class="m27-cap">${s.lv === 3 ? 'Subsection of “' + esc(S.secs[parentOf(S.sel)].t) + '”' : 'Section'}</div>
+          <label class="field">${s.lv === 3 ? 'Subsection' : 'Section'} title<input class="input" id="sec-title" value="${esc(s.t)}" oninput="t.title(this.value)"></label>
+          <label class="field">Body (hint text)<textarea class="textarea" rows="4">${esc(s.b)}</textarea></label>
+          <div><button class="btn sm danger" onclick="t.remove()">Remove ${s.lv === 3 ? 'subsection' : 'section'}</button></div>
+          <label class="field">Template Markdown<textarea class="textarea mono" rows="7" style="font-size:var(--ts-xs)">${esc(md)}</textarea></label>
+          <div class="m27-wrap"><button class="btn sm">Preview</button><button class="btn sm primary">Save template</button></div>
+        </div>
+      </div>`;
+  }
+
+  function draw() {
+    const html = `<div class="page-head"><h1>Manage templates</h1><span class="grow"></span><button class="btn sm primary">New template</button><button class="btn sm">Refresh</button><button class="btn sm">Close</button></div>
+      <div class="page-body"><p class="small muted" style="margin:0">Templates are shared across projects. Generated metadata and image references are removed.</p>
+      <div class="m27-split" style="grid-template-columns:minmax(220px,300px) minmax(0,1fr)">${list()}<div class="m27-stack">${builder()}</div></div></div>`;
+    M27.$('#content').innerHTML = S.narrow ? `<div class="m27-depart"><b>Narrow layout:</b> drawn at 640 px. The list sits above the builder; the header row wraps.</div><div style="max-width:640px" class="narrow-sim">${html}</div>` : html;
+  }
+
+  M27.mount({ nav: 'PRDs', title: 'PRD templates', states: STATES,
+    render(i) { reset(i); draw(); if (i === 1 || i === 6) t.del(); if (i === 3) focusTitle(); if (i === 4) t.remove(); } });
+})();
+</script>
+<style>.narrow-sim .m27-split{grid-template-columns:minmax(0,1fr)!important}.narrow-sim .page-body{padding:var(--sp-3)}
+@media (max-width:1100px){.page-body > .m27-split{grid-template-columns:minmax(0,1fr)!important}}</style>
+</body>
+</html>

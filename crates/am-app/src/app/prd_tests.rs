@@ -10,6 +10,7 @@
 //! - Board parent strip, PRD filter, Columns | By PRD view, card assign/clear, New Card modal,
 //!   Plan PRD panel & milestone matching, and M24-HF1 external-open guard.
 
+use super::headless_ui::Headed;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -1044,4 +1045,1048 @@ fn m26a_gallery_rejects_stale_inventory_reply_and_inserts_image_markdown() {
         rig.ui().extended.inventory.as_ref().unwrap().assets.len(),
         1
     );
+}
+
+// ---- M27 F4: templates with subsections, Delete at the top, built-in read-only ----
+
+/// Saves a template made of `text` through the UI and returns its id.
+fn save_template(rig: &mut Rig, name: &str, text: &str) -> String {
+    rig.send_prd(PrdMsg::TemplateNew);
+    rig.app
+        .prd_ui
+        .get_mut(&rig.fid)
+        .unwrap()
+        .extended
+        .load_template_text(text);
+    rig.send_prd(PrdMsg::TemplateName(name.into()));
+    rig.send_prd(PrdMsg::TemplatePreview);
+    rig.send_prd(PrdMsg::TemplateSave);
+    for _ in 0..3 {
+        rig.tick();
+    }
+    rig.ui()
+        .extended
+        .templates
+        .iter()
+        .find(|t| t.name == name)
+        .expect("template saved")
+        .id
+        .clone()
+}
+
+#[test]
+fn m27_a4_old_template_without_subsection_count_loads_and_creates_a_prd() {
+    let mut rig = Rig::new("m27-tpl-old");
+    let id = save_template(&mut rig, "Old", "## Overview\n\nOld body.\n");
+    // An entry written before M27 has no subsectionCount: it reads 0.
+    let entry: am_engine::PrdTemplateEntry = serde_json::from_value(serde_json::json!({
+        "id": "tpl-old", "name": "Old", "sectionCount": 1, "sha256": "x", "revision": "r"
+    }))
+    .unwrap();
+    assert_eq!(entry.subsection_count, 0);
+    rig.send_prd(PrdMsg::ManageTemplates);
+    rig.send_prd(PrdMsg::TemplateOpen(id.clone()));
+    assert!(rig.ui().extended.template_doc.is_some());
+    rig.send_prd(PrdMsg::TemplateClose);
+    rig.send_prd(PrdMsg::BackToList);
+    rig.send_prd(PrdMsg::OpenCreateModal(true));
+    rig.send_prd(PrdMsg::CreateCustom(id));
+    rig.send_prd(PrdMsg::CreateTitle("From old".into()));
+    rig.send_prd(PrdMsg::CreateOwner("o".into()));
+    rig.send_prd(PrdMsg::CreateSubmit);
+    for _ in 0..3 {
+        rig.tick();
+    }
+    assert!(rig.ui().open_id.is_some());
+}
+
+#[test]
+fn m27_a4_added_subsection_survives_save_reopen_and_creating_a_prd() {
+    let mut rig = Rig::new("m27-tpl-sub");
+    rig.send_prd(PrdMsg::ManageTemplates);
+    rig.send_prd(PrdMsg::TemplateNew);
+    rig.send_prd(PrdMsg::TemplateName("With subs".into()));
+    // "## Overview" is selected; add a subsection under it.
+    let first = rig
+        .ui()
+        .extended
+        .template_doc
+        .as_ref()
+        .unwrap()
+        .sections
+        .iter()
+        .position(|s| s.level == 2)
+        .unwrap();
+    rig.send_prd(PrdMsg::TemplateSelectSection(first));
+    rig.send_prd(PrdMsg::TemplateAddSubsection);
+    let ext = &rig.ui().extended;
+    let doc = ext.template_doc.as_ref().unwrap();
+    let sel = ext.template_section.unwrap();
+    assert_eq!(doc.sections[sel].level, 3);
+    assert_eq!(doc.sections[sel - 1].level, 2);
+    rig.send_prd(PrdMsg::TemplateSectionTitle("Why now".into()));
+    assert!(rig
+        .ui()
+        .extended
+        .template_text
+        .text()
+        .contains("### Why now"));
+    rig.send_prd(PrdMsg::TemplatePreview);
+    rig.send_prd(PrdMsg::TemplateSave);
+    for _ in 0..3 {
+        rig.tick();
+    }
+    let entry = rig
+        .ui()
+        .extended
+        .templates
+        .iter()
+        .find(|t| t.name == "With subs")
+        .unwrap()
+        .clone();
+    assert_eq!(entry.subsection_count, 1);
+    // Reopen: the subsection is a ### under its ##.
+    rig.send_prd(PrdMsg::TemplateOpen(entry.id.clone()));
+    let doc = rig.ui().extended.template_doc.as_ref().unwrap();
+    let at = doc
+        .sections
+        .iter()
+        .position(|s| s.title == "Why now")
+        .unwrap();
+    assert_eq!(doc.sections[at].level, 3);
+    assert_eq!(doc.sections[at - 1].level, 2);
+    // Create a PRD from it: the ### carries over.
+    rig.send_prd(PrdMsg::TemplateClose);
+    rig.send_prd(PrdMsg::BackToList);
+    rig.send_prd(PrdMsg::OpenCreateModal(true));
+    rig.send_prd(PrdMsg::CreateCustom(entry.id));
+    rig.send_prd(PrdMsg::CreateTitle("Has sub".into()));
+    rig.send_prd(PrdMsg::CreateOwner("o".into()));
+    rig.send_prd(PrdMsg::CreateSubmit);
+    for _ in 0..3 {
+        rig.tick();
+    }
+    let preview = rig.ui().rendered_preview();
+    assert!(preview.contains("### Why now"), "{preview}");
+}
+
+#[test]
+fn m27_a4_removing_a_section_with_subsections_asks_first() {
+    let mut rig = Rig::new("m27-tpl-remove");
+    rig.send_prd(PrdMsg::ManageTemplates);
+    rig.send_prd(PrdMsg::TemplateNew);
+    rig.app
+        .prd_ui
+        .get_mut(&rig.fid)
+        .unwrap()
+        .extended
+        .load_template_text("## A\n\n### A1\n\n### A2\n\n## B\n");
+    let a = rig
+        .ui()
+        .extended
+        .template_doc
+        .as_ref()
+        .unwrap()
+        .sections
+        .iter()
+        .position(|s| s.title == "A")
+        .unwrap();
+    rig.send_prd(PrdMsg::TemplateSelectSection(a));
+    rig.send_prd(PrdMsg::TemplateRemoveSection);
+    // Nothing is removed yet; the page asks.
+    assert!(rig.ui().extended.template_remove_confirm);
+    assert!(rig
+        .ui()
+        .extended
+        .template_doc
+        .as_ref()
+        .unwrap()
+        .sections
+        .iter()
+        .any(|s| s.title == "A1"));
+    rig.send_prd(PrdMsg::TemplateRemoveCancel);
+    assert!(!rig.ui().extended.template_remove_confirm);
+    assert!(rig
+        .ui()
+        .extended
+        .template_doc
+        .as_ref()
+        .unwrap()
+        .sections
+        .iter()
+        .any(|s| s.title == "A"));
+    rig.send_prd(PrdMsg::TemplateRemoveSection);
+    rig.send_prd(PrdMsg::TemplateRemoveConfirm);
+    let titles: Vec<_> = rig
+        .ui()
+        .extended
+        .template_doc
+        .as_ref()
+        .unwrap()
+        .sections
+        .iter()
+        .map(|s| s.title.clone())
+        .collect();
+    assert!(
+        !titles.iter().any(|t| t == "A" || t == "A1" || t == "A2"),
+        "{titles:?}"
+    );
+    assert!(titles.iter().any(|t| t == "B"));
+    // A section without subsections goes at once.
+    let b = titles.iter().position(|t| t == "B").unwrap();
+    rig.send_prd(PrdMsg::TemplateSelectSection(b));
+    rig.send_prd(PrdMsg::TemplateRemoveSection);
+    assert!(!rig.ui().extended.template_remove_confirm);
+}
+
+#[test]
+fn m27_a4_delete_template_confirms_cancel_keeps_and_prds_stay() {
+    let mut rig = Rig::new("m27-tpl-delete");
+    rig.send_prd(PrdMsg::ManageTemplates);
+    let id = save_template(&mut rig, "Doomed", "## Overview\n\nBody.\n");
+    rig.send_prd(PrdMsg::TemplateOpen(id.clone()));
+    // The built-in template has no Delete: asking is ignored.
+    rig.send_prd(PrdMsg::TemplateOpenBuiltin);
+    assert!(rig.ui().extended.template_builtin);
+    rig.send_prd(PrdMsg::TemplateDelete);
+    assert!(rig.app.modal.is_none());
+    rig.send_prd(PrdMsg::TemplateOpen(id.clone()));
+    rig.tick();
+    assert!(!rig.ui().extended.template_builtin);
+    // Delete opens a dialog naming the template; Cancel keeps everything.
+    rig.send_prd(PrdMsg::TemplateDelete);
+    assert!(matches!(
+        &rig.app.modal,
+        Some(Modal::PrdTemplateDelete(n)) if n == "Doomed"
+    ));
+    let _ = screens::prd_templates::delete_modal(&rig.app, "Doomed");
+    rig.send_prd(PrdMsg::TemplateCancelDelete);
+    assert!(rig.app.modal.is_none());
+    assert!(rig.ui().extended.templates.iter().any(|t| t.id == id));
+    // A PRD made from the template stays after the template is deleted.
+    rig.send_prd(PrdMsg::TemplateClose);
+    rig.send_prd(PrdMsg::BackToList);
+    rig.send_prd(PrdMsg::OpenCreateModal(true));
+    rig.send_prd(PrdMsg::CreateCustom(id.clone()));
+    rig.send_prd(PrdMsg::CreateTitle("Kept".into()));
+    rig.send_prd(PrdMsg::CreateOwner("o".into()));
+    rig.send_prd(PrdMsg::CreateSubmit);
+    for _ in 0..3 {
+        rig.tick();
+    }
+    let made = rig.ui().open_id.clone().expect("PRD created");
+    rig.send_prd(PrdMsg::BackToList);
+    rig.send_prd(PrdMsg::ManageTemplates);
+    rig.send_prd(PrdMsg::TemplateOpen(id.clone()));
+    rig.send_prd(PrdMsg::TemplateDelete);
+    rig.send_prd(PrdMsg::TemplateConfirmDelete);
+    for _ in 0..3 {
+        rig.tick();
+    }
+    assert!(rig.app.modal.is_none());
+    assert!(!rig.ui().extended.templates.iter().any(|t| t.id == id));
+    assert!(rig.demo_prd().files.contains_key(&made));
+}
+
+#[test]
+fn m27_a4_delete_refused_by_a_revision_conflict_says_so_and_refreshes() {
+    let mut rig = Rig::new("m27-tpl-conflict");
+    rig.send_prd(PrdMsg::ManageTemplates);
+    let id = save_template(&mut rig, "Shared", "## Overview\n");
+    rig.send_prd(PrdMsg::TemplateOpen(id.clone()));
+    // Someone else changed the template: the revision the page holds is stale.
+    rig.app
+        .prd_ui
+        .get_mut(&rig.fid)
+        .unwrap()
+        .extended
+        .template
+        .as_mut()
+        .unwrap()
+        .entry
+        .revision = "stale-revision".into();
+    rig.send_prd(PrdMsg::TemplateDelete);
+    rig.send_prd(PrdMsg::TemplateConfirmDelete);
+    for _ in 0..3 {
+        rig.tick();
+    }
+    assert!(rig.app.modal.is_none());
+    let error = rig.ui().extended.template_delete_error.clone();
+    assert!(error.is_some_and(|e| e.contains("changed elsewhere")));
+    assert!(!rig.ui().extended.template_delete);
+}
+
+// ---- M27 F3: PRD review with AI and AI Assisted PRD Generation ----
+
+fn pick_logged_in(rig: &mut Rig, which: crate::ai_job::AiUse) {
+    use crate::ai_job::AiJobMsg;
+    let (provider, model) = rig
+        .app
+        .providers
+        .iter()
+        .find(|p| p.login == crate::model::LoginState::LoggedIn && !p.models.is_empty())
+        .map(|p| (p.cfg.provider, p.models[0].clone()))
+        .expect("demo logged-in provider");
+    let _ = rig
+        .app
+        .update(Message::AiJob(AiJobMsg::PickProvider(which, provider)));
+    let _ = rig
+        .app
+        .update(Message::AiJob(AiJobMsg::PickModel(which, model)));
+}
+
+fn send_ai(rig: &mut Rig, m: crate::prd_ai::PrdAiMsg) {
+    let _ = rig.app.update(Message::PrdAi(m));
+    rig.tick();
+}
+
+fn run_ticks(rig: &mut Rig, n: usize) {
+    for _ in 0..n {
+        rig.tick();
+    }
+}
+
+fn ai_state(rig: &Rig) -> &crate::prd_ai::PrdAiUi {
+    rig.app.prd_ai.get(&rig.fid).expect("prd ai state")
+}
+
+#[test]
+fn m27_a2_review_is_offered_in_the_list_and_editor_and_runs_to_a_report() {
+    use crate::ai_job::AiUse;
+    use crate::prd_ai::PrdAiMsg;
+    let mut rig = Rig::new("m27-prd-review");
+    pick_logged_in(&mut rig, AiUse::PrdReview);
+    // From a list row: the PRD opens, then the panel.
+    send_ai(&mut rig, PrdAiMsg::ReviewRow("PRD-1".into()));
+    run_ticks(&mut rig, 3);
+    assert_eq!(
+        ai_state(&rig).review.as_ref().map(|p| p.id.as_str()),
+        Some("PRD-1")
+    );
+    assert!(!ai_state(&rig).review.as_ref().unwrap().use_draft);
+    // The panel and the editor button render.
+    let _ = screens::prd_ai::review_panel(&rig.app, rig.ui());
+    send_ai(&mut rig, PrdAiMsg::ReviewStart);
+    run_ticks(&mut rig, 200);
+    let job = ai_state(&rig).review.as_ref().unwrap().job.clone().unwrap();
+    let ev = rig.app.ai_ui[&rig.fid].jobs[&job].clone();
+    assert_eq!(ev.phase, crate::ai_job::AiJobPhase::Completed);
+    assert!(ev.result.unwrap().markdown.contains("## Gaps"));
+    // The history lists the saved report and opens it.
+    let history = ai_state(&rig).review.as_ref().unwrap().history.clone();
+    assert_eq!(history.len(), 1);
+    send_ai(
+        &mut rig,
+        PrdAiMsg::ReviewOpenHistory(history[0].name.clone()),
+    );
+    assert!(ai_state(&rig).review.as_ref().unwrap().shown.is_some());
+}
+
+#[test]
+fn m27_a2_second_prd_review_is_refused_while_one_runs_but_a_workflow_review_is_not() {
+    use crate::ai_job::{AiJobKind, AiUse};
+    use crate::prd_ai::PrdAiMsg;
+    let mut rig = Rig::new("m27-prd-review-two");
+    pick_logged_in(&mut rig, AiUse::PrdReview);
+    send_ai(&mut rig, PrdAiMsg::ReviewRow("PRD-1".into()));
+    run_ticks(&mut rig, 3);
+    send_ai(&mut rig, PrdAiMsg::ReviewStart);
+    run_ticks(&mut rig, 12);
+    assert!(rig.app.ai_ui[&rig.fid]
+        .active(AiJobKind::PrdReview)
+        .is_some());
+    // The UI does not even send a second start (Review is off and the start is ignored)...
+    let before = rig.app.ai_ui[&rig.fid].jobs.len();
+    send_ai(&mut rig, PrdAiMsg::ReviewStart);
+    run_ticks(&mut rig, 3);
+    assert_eq!(rig.app.ai_ui[&rig.fid].jobs.len(), before);
+    // ...and a workflow review is a different slot: it is not blocked by the PRD review.
+    assert!(rig.app.ai_ui[&rig.fid]
+        .active(AiJobKind::WorkflowReview)
+        .is_none());
+}
+
+#[test]
+fn m27_a2_unsaved_edits_ask_which_version_and_a_rewrite_loads_as_an_unsaved_draft() {
+    use crate::ai_job::AiUse;
+    use crate::prd_ai::PrdAiMsg;
+    let mut rig = Rig::new("m27-prd-rewrite");
+    pick_logged_in(&mut rig, AiUse::PrdReview);
+    rig.send_prd(PrdMsg::Open("PRD-1".into()));
+    for _ in 0..3 {
+        rig.tick();
+    }
+    rig.send_prd(PrdMsg::MetaOwner("someone-new".into()));
+    assert!(rig.ui().is_dirty());
+    send_ai(&mut rig, PrdAiMsg::ReviewAsk);
+    // A dirty editor asks first.
+    assert!(matches!(rig.app.modal, Some(Modal::PrdAi)));
+    assert!(ai_state(&rig).ask.is_some());
+    let _ = screens::prd_ai::modal(&rig.app);
+    send_ai(&mut rig, PrdAiMsg::ReviewSource(true));
+    assert!(rig.app.modal.is_none());
+    assert!(ai_state(&rig).review.as_ref().unwrap().use_draft);
+    send_ai(&mut rig, PrdAiMsg::ReviewStart);
+    run_ticks(&mut rig, 200);
+    let saved_before = rig.demo_prd().files["PRD-1"].text.clone();
+    // The rewrite diff opens, then loads into the editor as an unsaved draft.
+    send_ai(&mut rig, PrdAiMsg::ReviewDiff(true));
+    let _ = screens::prd_ai::review_panel(&rig.app, rig.ui());
+    send_ai(&mut rig, PrdAiMsg::ReviewLoadRewrite);
+    assert!(ai_state(&rig).review.is_none());
+    assert!(rig.ui().is_dirty());
+    assert!(rig
+        .ui()
+        .rendered_preview()
+        .contains("Demo goal with a metric"));
+    // The PRD file is unchanged until Save.
+    assert_eq!(rig.demo_prd().files["PRD-1"].text, saved_before);
+    rig.send_prd(PrdMsg::Save);
+    run_ticks(&mut rig, 3);
+    assert!(rig.demo_prd().files["PRD-1"]
+        .text
+        .contains("Demo goal with a metric"));
+}
+
+#[test]
+fn m27_a3_generation_writes_a_draft_that_is_not_a_prd_until_accepted() {
+    use crate::ai_job::AiUse;
+    use crate::prd_ai::{GenTemplate, PrdAiMsg};
+    let mut rig = Rig::new("m27-prd-gen");
+    pick_logged_in(&mut rig, AiUse::PrdWriter);
+    pick_logged_in(&mut rig, AiUse::PrdReviewer);
+    send_ai(&mut rig, PrdAiMsg::GenOpen);
+    let _ = screens::prd_ai::generate_page(&rig.app);
+    // No text: Generate does nothing.
+    send_ai(&mut rig, PrdAiMsg::GenStart);
+    assert!(rig
+        .app
+        .ai_ui
+        .get(&rig.fid)
+        .is_none_or(|a| a.jobs.is_empty()));
+    let area = rig
+        .app
+        .prd_ai
+        .get_mut(&rig.fid)
+        .unwrap()
+        .gen
+        .as_mut()
+        .unwrap();
+    area.prompt = text_editor::Content::with_text("Sign in with a passkey");
+    send_ai(&mut rig, PrdAiMsg::GenTemplate(GenTemplate::Blank));
+    let prds_before = rig.app.floor.as_ref().unwrap().prds.items.len();
+    send_ai(&mut rig, PrdAiMsg::GenStart);
+    run_ticks(&mut rig, 400);
+    // The draft shows under AI drafts, reviewed, and nothing joined the PRD list.
+    let drafts = rig.app.ai_ui[&rig.fid].drafts.clone();
+    assert_eq!(drafts.len(), 1);
+    assert!(drafts[0].review.is_some());
+    assert_eq!(
+        rig.app.floor.as_ref().unwrap().prds.items.len(),
+        prds_before
+    );
+    assert!(screens::prd_ai::drafts_strip(&rig.app).is_some());
+    // Preview with the review notes and the reviewer's revision.
+    send_ai(&mut rig, PrdAiMsg::DraftOpen(drafts[0].draft.clone()));
+    let _ = screens::prd_ai::preview_page(&rig.app);
+    let writer_text = rig.app.draft_text(rig.fid);
+    send_ai(&mut rig, PrdAiMsg::DraftApplyRevision(true));
+    assert_ne!(rig.app.draft_text(rig.fid), writer_text);
+    assert!(rig.app.draft_text(rig.fid).contains("with a metric"));
+    send_ai(&mut rig, PrdAiMsg::DraftApplyRevision(false));
+    assert_eq!(rig.app.draft_text(rig.fid), writer_text);
+}
+
+#[test]
+fn m27_a3_accept_creates_the_next_prd_with_the_same_sections_and_removes_the_draft() {
+    use crate::ai_job::AiUse;
+    use crate::prd_ai::PrdAiMsg;
+    let mut rig = Rig::new("m27-prd-accept");
+    pick_logged_in(&mut rig, AiUse::PrdWriter);
+    send_ai(&mut rig, PrdAiMsg::GenOpen);
+    rig.app
+        .prd_ai
+        .get_mut(&rig.fid)
+        .unwrap()
+        .gen
+        .as_mut()
+        .unwrap()
+        .prompt = text_editor::Content::with_text("Passkeys");
+    send_ai(&mut rig, PrdAiMsg::GenNoReview(true));
+    send_ai(&mut rig, PrdAiMsg::GenStart);
+    run_ticks(&mut rig, 400);
+    let draft = rig.app.ai_ui[&rig.fid].drafts[0].clone();
+    assert!(draft.review.is_none());
+    send_ai(&mut rig, PrdAiMsg::DraftOpen(draft.draft.clone()));
+    send_ai(&mut rig, PrdAiMsg::AcceptOpen);
+    // The title is suggested; owner and milestone are asked.
+    let form = ai_state(&rig).accept.clone().unwrap();
+    assert_eq!(form.title, "Demo generated PRD");
+    let _ = screens::prd_ai::modal(&rig.app);
+    send_ai(&mut rig, PrdAiMsg::AcceptOwner("lead".into()));
+    send_ai(&mut rig, PrdAiMsg::AcceptMilestone("M27".into()));
+    let next = format!("PRD-{}", rig.demo_prd().files.len() + 1);
+    send_ai(&mut rig, PrdAiMsg::AcceptConfirm);
+    run_ticks(&mut rig, 5);
+    let file = rig.demo_prd().files.get(&next).cloned().expect("new PRD");
+    assert_eq!(file.meta.owner, "lead");
+    assert_eq!(file.meta.target_milestone, "M27");
+    // Sections and the ### subsection match the preview.
+    assert!(file.text.contains("## Goal") && file.text.contains("### Why"));
+    assert!(file.text.contains("## Requirements"));
+    // The draft is gone, the PRD is open in the editor, the dialog closed.
+    assert!(rig.app.ai_ui[&rig.fid].drafts.is_empty());
+    assert!(ai_state(&rig).preview.is_none());
+    assert!(rig.app.modal.is_none());
+    assert_eq!(rig.ui().open_id.as_deref(), Some(next.as_str()));
+}
+
+#[test]
+fn m27_a3_discard_asks_first_and_edit_text_is_what_gets_accepted() {
+    use crate::ai_job::AiUse;
+    use crate::prd_ai::PrdAiMsg;
+    let mut rig = Rig::new("m27-prd-discard");
+    pick_logged_in(&mut rig, AiUse::PrdWriter);
+    send_ai(&mut rig, PrdAiMsg::GenOpen);
+    rig.app
+        .prd_ai
+        .get_mut(&rig.fid)
+        .unwrap()
+        .gen
+        .as_mut()
+        .unwrap()
+        .prompt = text_editor::Content::with_text("Audit log export");
+    send_ai(&mut rig, PrdAiMsg::GenNoReview(true));
+    send_ai(&mut rig, PrdAiMsg::GenStart);
+    run_ticks(&mut rig, 400);
+    let draft = rig.app.ai_ui[&rig.fid].drafts[0].draft.clone();
+    send_ai(&mut rig, PrdAiMsg::DraftOpen(draft.clone()));
+    // Edit: the text can be changed, and Accept sends the edited text.
+    send_ai(&mut rig, PrdAiMsg::DraftEdit);
+    assert!(ai_state(&rig).preview.as_ref().unwrap().edit.is_some());
+    rig.app
+        .prd_ai
+        .get_mut(&rig.fid)
+        .unwrap()
+        .preview
+        .as_mut()
+        .unwrap()
+        .edit = Some(text_editor::Content::with_text("## Only\n\nMy words.\n"));
+    assert_eq!(rig.app.draft_text(rig.fid), "## Only\n\nMy words.\n");
+    let _ = screens::prd_ai::preview_page(&rig.app);
+    // Regenerate opens its dialog; cancel closes it.
+    send_ai(&mut rig, PrdAiMsg::RegenOpen);
+    assert!(ai_state(&rig).regen.is_some());
+    send_ai(&mut rig, PrdAiMsg::DialogCancel);
+    assert!(ai_state(&rig).regen.is_none() && rig.app.modal.is_none());
+    // Discard asks; cancel keeps the draft; confirm removes it.
+    send_ai(&mut rig, PrdAiMsg::DiscardAsk);
+    assert!(ai_state(&rig).discard.is_some());
+    let _ = screens::prd_ai::modal(&rig.app);
+    send_ai(&mut rig, PrdAiMsg::DialogCancel);
+    assert_eq!(rig.app.ai_ui[&rig.fid].drafts.len(), 1);
+    send_ai(&mut rig, PrdAiMsg::DiscardAsk);
+    send_ai(&mut rig, PrdAiMsg::DiscardConfirm);
+    run_ticks(&mut rig, 3);
+    assert!(rig.app.ai_ui[&rig.fid].drafts.is_empty());
+    assert!(ai_state(&rig).preview.is_none());
+}
+
+#[test]
+fn m27_a3_a_failed_writer_keeps_the_users_text() {
+    use crate::ai_job::{AiJobPhase, AiUse};
+    use crate::prd_ai::PrdAiMsg;
+    let mut rig = Rig::new("m27-prd-gen-fail");
+    pick_logged_in(&mut rig, AiUse::PrdWriter);
+    send_ai(&mut rig, PrdAiMsg::GenOpen);
+    rig.app
+        .prd_ai
+        .get_mut(&rig.fid)
+        .unwrap()
+        .gen
+        .as_mut()
+        .unwrap()
+        .prompt = text_editor::Content::with_text("please fail this one");
+    send_ai(&mut rig, PrdAiMsg::GenNoReview(true));
+    send_ai(&mut rig, PrdAiMsg::GenStart);
+    run_ticks(&mut rig, 400);
+    let job = ai_state(&rig).gen.as_ref().unwrap().job.clone().unwrap();
+    assert_eq!(rig.app.ai_ui[&rig.fid].jobs[&job].phase, AiJobPhase::Failed);
+    // The page and the user's request are still there; no draft was made.
+    assert_eq!(
+        ai_state(&rig).gen.as_ref().unwrap().prompt.text().trim(),
+        "please fail this one"
+    );
+    assert!(rig.app.ai_ui[&rig.fid].drafts.is_empty());
+    let _ = screens::prd_ai::generate_page(&rig.app);
+}
+
+// ---- M27 F7 integration (AMN-183): programmatic changes are one undo step, scopes end ----
+
+fn undo_editor_step(rig: &mut Rig, id: String, redo: bool, current: String) {
+    let _ = rig.app.update(Message::Undo(crate::undo::UndoMsg::Step {
+        id,
+        redo,
+        current,
+    }));
+}
+
+/// The PRD screen in a headless window, tall enough that no box is scrolled out.
+fn headed_prd(rig: &mut Rig) -> Headed {
+    rig.app.screen = Screen::Prds;
+    let mut ui = Headed::new(&mut rig.app);
+    ui.resize(1600.0, 2000.0);
+    ui.redraw(&mut rig.app);
+    ui
+}
+
+/// Opens PRD-1, runs a review and loads its rewrite into the editor (`before_load` runs first).
+fn load_prd_rewrite(tag: &str, before_load: impl FnOnce(&mut Rig, &mut Headed)) -> (Rig, Headed) {
+    use crate::ai_job::AiUse;
+    use crate::prd_ai::PrdAiMsg;
+    let mut rig = Rig::new(tag);
+    pick_logged_in(&mut rig, AiUse::PrdReview);
+    rig.send_prd(PrdMsg::Open("PRD-1".into()));
+    run_ticks(&mut rig, 3);
+    let mut ui = headed_prd(&mut rig);
+    before_load(&mut rig, &mut ui);
+    send_ai(&mut rig, PrdAiMsg::ReviewAsk);
+    if rig.app.modal.is_some() {
+        send_ai(&mut rig, PrdAiMsg::ReviewSource(true));
+    }
+    send_ai(&mut rig, PrdAiMsg::ReviewStart);
+    run_ticks(&mut rig, 200);
+    send_ai(&mut rig, PrdAiMsg::ReviewLoadRewrite);
+    ui.redraw(&mut rig.app);
+    (rig, ui)
+}
+
+fn prd_text(rig: &Rig) -> String {
+    crate::workflow::doc_render(rig.ui().doc.as_ref().unwrap())
+}
+
+fn title_box(rig: &Rig) -> String {
+    format!("prd.title@f{}/prd:PRD-1/", rig.fid)
+}
+
+fn desc_box(rig: &Rig) -> (String, String) {
+    let sec = rig
+        .ui()
+        .doc
+        .as_ref()
+        .unwrap()
+        .sections
+        .iter()
+        .find(|s| matches!(s.body, crate::workflow::SectionBody::Description { .. }) && s.level > 0)
+        .unwrap()
+        .id
+        .clone();
+    (format!("prd.desc@f{}/prd:PRD-1/{sec}", rig.fid), sec)
+}
+
+#[test]
+fn m27_fe3_loading_a_prd_rewrite_is_one_undo_step() {
+    let mut before = String::new();
+    let (mut rig, mut ui) =
+        load_prd_rewrite("m27-fe3-prd-rewrite", |rig, _| before = prd_text(rig));
+    assert!(rig.ui().is_dirty());
+    let after = prd_text(&rig);
+    assert_ne!(before, after);
+    assert!(!ui.any_focused(&rig.app));
+    // One Ctrl+Z puts the whole document back, and it counts as unchanged again.
+    ui.undo(&mut rig.app, false);
+    assert_eq!(prd_text(&rig), before);
+    assert!(
+        !rig.ui().is_dirty(),
+        "the saved text is back: nothing to save"
+    );
+    // Ctrl+Y loads the rewrite again, and so does Ctrl+Shift+Z.
+    ui.undo(&mut rig.app, true);
+    assert_eq!(prd_text(&rig), after);
+    assert!(rig.ui().is_dirty());
+    ui.undo(&mut rig.app, false);
+    assert_eq!(prd_text(&rig), before);
+    ui.key(
+        &mut rig.app,
+        "Z",
+        iced::keyboard::Modifiers::CTRL | iced::keyboard::Modifiers::SHIFT,
+    );
+    assert_eq!(prd_text(&rig), after);
+}
+
+#[test]
+fn a6_5_a_focused_box_without_its_own_step_still_takes_the_prd_rewrite_back() {
+    let mut before = String::new();
+    let (mut rig, mut ui) = load_prd_rewrite("a6-5-prd-focus", |rig, _| before = prd_text(rig));
+    let after = prd_text(&rig);
+    // A one-line input, then a multi-line editor (its own key binding answers there).
+    let title = title_box(&rig);
+    ui.click_box(&mut rig.app, &title);
+    ui.undo(&mut rig.app, false);
+    assert_eq!(prd_text(&rig), before);
+    ui.undo(&mut rig.app, true);
+    assert_eq!(prd_text(&rig), after);
+    let (desc, _) = desc_box(&rig);
+    ui.click_box(&mut rig.app, &desc);
+    ui.undo(&mut rig.app, false);
+    assert_eq!(prd_text(&rig), before);
+    ui.undo(&mut rig.app, true);
+    assert_eq!(prd_text(&rig), after);
+}
+
+#[test]
+fn a6_5_newer_typing_is_undone_first_and_older_unsaved_edits_come_back_exactly() {
+    let mut typed = String::new();
+    let mut unedited = String::new();
+    let mut before = None;
+    let (mut rig, mut ui) = load_prd_rewrite("a6-5-prd-order", |rig, ui| {
+        unedited = prd_text(rig);
+        let (desc, _) = desc_box(rig);
+        ui.click_box(&mut rig.app, &desc);
+        ui.type_text(&mut rig.app, "mine");
+        typed = prd_text(rig);
+        before = rig.ui().doc.clone();
+    });
+    assert_ne!(typed, unedited);
+    let after = prd_text(&rig);
+    let title = title_box(&rig);
+    let old_title = rig.ui().title_draft.clone();
+    ui.click_box(&mut rig.app, &title);
+    ui.type_text(&mut rig.app, "Q");
+    let new_title = rig.ui().title_draft.clone();
+    assert_ne!(old_title, new_title);
+    // The newest first: the title (focused), then the rewrite, then the typing before it.
+    ui.undo(&mut rig.app, false);
+    assert_eq!(rig.ui().title_draft, old_title);
+    assert_eq!(prd_text(&rig), after);
+    ui.undo(&mut rig.app, false);
+    assert_eq!(prd_text(&rig), typed);
+    assert_eq!(rig.ui().doc, before, "ids, dirty flags and text are exact");
+    ui.unfocus(&mut rig.app);
+    ui.undo(&mut rig.app, false);
+    assert_eq!(prd_text(&rig), unedited);
+    // Redo walks the same way forward.
+    ui.undo(&mut rig.app, true);
+    assert_eq!(prd_text(&rig), typed);
+    ui.undo(&mut rig.app, true);
+    assert_eq!(prd_text(&rig), after);
+    ui.undo(&mut rig.app, true);
+    assert_eq!(rig.ui().title_draft, new_title);
+}
+
+#[test]
+fn a6_5_with_no_box_focused_typing_in_another_section_is_undone_before_the_rewrite() {
+    let mut before = String::new();
+    let (mut rig, mut ui) = load_prd_rewrite("a6-5-prd-cross", |rig, _| before = prd_text(rig));
+    let after = prd_text(&rig);
+    let (desc, sec) = desc_box(&rig);
+    rig.send_prd(PrdMsg::SelectSection(sec.clone()));
+    ui.click_box(&mut rig.app, &desc);
+    ui.type_text(&mut rig.app, "w");
+    let typed = prd_text(&rig);
+    // Look at another section, with nothing focused.
+    let other = rig.ui().doc.as_ref().unwrap().sections[0].id.clone();
+    rig.send_prd(PrdMsg::SelectSection(other));
+    ui.unfocus(&mut rig.app);
+    ui.undo(&mut rig.app, false);
+    assert_eq!(prd_text(&rig), after);
+    assert_eq!(rig.ui().selected_sec.as_deref(), Some(sec.as_str()));
+    ui.undo(&mut rig.app, false);
+    assert_eq!(prd_text(&rig), before);
+    ui.undo(&mut rig.app, true);
+    assert_eq!(prd_text(&rig), after);
+    ui.undo(&mut rig.app, true);
+    assert_eq!(prd_text(&rig), typed);
+}
+
+#[test]
+fn a6_5_the_prd_editor_has_an_undo_suggested_rewrite_button() {
+    let mut before = String::new();
+    let (mut rig, mut ui) = load_prd_rewrite("a6-5-prd-button", |rig, _| before = prd_text(rig));
+    let after = prd_text(&rig);
+    ui.click_text(&mut rig.app, "Undo suggested rewrite");
+    assert_eq!(prd_text(&rig), before);
+    assert!(!ui
+        .texts(&rig.app)
+        .iter()
+        .any(|t| t == "Undo suggested rewrite"));
+    ui.undo(&mut rig.app, true);
+    assert_eq!(prd_text(&rig), after);
+    assert!(ui
+        .texts(&rig.app)
+        .iter()
+        .any(|t| t == "Undo suggested rewrite"));
+}
+
+#[test]
+fn a6_5_ctrl_z_on_another_screen_leaves_the_loaded_rewrite_alone() {
+    let (mut rig, mut ui) = load_prd_rewrite("a6-5-prd-elsewhere", |_, _| {});
+    let after = prd_text(&rig);
+    rig.app.screen = Screen::Board;
+    ui.redraw(&mut rig.app);
+    ui.undo(&mut rig.app, false);
+    assert_eq!(prd_text(&rig), after);
+}
+
+#[test]
+fn a6_5_an_image_reference_is_taken_back_with_no_box_focused() {
+    let mut rig = Rig::new("a6-5-image");
+    rig.send_prd(PrdMsg::Open("PRD-1".into()));
+    rig.send_prd(PrdMsg::ImportImages(vec![PathBuf::from("example.png")]));
+    run_ticks(&mut rig, 3);
+    let key = rig.ui().extended.inventory.as_ref().unwrap().assets[0]
+        .key
+        .clone();
+    let (_, sec) = desc_box(&rig);
+    rig.send_prd(PrdMsg::SelectSection(sec));
+    let mut ui = headed_prd(&mut rig);
+    let before = prd_text(&rig);
+    rig.send_prd(PrdMsg::InsertImage(key));
+    let after = prd_text(&rig);
+    assert_ne!(before, after);
+    ui.undo(&mut rig.app, false);
+    assert_eq!(prd_text(&rig).trim_end(), before.trim_end());
+    ui.undo(&mut rig.app, true);
+    assert_eq!(prd_text(&rig).trim_end(), after.trim_end());
+}
+
+#[test]
+fn a6_5_a_template_section_change_is_taken_back_with_and_without_focus() {
+    let mut rig = Rig::new("a6-5-template");
+    rig.send_prd(PrdMsg::TemplateNew);
+    let mut ui = headed_prd(&mut rig);
+    let markdown = |rig: &Rig| rig.ui().extended.template_text.text();
+    let start = markdown(&rig);
+    // A button: no box has a step of its own.
+    rig.send_prd(PrdMsg::TemplateAddSection);
+    let added = markdown(&rig);
+    ui.undo(&mut rig.app, false);
+    assert_eq!(markdown(&rig), start);
+    ui.undo(&mut rig.app, true);
+    assert_eq!(markdown(&rig), added);
+    // Typing a section title rewrites the Markdown: one step, focused or not.
+    let scope = crate::screens::prd_templates::template_scope(&rig.ui().extended);
+    let sel = rig.ui().extended.template_section.unwrap_or(0);
+    let title = format!("prd.template.section_title@f{}/{scope}{sel}", rig.fid);
+    ui.click_box(&mut rig.app, &title);
+    ui.type_text(&mut rig.app, "z");
+    let typed = markdown(&rig);
+    assert_ne!(typed, added);
+    ui.undo(&mut rig.app, false);
+    assert_eq!(markdown(&rig), added);
+    ui.undo(&mut rig.app, true);
+    assert_eq!(markdown(&rig), typed);
+    ui.unfocus(&mut rig.app);
+    ui.undo(&mut rig.app, false);
+    assert_eq!(markdown(&rig), added);
+    ui.undo(&mut rig.app, false);
+    assert_eq!(markdown(&rig), start);
+    ui.undo(&mut rig.app, true);
+    assert_eq!(markdown(&rig), added);
+    ui.undo(&mut rig.app, true);
+    assert_eq!(markdown(&rig), typed);
+}
+
+#[test]
+fn m27_fe3_inserting_an_image_reference_is_one_undo_step() {
+    let mut rig = Rig::new("m27-fe3-image");
+    rig.send_prd(PrdMsg::Open("PRD-1".into()));
+    rig.send_prd(PrdMsg::ImportImages(vec![PathBuf::from("example.png")]));
+    run_ticks(&mut rig, 3);
+    let key = rig.ui().extended.inventory.as_ref().unwrap().assets[0]
+        .key
+        .clone();
+    let sec = rig
+        .ui()
+        .doc
+        .as_ref()
+        .unwrap()
+        .sections
+        .iter()
+        .find(|s| matches!(s.body, crate::workflow::SectionBody::Description { .. }) && s.level > 0)
+        .unwrap()
+        .id
+        .clone();
+    rig.send_prd(PrdMsg::SelectSection(sec.clone()));
+    let before = rig.ui().desc_editor.text();
+    rig.send_prd(PrdMsg::InsertImage(key.clone()));
+    let after = rig.ui().desc_editor.text();
+    assert!(after.contains(&format!("assets/PRD-1/{key}")));
+    let id = format!("prd.desc@f{}/prd:PRD-1/{sec}", rig.fid);
+    undo_editor_step(&mut rig, id.clone(), false, after.clone());
+    assert_eq!(rig.ui().desc_editor.text().trim_end(), before.trim_end());
+    assert!(!rig
+        .ui()
+        .rendered_preview()
+        .contains(&format!("assets/PRD-1/{key}")));
+    let cur = rig.ui().desc_editor.text();
+    undo_editor_step(&mut rig, id, true, cur);
+    assert!(rig
+        .ui()
+        .rendered_preview()
+        .contains(&format!("assets/PRD-1/{key}")));
+}
+
+#[test]
+fn m27_fe3_a_template_section_edit_that_rewrites_the_markdown_is_one_undo_step() {
+    let mut rig = Rig::new("m27-fe3-template");
+    rig.send_prd(PrdMsg::TemplateNew);
+    let scope = crate::screens::prd_templates::template_scope(&rig.ui().extended);
+    let id = format!("prd.template.markdown@f{}/{scope}", rig.fid);
+    let start = rig.ui().extended.template_text.text();
+    rig.send_prd(PrdMsg::TemplateAddSection);
+    let added = rig.ui().extended.template_text.text();
+    assert_ne!(start, added);
+    undo_editor_step(&mut rig, id.clone(), false, added.clone());
+    assert_eq!(rig.ui().extended.template_text.text(), start);
+    undo_editor_step(&mut rig, id, true, start);
+    assert_eq!(rig.ui().extended.template_text.text(), added);
+}
+
+#[test]
+fn m27_fe3_closing_a_prd_or_a_dialog_drops_its_histories() {
+    use crate::undo::{InputFn, UndoKey};
+    let mut rig = Rig::new("m27-fe3-scopes");
+    rig.send_prd(PrdMsg::Open("PRD-1".into()));
+    run_ticks(&mut rig, 3);
+    let fid = rig.fid;
+    let f = InputFn(Arc::new(Message::FilterText));
+    let record = |rig: &mut Rig, key: &UndoKey| {
+        let _ = rig.app.update(Message::Undo(crate::undo::UndoMsg::Input {
+            id: key.id(),
+            before: String::new(),
+            after: "x".into(),
+            f: f.clone(),
+        }));
+    };
+    let title = UndoKey::new("prd.title", format!("f{fid}/prd:PRD-1/"));
+    let list_search = UndoKey::new("prd.search", format!("f{fid}/"));
+    record(&mut rig, &title);
+    record(&mut rig, &list_search);
+    assert!(rig.app.undo.has(&title.id()));
+    // Going back to the list closes the PRD: its boxes lose their history, the list's stays.
+    rig.send_prd(PrdMsg::BackToList);
+    assert!(!rig.app.undo.has(&title.id()));
+    assert!(rig.app.undo.has(&list_search.id()));
+    // The create dialog: closing it drops the typed history.
+    rig.send_prd(PrdMsg::OpenCreateModal(false));
+    let create = UndoKey::new("prd.create.title", format!("f{fid}/"));
+    record(&mut rig, &create);
+    assert!(rig.app.undo.has(&create.id()));
+    let _ = rig.app.update(Message::Escape);
+    assert!(rig.app.modal.is_none());
+    assert!(!rig.app.undo.has(&create.id()));
+    assert!(rig.app.undo.has(&list_search.id()));
+}
+
+#[test]
+fn m27_fe3_closing_a_folder_tab_drops_only_that_floors_histories() {
+    use crate::undo::{InputFn, UndoKey};
+    let a = mk_dir("m27-fe3-tab-a");
+    let b = mk_dir("m27-fe3-tab-b");
+    let (mut app, _) = App::new(Box::new(FakeBackend::new()));
+    app.main_win = Some(Id::unique());
+    app.win_save = false;
+    app.open_path(a.clone());
+    app.open_path(b.clone());
+    for _ in 0..4 {
+        let _ = app.update(Message::Tick);
+    }
+    let (ka, kb) = (app.tabs[0].key, app.tabs[1].key);
+    let (fa, fb) = (app.tabs[0].id.unwrap(), app.tabs[1].id.unwrap());
+    let f = InputFn(Arc::new(Message::FilterText));
+    let rec = |app: &mut App, fid: FloorId| {
+        // The keys the screens build: `field@f<floor>/...`.
+        let key = UndoKey::new("agents.filter", format!("f{fid}/"));
+        let _ = app.update(Message::Undo(crate::undo::UndoMsg::Input {
+            id: key.id(),
+            before: String::new(),
+            after: "x".into(),
+            f: f.clone(),
+        }));
+        key.id()
+    };
+    let (ida, idb) = (rec(&mut app, fa), rec(&mut app, fb));
+    // Floor 1 and floor 10 share a prefix as text: closing one must not touch the other.
+    let id10 = rec(&mut app, fa * 10 + 100);
+    assert!(app.undo.has(&ida) && app.undo.has(&idb));
+    let _ = app.update(Message::CloseTabConfirmed(ka));
+    assert!(!app.undo.has(&ida), "the closed floor's history is gone");
+    assert!(app.undo.has(&idb), "the other floor keeps its history");
+    assert!(app.undo.has(&id10));
+    let _ = app.update(Message::CloseTabConfirmed(kb));
+    assert!(!app.undo.has(&idb));
+    let _ = std::fs::remove_dir_all(a);
+    let _ = std::fs::remove_dir_all(b);
+}
+
+#[test]
+fn a6_5_reloading_the_prd_from_disk_forgets_the_rewrite_step() {
+    let (mut rig, mut ui) = load_prd_rewrite("a6-5-prd-reload", |rig, ui| {
+        let (desc, _) = desc_box(rig);
+        ui.click_box(&mut rig.app, &desc);
+        ui.type_text(&mut rig.app, "discarded");
+    });
+    rig.send_prd(PrdMsg::Reload);
+    run_ticks(&mut rig, 3);
+    ui.redraw(&mut rig.app);
+    let reloaded = prd_text(&rig);
+    ui.undo(&mut rig.app, false);
+    assert_eq!(prd_text(&rig), reloaded);
+    assert!(!rig.ui().is_dirty());
+}
+
+/// R2 (plan 1.10, mockup "Closed while running"): the editor toolbar keeps the running review.
+#[test]
+fn r2_a_running_prd_review_stays_in_the_editor_toolbar_after_close() {
+    use crate::ai_job::{AiJobPhase, AiUse};
+    use crate::prd_ai::PrdAiMsg;
+    let mut rig = Rig::new("r2-prd-strip");
+    pick_logged_in(&mut rig, AiUse::PrdReview);
+    rig.send_prd(PrdMsg::Open("PRD-1".into()));
+    run_ticks(&mut rig, 3);
+    let mut ui = headed_prd(&mut rig);
+    let shows = |ui: &mut Headed, rig: &Rig, t: &str| ui.texts(&rig.app).iter().any(|x| x == t);
+    assert!(!shows(&mut ui, &rig, "Show"));
+    send_ai(&mut rig, PrdAiMsg::ReviewAsk);
+    send_ai(&mut rig, PrdAiMsg::ReviewStart);
+    let job = ai_state(&rig).review.as_ref().unwrap().job.clone().unwrap();
+    send_ai(&mut rig, PrdAiMsg::ReviewClose);
+    assert!(!rig.app.ai_ui[&rig.fid].jobs[&job].phase.is_final());
+    ui.redraw(&mut rig.app);
+    assert!(shows(&mut ui, &rig, "Cancel"), "{:?}", ui.texts(&rig.app));
+    // Show opens the panel on the same job.
+    ui.click_text(&mut rig.app, "Show");
+    assert_eq!(
+        ai_state(&rig).review.as_ref().and_then(|p| p.job.clone()),
+        Some(job.clone())
+    );
+    send_ai(&mut rig, PrdAiMsg::ReviewClose);
+    // Another PRD's editor does not show this job.
+    let other = rig
+        .app
+        .floor
+        .as_ref()
+        .unwrap()
+        .prds
+        .items
+        .iter()
+        .find(|p| p.id != "PRD-1")
+        .unwrap()
+        .id
+        .clone();
+    rig.send_prd(PrdMsg::Open(other));
+    ui.redraw(&mut rig.app);
+    assert!(!shows(&mut ui, &rig, "Show"));
+    rig.send_prd(PrdMsg::Open("PRD-1".into()));
+    ui.redraw(&mut rig.app);
+    // Cancel stops it, and the strip goes.
+    ui.click_text(&mut rig.app, "Cancel");
+    run_ticks(&mut rig, 3);
+    assert_eq!(
+        rig.app.ai_ui[&rig.fid].jobs[&job].phase,
+        AiJobPhase::Cancelled
+    );
+    ui.redraw(&mut rig.app);
+    assert!(!shows(&mut ui, &rig, "Show"));
 }

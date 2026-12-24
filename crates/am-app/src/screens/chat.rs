@@ -1241,10 +1241,17 @@ fn composer<'a>(app: &'a App, key: &str, thread: bool) -> Element<'a, Message> {
             move |idx| cmp(&kh, ComposerMsg::HistoryPick(idx)),
         ));
     }
-    let editor = te(&draft.text)
+    let undo_key = crate::composer::undo_key(floor_id, &key_s);
+    let undo_key_kb = undo_key.clone();
+    let editor = te(&draft.text) // undo-wired
         .placeholder(if thread { "Reply in the thread. Enter posts, Shift+Enter adds a line." } else { "Write to the orchestrator, or pick agents. Enter posts, Shift+Enter adds a line; paste an image or drop files to attach." })
-        .on_action(move |a| cmp(&k, ComposerMsg::Edit(a)))
+        .on_action(crate::ui::undo_on_action(&undo_key, &draft.text, move |a| {
+            cmp(&k, ComposerMsg::Edit(a))
+        }))
         .key_binding(move |kp| {
+            if let Some(b) = crate::ui::undo_key_binding(&undo_key_kb, &draft.text, &kp) {
+                return Some(b);
+            }
             let focused = matches!(kp.status, text_editor::Status::Focused { .. });
             if voice_on && crate::voice::ptt_down(&ptt, &kp.key, kp.modifiers) {
                 return Some(Binding::Custom(Message::Voice(crate::voice::VoiceMsg::KeyDown {

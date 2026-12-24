@@ -95,6 +95,16 @@ impl AgentRecord {
     pub fn is_assist(&self) -> bool {
         self.duty == crate::assist::DUTY_ASSIST
     }
+
+    /// A temp the app started for an AI review or PRD writer (M27).
+    pub fn is_ai_job(&self) -> bool {
+        self.duty == crate::ai_job::DUTY_AI_JOB
+    }
+
+    /// A temp the app owns by duty (`assist` or `ai-job`): a limit refusal drops it quietly.
+    pub fn is_app_duty(&self) -> bool {
+        self.is_assist() || self.is_ai_job()
+    }
 }
 
 /// Fields needed to create an agent (Feature 1: name, folder, provider, model, role, goal).

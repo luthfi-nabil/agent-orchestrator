@@ -150,6 +150,7 @@ The app writes `fleet.json` at the floor root every 3 seconds (read-only for age
 
 ## Files only the app writes
 `agents/<id>/activity.jsonl` (and `activity.<n>.jsonl`) is that agent's activity log and `agents/<id>/.telemetry/` is raw CLI output. Both are written by the app only: never edit or delete them.
+`ai-jobs/` (one folder per AI review or PRD-writer job), `prds/reviews/` and `prds/drafts/` are written by the app for the user's AI reviews and unaccepted AI PRD drafts. They are not for agents: a draft is not a PRD, so never read one as a requirement and never edit these folders. A temp whose brief names an `ai-jobs/<job>/` folder writes only its `out.md` there.
 "#
     )
 }

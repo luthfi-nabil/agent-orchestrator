@@ -133,6 +133,9 @@ impl App {
                     EngineEvent::Workflow { floor, note } => {
                         self.apply_workflow_note(floor, note);
                     }
+                    EngineEvent::AiJob { floor, note } => {
+                        self.apply_ai_job_note(floor, note);
+                    }
                     EngineEvent::Prd { floor, note } => {
                         self.apply_prd_note(floor, note);
                     }
@@ -168,6 +171,7 @@ impl App {
             self.auto_tick();
             self.moved_win_tick();
             tasks.push(self.media_tick());
+            tasks.push(self.board_drag_tick());
             return Task::batch(tasks);
         }
         Task::none()

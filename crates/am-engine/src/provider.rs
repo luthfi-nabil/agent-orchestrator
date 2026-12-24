@@ -474,7 +474,8 @@ pub const API_CREDENTIAL_VARS: &[&str] = &[
 pub const RESERVED_HARNESS_VARS: [&str; 4] = ["AGENT_ID", "AGENT_NAME", "AGENT_DIR", "FLOOR_ROOT"];
 
 /// True if `k` is an API credential environment variable gated by Feature 13: a known provider
-/// key name, or any name that ends in `_API_KEY` / `_APIKEY` (or is `API_KEY` itself).
+/// key name, any name that ends in `_API_KEY` / `_APIKEY` (or is `API_KEY` itself), or a `*_TOKEN`
+/// other than the git allowlist (see [`is_token_var`], M27.8).
 pub fn is_api_credential_var(k: &str) -> bool {
     let t = k.trim();
     if API_CREDENTIAL_VARS
@@ -484,7 +485,31 @@ pub fn is_api_credential_var(k: &str) -> bool {
         return true;
     }
     let up = t.to_ascii_uppercase();
-    up == "API_KEY" || up == "APIKEY" || up.ends_with("_API_KEY") || up.ends_with("_APIKEY")
+    up == "API_KEY"
+        || up == "APIKEY"
+        || up.ends_with("_API_KEY")
+        || up.ends_with("_APIKEY")
+        || is_token_var(t)
+}
+
+/// `*_TOKEN` variables that stay in an agent's environment: git tooling and the GitHub/Copilot
+/// login use them, and they do not switch a provider to API billing (M27.8, plan Q5).
+const TOKEN_VAR_ALLOWLIST: &[&str] = &[
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "COPILOT_GITHUB_TOKEN",
+];
+
+/// True if `k` is a `*_TOKEN` credential variable that is stripped like an API key (M27.8): any
+/// name ending in `_TOKEN` (or `TOKEN` itself), except [`TOKEN_VAR_ALLOWLIST`].
+pub fn is_token_var(k: &str) -> bool {
+    let up = k.trim().to_ascii_uppercase();
+    if TOKEN_VAR_ALLOWLIST.iter().any(|v| up == *v) {
+        return false;
+    }
+    up == "TOKEN" || up.ends_with("_TOKEN")
 }
 
 /// True if `k` is a reserved harness environment variable (`AGENT_ID`, `AGENT_NAME`, `AGENT_DIR`, `FLOOR_ROOT`).
@@ -1497,6 +1522,91 @@ mod tests {
             expand_model_template("--agent build", Some("m1")),
             (vec!["--agent".to_owned(), "build".to_owned()], false)
         );
+    }
+
+    /// M27.8: any `*_TOKEN` is stripped like an API key, except the git/GitHub allowlist.
+    #[test]
+    fn token_variables_are_stripped_except_the_allowlist() {
+        for name in [
+            "FOO_TOKEN",
+            "foo_token",
+            "NPM_TOKEN",
+            "HF_TOKEN",
+            "ZZ_TEST_TOKEN",
+            "TOKEN",
+            "ANTHROPIC_AUTH_TOKEN",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+        ] {
+            assert!(should_strip_env(name), "{name} must be stripped");
+        }
+        for name in [
+            "GH_TOKEN",
+            "GITHUB_TOKEN",
+            "gh_enterprise_token",
+            "GITHUB_ENTERPRISE_TOKEN",
+            "COPILOT_GITHUB_TOKEN",
+            "TOKENIZERS_PARALLELISM",
+            "TOKEN_COUNT",
+            "PATH",
+        ] {
+            assert!(!should_strip_env(name), "{name} must stay");
+        }
+        std::env::set_var("AM_M27_PROBE_TOKEN", "x");
+        std::env::set_var("GITHUB_TOKEN", "x");
+        assert!(env_to_remove(false)
+            .iter()
+            .any(|k| k == "AM_M27_PROBE_TOKEN"));
+        assert!(!env_to_remove(false).iter().any(|k| k == "GITHUB_TOKEN"));
+        // the per-agent opt-out keeps tokens too
+        assert!(!env_to_remove(true)
+            .iter()
+            .any(|k| k == "AM_M27_PROBE_TOKEN"));
+        std::env::remove_var("AM_M27_PROBE_TOKEN");
+        std::env::remove_var("GITHUB_TOKEN");
+    }
+
+    #[test]
+    fn merge_provider_env_blocks_tokens_unless_opted_out() {
+        let mut cli = BTreeMap::new();
+        cli.insert("FOO_TOKEN".to_owned(), "t".to_owned());
+        cli.insert("GH_TOKEN".to_owned(), "g".to_owned());
+        let mut base = Vec::new();
+        merge_provider_env(&mut base, &[], &cli, false);
+        assert_eq!(base, vec![("GH_TOKEN".to_owned(), "g".to_owned())]);
+        let mut base = Vec::new();
+        merge_provider_env(&mut base, &[], &cli, true);
+        assert_eq!(base.len(), 2);
+    }
+
+    /// Evidence for M27.8 (plan 6.2): every provider's own login check gives the same answer
+    /// with a `*_TOKEN` sentinel set. Run with `--ignored --nocapture`; prints pass or fail only,
+    /// never a value or an account detail.
+    #[test]
+    #[ignore = "needs the provider CLIs installed; run by hand for docs/test-report-m27.md"]
+    fn login_checks_are_unchanged_by_a_token_sentinel() {
+        use crate::provider_login::check_install_login;
+        let rows = [
+            ("claude", "claude", "claude auth status"),
+            ("antigravity", "agy", "agy models"),
+            ("opencode", "opencode", "opencode auth list"),
+            ("codex", "codex", "codex login status"),
+            ("cursor", "cursor-agent", "cursor-agent status"),
+        ];
+        let mut all = true;
+        for (name, cmd, login) in rows {
+            let base = check_install_login(false, cmd, login, false, name == "opencode", true);
+            std::env::set_var("ZZ_TEST_TOKEN", "sentinel-m27");
+            let with = check_install_login(false, cmd, login, false, name == "opencode", true);
+            std::env::remove_var("ZZ_TEST_TOKEN");
+            let same = base.state == with.state;
+            all &= same;
+            println!(
+                "LOGIN-EVIDENCE {name}: {} (state {:?})",
+                if same { "pass" } else { "fail" },
+                with.state
+            );
+        }
+        assert!(all);
     }
 
     #[test]

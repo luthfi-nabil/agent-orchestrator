@@ -6,13 +6,14 @@
 use std::collections::HashMap;
 
 use iced::keyboard::{self, key::Named};
-use iced::widget::{button, column, container, row, scrollable, text_editor, text_input};
+use iced::widget::{button, column, container, row, scrollable, text_editor};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message};
 use crate::model::*;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 pub type AskKey = (String, usize);
 
@@ -191,12 +192,16 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
             if open_n > 0 { t.warn } else { t.text_faint }
         ),
         grow(),
-        text_input("Search questions and answers", &app.ask_ui.search)
-            .on_input(Message::AskSearch)
-            .size(TS_SM)
-            .width(Length::Fixed(240.0))
-            .padding(Padding::from([4.0, SP_2]))
-            .style(move |_, s| input_style(&t, s, false)),
+        undo_input(
+            UndoKey::new("ask.search", app.undo_scope("")),
+            "Search questions and answers",
+            &app.ask_ui.search,
+            Message::AskSearch
+        )
+        .size(TS_SM)
+        .width(Length::Fixed(240.0))
+        .padding(Padding::from([4.0, SP_2]))
+        .style(move |_, s| input_style(&t, s, false)),
     ]
     .spacing(SP_3)
     .align_y(Alignment::Center);
@@ -392,10 +397,19 @@ fn detail<'a>(app: &'a App, a: &'a AskItem) -> Element<'a, Message> {
             body = body.push(quick);
         }
         let content = app.ask_ui.editors.get(&key).unwrap_or(&app.ask_ui.empty);
-        let editor = text_editor(content)
+        let undo_key = UndoKey::new("ask.answer", app.undo_scope(&format!("{key:?}")));
+        let undo_key_kb = undo_key.clone();
+        let editor = text_editor(content) // undo-wired
             .placeholder(format!("Your answer to {}…", a.agent))
-            .on_action(Message::AskEditor)
-            .key_binding(|kp| {
+            .on_action(crate::ui::undo_on_action(
+                &undo_key,
+                content,
+                Message::AskEditor,
+            ))
+            .key_binding(move |kp| {
+                if let Some(b) = crate::ui::undo_key_binding(&undo_key_kb, content, &kp) {
+                    return Some(b);
+                }
                 if kp.modifiers.command() && matches!(kp.key, keyboard::Key::Named(Named::Enter)) {
                     Some(text_editor::Binding::Custom(Message::AskSend))
                 } else {

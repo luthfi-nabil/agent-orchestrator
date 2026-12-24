@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M27 mockups · Agent Monitor</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles-m27.css">
+<style>body { overflow: auto; } .idx h1 { font-size: var(--ts-xl); } .idx ul { margin: 4px 0 0; padding-left: 18px; } .idx li { font-size: var(--ts-sm); color: var(--text-muted); }</style>
+</head>
+<body>
+<main class="idx">
+  <div class="row" style="flex-wrap:wrap"><span class="brand"><span class="brand-mark">AM</span>Agent Monitor</span><span class="tag m27-new">M27 mockups · AMN-174</span><span class="grow"></span>
+    <button class="btn ghost sm" id="theme-btn" aria-label="Switch light or dark theme">◐ Theme</button></div>
+  <h1>M27 review: AI jobs by temps, AI PRDs, templates, board drag and drop, Agents list scrolling</h1>
+  <p class="small muted" style="margin:0">Each page opens from disk. Use the <b>State</b> list at the top of a page to see every state; add <span class="mono">?s=N</span> to the address to open state N. The links on the left sidebar move between the M27 pages. Plan: <span class="mono">app/docs/plan-m27.md</span>. Undo/redo (M27.6) has no mockup: it only adds a “Text boxes” row to the shortcut sheet.</p>
+
+  <div class="idx-item"><a href="ai-review-m27.html">AI job parts (shared)</a><div class="small">Check the <b>Provider → Model</b> dropdowns: change the provider and the model list reloads with its default marked. Look at the warnings (90% limit, stale, n/a, logged out, a remembered model that is gone) and every job strip state on the right. Press <b>Review</b> to see Starting → Running → Done.</div></div>
+  <div class="idx-item"><a href="workflow-review-m27.html">Workflow review</a><div class="small">Check <b>✕ Close</b> at the top right of the review frame, the target buttons and the exact input preview. The isolation error is gone. Close while it runs: the strip moves to the editor toolbar. <b>Apply rewrite…</b> loads only an unsaved draft.</div></div>
+  <div class="idx-item"><a href="prd-review-m27.html">PRD review</a><div class="small">Check <b>Review with AI</b> on each PRD row and in the editor toolbar, the <b>saved or draft?</b> question when there are unsaved edits, the history list (newest 10, stale flag) and the rewrite diff.</div></div>
+  <div class="idx-item"><a href="prd-generate-m27.html">AI Assisted PRD Generation</a><div class="small">Walk the flow: <b>Generate → writing → reviewing → preview → Accept</b>. Check the separate Writer and Reviewer pickers (or No review), the AI drafts strip in the PRD list, <b>Apply reviewer's revision</b>, Regenerate (pick which to keep) and Discard.</div></div>
+  <div class="idx-item"><a href="prd-templates-m27.html">PRD templates</a><div class="small">Check <b>Delete template</b> in the header row at the top and its confirm, subsections indented under their section, <b>+ Add subsection</b>, the confirm when a section with subsections is removed, and the built-in template with no Delete.</div></div>
+  <div class="idx-item"><a href="board-dnd-m27.html">Board drag and drop</a><div class="small"><b>Drag a card</b> to another column: it lifts after 6 px, the target column lights up, Esc cancels. A click still selects. ← → and the Status list stay. Drag near a column's bottom edge to auto-scroll. By PRD has no drag.</div></div>
+  <div class="idx-item"><a href="agents-scroll-m27.html">Agents list scrolling</a><div class="small">Scroll the list <b>both ways</b>: the name column stays pinned, the header follows sideways, Sleep / Hand off / Archive / Stop are reachable on the right. Full width is unchanged. Try the Archived toggle and hover (both halves light up).</div></div>
+</main>
+<script>
+  const t = sessionStorage.getItem('m27-theme') || 'dark'; document.documentElement.dataset.theme = t;
+  document.getElementById('theme-btn').onclick = () => { const n = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; document.documentElement.dataset.theme = n; sessionStorage.setItem('m27-theme', n); };
+</script>
+</body>
+</html>

@@ -548,6 +548,16 @@ pub enum Message {
     Workflow(crate::workflow::WorkflowMsg),
     /// Product Requirements Documents creator & editor (M25).
     Prd(crate::prd::PrdMsg),
+    /// AI-assisted PRD review and generation (M27 F3).
+    PrdAi(crate::prd_ai::PrdAiMsg),
+    /// AI jobs run by temps (M27).
+    AiJob(crate::ai_job::AiJobMsg),
+    /// Board card drag and drop (M27).
+    BoardDrag(crate::board_drag::DragMsg),
+    /// Undo/redo in text boxes (M27).
+    Undo(crate::undo::UndoMsg),
+    /// Agents list scrolling (M27).
+    AgentsScroll(crate::agents_scroll::AgentsScrollMsg),
     /// Window-tagged subscription events (M24b).
     WindowShortcut(iced::window::Id, crate::shortcuts::Shortcut),
     WindowEscape(iced::window::Id),
@@ -616,6 +626,10 @@ pub enum Modal {
     PrdCreate(crate::prd::PrdCreateState),
     /// M25: Delete PRD confirmation dialog showing linked Board card count.
     PrdDelete(crate::prd::PrdDeleteState),
+    /// Delete a saved PRD template (M27); holds its name.
+    PrdTemplateDelete(String),
+    /// A PRD AI dialog (accept, regenerate, discard, review source); the state is in `prd_ai`.
+    PrdAi,
     /// M23c: confirmation modal before manually sleeping a non-resumable agent.
     SleepConfirm {
         floor: FloorId,
@@ -891,6 +905,20 @@ pub struct App {
     pub workflow_ui: HashMap<FloorId, crate::workflow::WorkflowUi>,
     /// Per-floor PRD list & editor state (M25); preserves unsaved edits across tab switches.
     pub prd_ui: HashMap<FloorId, crate::prd::PrdUi>,
+    /// Per-floor AI-job state (M27).
+    pub ai_ui: HashMap<FloorId, crate::ai_job::AiJobUi>,
+    /// PRD review panel, generation page and AI drafts (M27 F3), per floor.
+    pub prd_ai: HashMap<FloorId, crate::prd_ai::PrdAiUi>,
+    /// Which PRD each PRD-review job was asked for: (floor, job) -> PRD id.
+    pub prd_review_jobs: HashMap<(FloorId, String), String>,
+    /// Remembered provider/model of each AI picker (M27).
+    pub ai_pick: crate::ai_job::AiPicks,
+    /// Card drag in progress (M27).
+    pub board_drag: crate::board_drag::DragState,
+    /// Undo/redo history, memory only (M27).
+    pub undo: crate::undo::UndoState,
+    /// Agents list scroll state per window (M27).
+    pub agents_scroll: crate::agents_scroll::AgentsScrollState,
     pub modal: Option<Modal>,
     pub error: Option<String>,
     pub faults: crate::faults::FaultUi,

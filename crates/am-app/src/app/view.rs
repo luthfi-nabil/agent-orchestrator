@@ -3,73 +3,90 @@
 use super::*;
 use iced::widget::{button, column, container, row, stack, Space};
 
-impl App {
-    pub fn subscription(&self) -> Subscription<Message> {
-        let tick = iced::time::every(Duration::from_millis(66)).map(|_| Message::Tick);
-        let keys = iced::event::listen_with(|event, status, win| {
-            let free = status == iced::event::Status::Ignored;
-            match event {
-                iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-                    if free {
-                        if let Some(s) = crate::shortcuts::parse(&key, modifiers) {
-                            return Some(Message::WindowShortcut(win, s));
-                        }
-                    }
-                    match key.as_ref() {
-                        keyboard::Key::Named(keyboard::key::Named::Escape) if free => {
-                            Some(Message::WindowEscape(win))
-                        }
-                        // Tab shortcuts only when no text box or terminal took the key.
-                        keyboard::Key::Named(keyboard::key::Named::Tab)
-                            if modifiers.control() && free =>
-                        {
-                            Some(Message::WindowCycleTab(win, !modifiers.shift()))
-                        }
-                        keyboard::Key::Character(c) if modifiers.control() && free => {
-                            match (c.to_lowercase().as_str(), modifiers.shift()) {
-                                ("t", false) => Some(Message::WindowOpenFolderShortcut(win)),
-                                ("t", true) => Some(Message::WindowReopenLast(win)),
-                                ("w", false) => Some(Message::WindowCloseTab(win)),
-                                _ => crate::app::update::raw_key(Some(win), &key, modifiers, free),
-                            }
+/// What a window event means for the app: shortcuts, Esc, tab cycling, undo and the raw keys.
+/// `status` says whether a widget (a text box, the terminal) already took the event.
+pub(crate) fn window_event(
+    event: iced::Event,
+    status: iced::event::Status,
+    win: iced::window::Id,
+) -> Option<Message> {
+    let free = status == iced::event::Status::Ignored;
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+            if free {
+                if let Some(s) = crate::shortcuts::parse(&key, modifiers) {
+                    return Some(Message::WindowShortcut(win, s));
+                }
+            }
+            match key.as_ref() {
+                keyboard::Key::Named(keyboard::key::Named::Escape) if free => {
+                    Some(Message::WindowEscape(win))
+                }
+                // Tab shortcuts only when no text box or terminal took the key.
+                keyboard::Key::Named(keyboard::key::Named::Tab) if modifiers.control() && free => {
+                    Some(Message::WindowCycleTab(win, !modifiers.shift()))
+                }
+                keyboard::Key::Character(c) if modifiers.control() && free => {
+                    match (c.to_lowercase().as_str(), modifiers.shift()) {
+                        ("t", false) => Some(Message::WindowOpenFolderShortcut(win)),
+                        ("t", true) => Some(Message::WindowReopenLast(win)),
+                        ("w", false) => Some(Message::WindowCloseTab(win)),
+                        ("z", false) | ("y", false) | ("z", true) => {
+                            Some(Message::Undo(crate::undo::UndoMsg::Request {
+                                win,
+                                redo: c.to_lowercase() == "y" || modifiers.shift(),
+                                fallback: crate::app::update::raw_key(
+                                    Some(win),
+                                    &key,
+                                    modifiers,
+                                    free,
+                                )
+                                .map(Box::new),
+                            }))
                         }
                         _ => crate::app::update::raw_key(Some(win), &key, modifiers, free),
                     }
                 }
-                iced::Event::Keyboard(keyboard::Event::KeyReleased { key, modifiers, .. }) => {
-                    Some(Message::Voice(crate::voice::VoiceMsg::KeyUp {
-                        win: Some(win),
-                        key,
-                        modifiers,
-                    }))
-                }
-                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
-                    iced::mouse::Button::Left,
-                )) => Some(Message::WindowDragEnd(win)),
-                iced::Event::Window(iced::window::Event::Focused) => {
-                    Some(Message::WindowFocusIn(win, true))
-                }
-                iced::Event::Window(iced::window::Event::Unfocused) => {
-                    Some(Message::WindowFocusIn(win, false))
-                }
-                iced::Event::Window(iced::window::Event::Resized(size)) => {
-                    Some(Message::WindowResizedIn(win, size))
-                }
-                iced::Event::Window(iced::window::Event::Moved(p)) => {
-                    Some(Message::WindowMovedIn(win, p))
-                }
-                iced::Event::Window(iced::window::Event::FileDropped(p)) => {
-                    Some(Message::WindowFileDropped(win, p))
-                }
-                iced::Event::Window(iced::window::Event::FileHovered(_)) => {
-                    Some(Message::WindowFileDragOver(win, true))
-                }
-                iced::Event::Window(iced::window::Event::FilesHoveredLeft) => {
-                    Some(Message::WindowFileDragOver(win, false))
-                }
-                _ => None,
+                _ => crate::app::update::raw_key(Some(win), &key, modifiers, free),
             }
-        });
+        }
+        iced::Event::Keyboard(keyboard::Event::KeyReleased { key, modifiers, .. }) => {
+            Some(Message::Voice(crate::voice::VoiceMsg::KeyUp {
+                win: Some(win),
+                key,
+                modifiers,
+            }))
+        }
+        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => {
+            Some(Message::WindowDragEnd(win))
+        }
+        iced::Event::Window(iced::window::Event::Focused) => {
+            Some(Message::WindowFocusIn(win, true))
+        }
+        iced::Event::Window(iced::window::Event::Unfocused) => {
+            Some(Message::WindowFocusIn(win, false))
+        }
+        iced::Event::Window(iced::window::Event::Resized(size)) => {
+            Some(Message::WindowResizedIn(win, size))
+        }
+        iced::Event::Window(iced::window::Event::Moved(p)) => Some(Message::WindowMovedIn(win, p)),
+        iced::Event::Window(iced::window::Event::FileDropped(p)) => {
+            Some(Message::WindowFileDropped(win, p))
+        }
+        iced::Event::Window(iced::window::Event::FileHovered(_)) => {
+            Some(Message::WindowFileDragOver(win, true))
+        }
+        iced::Event::Window(iced::window::Event::FilesHoveredLeft) => {
+            Some(Message::WindowFileDragOver(win, false))
+        }
+        _ => None,
+    }
+}
+
+impl App {
+    pub fn subscription(&self) -> Subscription<Message> {
+        let tick = iced::time::every(Duration::from_millis(66)).map(|_| Message::Tick);
+        let keys = iced::event::listen_with(window_event);
         // The main window asks to quit (a recording asks first); the terminal window docks back.
         let close = iced::window::close_requests().map(Message::CloseRequested);
         Subscription::batch([tick, keys, close])
@@ -128,6 +145,8 @@ impl App {
                 Modal::WorkflowSaveReview => screens::workflow::save_review_modal(self),
                 Modal::PrdCreate(s) => screens::prd::create_modal(self, s),
                 Modal::PrdDelete(s) => screens::prd::delete_modal(self, s),
+                Modal::PrdAi => screens::prd_ai::modal(self),
+                Modal::PrdTemplateDelete(n) => screens::prd_templates::delete_modal(self, n),
                 Modal::SleepConfirm {
                     floor,
                     agent,
@@ -672,6 +691,52 @@ impl App {
             Screen::Connections => screens::connections::view(self),
             Screen::Meetings => screens::meetings::view(self),
             Screen::Providers | Screen::Media => unreachable!(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::event::Status;
+    use iced::keyboard::Modifiers;
+
+    fn ctrl(c: &str, m: Modifiers) -> iced::Event {
+        let k = keyboard::Key::Character(c.into());
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: k.clone(),
+            modified_key: k,
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: m,
+            text: None,
+            repeat: false,
+        })
+    }
+
+    /// A6.4 (m27-fix2): Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z become an undo request only when no widget
+    /// took the key. A focused terminal captures them (see `term.rs`), so they never become one.
+    #[test]
+    fn a6_4_a_captured_ctrl_z_is_never_an_undo_request_and_a_free_one_is() {
+        let win = iced::window::Id::unique();
+        for (c, m) in [
+            ("z", Modifiers::CTRL),
+            ("y", Modifiers::CTRL),
+            ("Z", Modifiers::CTRL | Modifiers::SHIFT),
+        ] {
+            let taken = window_event(ctrl(c, m), Status::Captured, win);
+            assert!(
+                !matches!(taken, Some(Message::Undo(_))),
+                "{c}: a captured key is not ours"
+            );
+            match window_event(ctrl(c, m), Status::Ignored, win) {
+                Some(Message::Undo(crate::undo::UndoMsg::Request { redo, .. })) => {
+                    assert_eq!(redo, c != "z", "{c}");
+                }
+                other => panic!("{c}: a free key asks for undo, got {other:?}"),
+            }
         }
     }
 }

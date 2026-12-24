@@ -2,15 +2,14 @@
 //! tab. Per provider: launch command, skip-permission flag, default model, extra arguments,
 //! login check with "Test login", brief-delivery check with "Test brief", capability record.
 
-use iced::widget::{
-    button, column, container, pick_list, row, scrollable, text_editor, text_input,
-};
+use iced::widget::{button, column, container, pick_list, row, scrollable, text_editor};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 use crate::app::{App, Message, ProvEnvKind, ProvField};
 use crate::model::*;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 /// Variables removed from the child's environment so the CLI uses the subscription login.
 pub const STRIPPED_ENV: [&str; 5] = [
@@ -266,13 +265,19 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
     let is_custom = prov == Provider::Custom;
 
     let text = |ph: &'static str, v: &str, f: ProvField, mono_font: bool, on: bool| {
-        let mut i = text_input(ph, v)
-            .size(TS_MD)
-            .padding(Padding::from([6.0, SP_3]))
-            .style(move |_, s| input_style(&t, s, false));
-        if on {
-            i = i.on_input(move |s| Message::ProvEdit(f, s));
+        let mut i = if on {
+            undo_input(
+                UndoKey::new("providers.field", format!("{prov:?}/{f:?}")),
+                ph,
+                v,
+                move |s| Message::ProvEdit(f, s),
+            )
+        } else {
+            plain_input("read-only field", ph, v)
         }
+        .size(TS_MD)
+        .padding(Padding::from([6.0, SP_3]))
+        .style(move |_, s| input_style(&t, s, false));
         if mono_font {
             i = i.font(MONO);
         }
@@ -284,7 +289,8 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
                       err: Option<&'a str>|
      -> Element<'a, Message> {
         let invalid = err.is_some();
-        let ed = text_editor(content)
+        // The env editor can hold tokens: no undo history (plan-m27 4.2, Q7).
+        let ed = plain_editor("provider environment can hold secrets", content)
             .placeholder(ph)
             .on_action(move |a| Message::ProvEnvEdit(kind, a))
             .font(MONO)

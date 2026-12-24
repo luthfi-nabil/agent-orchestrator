@@ -126,7 +126,7 @@ impl App {
             }
             Message::PrefixEdit(s) => {
                 if let Some(Modal::Prefix(p)) = &mut self.modal {
-                    *p = s.to_uppercase().chars().take(6).collect();
+                    *p = screens::board::normalize_prefix(s);
                 }
             }
             Message::PrefixSave => {

@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Board drag and drop · Agent Monitor (M27 mockup)</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles-m25.css">
+<link rel="stylesheet" href="styles-m27.css">
+<style>
+  .board-wrap { display: flex; gap: 0; min-height: 0; align-items: flex-start; }
+  .board-wrap .dnd-board { flex: 1 1 auto; min-width: 0; }
+  .bdetail { flex: 0 0 300px; border-left: 1px solid var(--border); padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); align-self: stretch; background: var(--bg-surface); }
+  .bdetail .select { width: 100%; }
+  .kanban { overflow-x: auto; }
+  .kcol { min-width: 210px; }
+  @media (max-width: 1100px) { .board-wrap { flex-direction: column; } .bdetail { flex: none; width: 100%; border-left: 0; border-top: 1px solid var(--border); } }
+</style>
+</head>
+<body>
+<script src="common-m27.js"></script>
+<script>
+(function () {
+  const { esc, $, $$ } = M27;
+  const STATES = ['Board · columns', 'Card hover', 'Armed (pressed, not moved yet)', 'Dragging · target column highlighted', 'Drop refused · moved elsewhere',
+    'Edge auto-scroll while dragging', 'By PRD view (no drag)', 'Moved folder window'];
+  const COLS = [['todo', 'Todo', 'var(--state-idle)'], ['doing', 'Doing', 'var(--accent)'], ['blocked', 'Blocked', 'var(--warn)'], ['done', 'Done', 'var(--ok)']];
+  const seed = () => [
+    ['AMN-180', 'todo', 'Passkey setup screen', 'fe-a', 'PRD-12', 1], ['AMN-181', 'todo', 'Recovery code export', 'be-1', 'PRD-11', 2], ['AMN-182', 'todo', 'Session list paging', null, 'PRD-10', 3],
+    ['AMN-183', 'todo', 'Audit log retention setting', 'be-1', null, 2], ['AMN-184', 'todo', 'Rate limit sign-in attempts', null, 'PRD-12', 1], ['AMN-185', 'todo', 'Copy for passkey prompt', 'docs', 'PRD-12', 3],
+    ['AMN-186', 'todo', 'Shared device warning', null, 'PRD-12', 2], ['AMN-187', 'todo', 'Metrics for sign-in failures', 'be-1', 'PRD-12', 2],
+    ['AMN-174', 'doing', 'M27 Design: mockups', 'm27-design', null, 1], ['AMN-170', 'doing', 'SMS fallback for one release', 'be-2', 'PRD-12', 2],
+    ['AMN-168', 'blocked', 'Pick passkey library', 'lead', 'PRD-12', 1],
+    ['AMN-160', 'done', 'Session history API', 'be-1', 'PRD-10', 2], ['AMN-161', 'done', 'Session list UI', 'fe-a', 'PRD-10', 2], ['AMN-162', 'done', 'Recovery code format', 'be-2', 'PRD-11', 3],
+  ].map(c => ({ id: c[0], st: c[1], title: c[2], who: c[3], prd: c[4], p: c[5] }));
+  let cards = seed(), sel = null, view = 'cols', notice = '', drag = null, tick = null, frozen = false;
+  const ORDER = COLS.map(c => c[0]);
+
+  function cardHtml(c, extra = '') {
+    const i = ORDER.indexOf(c.st);
+    return `<div class="kcard m27${sel === c.id ? ' selected' : ''}${extra}" data-card="${c.id}" tabindex="0" role="button" aria-pressed="${sel === c.id}" aria-roledescription="draggable card" aria-label="${c.id} ${esc(c.title)}, ${c.st}. Drag to another column, or use the arrow buttons.">
+      <div class="row" style="gap:4px"><span class="mono xs muted">${c.id}</span>${c.prd ? `<span class="prd-key sm">${c.prd}</span>` : ''}<span class="grow"></span><b class="xs" style="color:${c.p === 1 ? 'var(--danger)' : c.p === 2 ? 'var(--warn)' : 'var(--text-faint)'}">P${c.p}</b></div>
+      <div class="small"${c.st === 'done' ? ' style="color:var(--text-muted)"' : ''}>${esc(c.title)}</div>
+      <div class="row xs muted">${c.who ? `<span>● ${c.who}</span>` : '<span class="faint">unassigned</span>'}</div>
+      <div class="mv">${i > 0 ? `<button class="btn sm ghost" data-mv="${c.id}:${ORDER[i - 1]}" aria-label="Move ${c.id} to ${COLS[i - 1][1]}">←</button>` : ''}${i < 3 ? `<button class="btn sm ghost" data-mv="${c.id}:${ORDER[i + 1]}" aria-label="Move ${c.id} to ${COLS[i + 1][1]}">→</button>` : ''}</div></div>`;
+  }
+  function colsHtml() {
+    return `<div class="kanban" id="kanban">${COLS.map(([k, name, dot]) => {
+      const list = cards.filter(c => c.st === k);
+      return `<section class="kcol" data-col="${k}" aria-label="${name} column"><div class="kcol-head"><span class="sdot" style="background:${dot}"></span><b>${name}</b><span class="faint xs">${list.length}</span></div>
+        <div class="drop-hint" aria-hidden="true">Drop to move here</div>
+        <div class="kcol-body" data-body="${k}">${list.map(c => cardHtml(c)).join('')}</div></section>`;
+    }).join('')}</div>`;
+  }
+  function prdHtml() {
+    const groups = {};
+    cards.forEach(c => (groups[c.prd || 'Unlinked'] ??= []).push(c));
+    return `<div class="byprd">${Object.entries(groups).map(([p, l]) => `<section class="grp"><div class="grp-h"><span class="prd-key">${p}</span><span class="xs muted grow">${l.length} cards</span></div><div class="grp-b">${l.map(c => cardHtml(c).replace('kcard m27', 'kcard').replace('aria-roledescription="draggable card"', '')).join('')}</div></section>`).join('')}</div>`;
+  }
+  function detail() {
+    const c = cards.find(x => x.id === sel);
+    if (!c) return '';
+    return `<aside class="bdetail" aria-label="Card details"><div class="row"><span class="mono xs muted">${c.id}</span><span class="grow"></span><button class="btn sm ghost" aria-label="Close details" onclick="bd.sel(null)">✕</button></div>
+      <input class="input" value="${esc(c.title)}" aria-label="Title">
+      <label class="field">Status<select class="select" id="st-pick" onchange="bd.move('${c.id}', this.value, 'list')">${COLS.map(([k, n]) => `<option value="${k}" ${k === c.st ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <label class="field">Assignee<input class="input" value="${c.who || ''}"></label>
+      <div class="xs faint">Done keeps the assignee.</div></aside>`;
+  }
+
+  function draw() {
+    const board = `<div class="board-bar"><h1 style="font-size:var(--ts-xl)">Board</h1><span class="faint mono xs">tasks.json</span>
+      <div class="seg2" role="group" aria-label="View"><button aria-pressed="${view === 'cols'}" onclick="bd.view('cols')">Columns</button><button aria-pressed="${view === 'prd'}" onclick="bd.view('prd')">By PRD</button></div>
+      <span class="grow"></span><input class="input" placeholder="Filter by key or title" aria-label="Filter cards"><select class="select" aria-label="Assignee"><option>All assignees</option></select><button class="btn sm">◫ PRDs</button><button class="btn sm primary">+ New card</button></div>
+      ${view === 'prd' ? '<div class="callout board-notice"><span class="grow small">Drag is off in By PRD (no status columns). Use the Status list or ← →.</span></div>' : ''}
+      <div class="xs faint" style="padding:var(--sp-2) var(--sp-4) 0">Drag a card to another column. Keyboard: Tab to a card, Enter opens it, then use the Status list or ← →.</div>
+      ${notice}
+      <div class="board-wrap"><div class="dnd-board" id="dnd">${view === 'cols' ? colsHtml() : prdHtml()}</div>${detail()}</div>`;
+    $('#content').innerHTML = board;
+    wire();
+  }
+
+  function setNotice(html, kind) { notice = html ? `<div class="callout ${kind} board-notice" role="status"><span class="grow small">${html}</span><button class="btn ghost sm" aria-label="Dismiss" onclick="bd.notice()">✕</button></div>` : ''; }
+  window.bd = {
+    sel(id) { sel = id; draw(); if (id) { const el = $(`[data-card="${id}"]`); el && el.focus(); } },
+    view(v) { view = v; cancel(); draw(); },
+    notice() { setNotice(''); draw(); },
+    move(id, to, via) {
+      const c = cards.find(x => x.id === id); if (!c) return;
+      const from = c.st; if (from === to) return;
+      c.st = to; setNotice(`${id} moved to ${COLS[ORDER.indexOf(to)][1]}${via === 'drag' ? ' (drag)' : ''}.`, 'info'); draw();
+      const el = $(`[data-card="${id}"]`); if (el && via !== 'list') el.focus();
+    },
+    undo(id, from) { const c = cards.find(x => x.id === id); c.st = from; setNotice(''); draw(); }
+  };
+
+  /* ---------- drag (mouse_area on card + board, pin ghost in a stack layer) ---------- */
+  function wire() {
+    const dnd = $('#dnd');
+    $$('[data-mv]').forEach(b => b.addEventListener('click', ev => { ev.stopPropagation(); const [id, to] = b.dataset.mv.split(':'); bd.move(id, to, 'button'); }));
+    $$('.kcard').forEach(el => {
+      el.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); bd.sel(el.dataset.card); } });
+      if (view === 'prd') { el.addEventListener('click', () => bd.sel(el.dataset.card)); return; }
+      el.addEventListener('pointerdown', ev => {
+        if (ev.button !== 0 || ev.target.closest('[data-mv]')) return;
+        ev.preventDefault();
+        if (frozen) { frozen = false; cancel(); }
+        const r = dnd.getBoundingClientRect();
+        drag = { id: el.dataset.card, from: cards.find(c => c.id === el.dataset.card).st, sx: ev.clientX, sy: ev.clientY, x: ev.clientX - r.left, y: ev.clientY - r.top, on: false, over: null };
+        el.classList.add('armed'); dnd.classList.add('armed-b');
+      });
+    });
+    if (view !== 'cols') return;
+    dnd.addEventListener('pointermove', ev => { if (drag && !frozen) moveTo(ev.clientX, ev.clientY); });
+    dnd.addEventListener('pointerup', () => { if (drag && !frozen) release(); });
+    dnd.addEventListener('pointerleave', () => { if (drag && drag.on && !frozen) { cancel(); setNotice('Drag cancelled: the pointer left the board.', 'info'); draw(); } });
+  }
+  function moveTo(cx, cy) {
+    const dnd = $('#dnd'), r = dnd.getBoundingClientRect();
+    drag.x = cx - r.left + dnd.scrollLeft; drag.y = cy - r.top;
+    if (!drag.on && Math.hypot(cx - drag.sx, cy - drag.sy) < 6) return;
+    if (!drag.on) {
+      drag.on = true; dnd.classList.add('dragging');
+      const c = cards.find(x => x.id === drag.id);
+      $(`[data-card="${drag.id}"]`).classList.add('lifted');
+      $(`[data-col="${drag.from}"]`).classList.add('drop-home');
+      dnd.insertAdjacentHTML('beforeend', `<div class="drag-ghost" id="ghost" aria-hidden="true"><span class="gk">${c.id}${c.prd ? ' · ' + c.prd : ''}</span><span>${esc(c.title)}</span></div>`);
+      tick = setInterval(edgeScroll, 50);
+    }
+    const g = $('#ghost'); g.style.left = (drag.x + 12) + 'px'; g.style.top = (drag.y + 8) + 'px';
+    const col = document.elementsFromPoint(cx, cy).map(e => e.closest && e.closest('[data-col]')).find(Boolean);
+    const over = col ? col.dataset.col : null;
+    drag.cx = cx; drag.cy = cy;
+    if (over !== drag.over) {
+      $$('.kcol').forEach(k => k.classList.remove('drop-on'));
+      drag.over = over;
+      if (over && over !== drag.from) $(`[data-col="${over}"]`).classList.add('drop-on');
+    }
+  }
+  function edgeScroll() {
+    if (!drag || !drag.on || !drag.over) return;
+    const body = $(`[data-body="${drag.over}"]`), r = body.getBoundingClientRect(), col = body.parentElement;
+    col.classList.remove('edge-top', 'edge-bot');
+    if (drag.cy > r.bottom - 24 && drag.cy < r.bottom + 4 && body.scrollTop + body.clientHeight < body.scrollHeight) { body.scrollTop += 8; col.classList.add('edge-bot'); }
+    else if (drag.cy < r.top + 24 && drag.cy > r.top - 4 && body.scrollTop > 0) { body.scrollTop -= 8; col.classList.add('edge-top'); }
+  }
+  function release() {
+    const d = drag; cancel();
+    if (!d.on) { bd.sel(d.id); return; }
+    if (d.over && d.over !== d.from) {
+      if (M27.state === 4) { setNotice(`<b>Not moved.</b> ${d.id} moved to Blocked elsewhere. The board was refreshed.`, 'warn'); cards.find(c => c.id === d.id).st = 'blocked'; draw(); return; }
+      bd.move(d.id, d.over, 'drag');
+    } else draw();
+  }
+  function cancel() {
+    if (tick) clearInterval(tick); tick = null;
+    const was = drag; drag = null;
+    $$('.drop-on,.drop-home,.armed,.lifted,.edge-top,.edge-bot').forEach(e => e.classList.remove('drop-on', 'drop-home', 'armed', 'lifted', 'edge-top', 'edge-bot'));
+    const g = $('#ghost'); if (g) g.remove();
+    const dnd = $('#dnd'); if (dnd) dnd.classList.remove('dragging', 'armed-b');
+    return was;
+  }
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape' && drag) { ev.preventDefault(); frozen = false; cancel(); setNotice('Drag cancelled (Esc). Nothing changed.', 'info'); draw(); }
+  });
+  window.addEventListener('blur', () => { if (drag && !frozen) { cancel(); draw(); } });
+  document.addEventListener('pointerup', () => { if (drag && !frozen) { cancel(); draw(); } });
+
+  /* ---------- frozen states for review ---------- */
+  function freezeDrag(id, overCol, pos, edge) {
+    const el = $(`[data-card="${id}"]`), dnd = $('#dnd');
+    const c = cards.find(x => x.id === id);
+    drag = { id, from: c.st, on: true, over: overCol }; frozen = true;
+    el.classList.add('lifted'); dnd.classList.add('dragging');
+    $(`[data-col="${c.st}"]`).classList.add('drop-home');
+    $(`[data-col="${overCol}"]`).classList.add('drop-on');
+    const col = $(`[data-col="${overCol}"]`), cr = col.getBoundingClientRect(), dr = dnd.getBoundingClientRect();
+    const x = cr.left - dr.left + dnd.scrollLeft + 20, y = pos === 'bottom' ? cr.bottom - dr.top - 70 : cr.top - dr.top + 90;
+    dnd.insertAdjacentHTML('beforeend', `<div class="drag-ghost" id="ghost" aria-hidden="true" style="left:${x}px;top:${y}px"><span class="gk">${c.id}${c.prd ? ' · ' + c.prd : ''}</span><span>${esc(c.title)}</span></div>`);
+    if (edge) { col.classList.add('edge-bot'); const b = $(`[data-body="${overCol}"]`); b.scrollTop = 60; }
+  }
+
+  M27.mount({ nav: 'Board', title: 'Board drag and drop', states: STATES,
+    render(i) {
+      frozen = false; if (tick) clearInterval(tick); drag = null; cards = seed(); sel = i === 4 ? null : null; view = i === 6 ? 'prd' : 'cols'; notice = '';
+      if (i === 4) setNotice('<b>Not moved.</b> AMN-180 moved to Blocked elsewhere. The board was refreshed.', 'warn');
+      if (i === 4) cards.find(c => c.id === 'AMN-180').st = 'blocked';
+      if (i === 5) cards.forEach(c => { if (c.id === 'AMN-174') c.st = 'doing'; }), cards.push(...['AMN-190', 'AMN-191', 'AMN-192', 'AMN-193', 'AMN-194', 'AMN-195'].map((id, k) => ({ id, st: 'done', title: 'Older done card ' + (k + 1), who: 'be-1', prd: null, p: 3 })));
+      M27.moved(i === 7);
+      draw();
+      if (i === 1) $('[data-card="AMN-181"]').classList.add('hov');
+      if (i === 2) { $('[data-card="AMN-181"]').classList.add('armed'); }
+      if (i === 3) freezeDrag('AMN-181', 'doing', 'top');
+      if (i === 5) freezeDrag('AMN-184', 'done', 'bottom', true);
+    },
+    after() {}
+  });
+})();
+</script>
+</body>
+</html>

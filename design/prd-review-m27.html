@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRD review · Agent Monitor (M27 mockup)</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles-m25.css">
+<link rel="stylesheet" href="styles-m27.css">
+</head>
+<body>
+<script src="common-m27.js"></script>
+<script>
+(function () {
+  const { esc } = M27;
+  const STATES = ['PRD list · row action', 'Editor · toolbar button', 'Unsaved edits · saved or draft?', 'Review panel · ready', 'Running',
+    'Closed while running (editor strip)', 'Report + history', 'Rewrite diff', 'Refused · a PRD review is running', 'Stale report + changed file', 'Narrow layout'];
+  const PRDS = [
+    { id: 'PRD-12', title: 'Passkey sign-in', st: 'active', owner: 'Mira', ms: 'M8', prog: 60 },
+    { id: 'PRD-11', title: 'Recovery codes', st: 'draft', owner: 'Tariq', ms: 'M7', prog: 20 },
+    { id: 'PRD-10', title: 'Session history', st: 'done', owner: 'Ari', ms: 'M6', prog: 100 },
+  ];
+  const SAVED = '## Problem Statement\nMembers forget passwords and lock themselves out.\n\n## Goals & Success Criteria\n- 40% of sign-ins use a passkey by M9.\n\n## Scope\n### In scope\n- Passkey sign-in on web.\n### Out of scope\n- Mobile apps.';
+  const DRAFT = SAVED.replace('- Passkey sign-in on web.', '- Passkey sign-in on web.\n- Passkey setup after sign-in.');
+  const REWRITE = DRAFT.replace('- 40% of sign-ins use a passkey by M9.', '- 40% of sign-ins use a passkey by M9.\n- Sign-in failures stay under 2%.\n\n## Acceptance criteria\n- A member with a passkey signs in without a password.');
+  const REPORT = `## Gaps
+- No rollback plan if passkey sign-in fails for a browser.
+## Unclear or untestable requirements
+- "Fast sign-in" has no number.
+## Missing acceptance criteria
+- Scope › In scope has no criteria for passkey setup.
+## Conflicts with board/plan
+- AMN-61 (doing) builds SMS fallback, which Scope does not list.
+## Risks
+- Shared devices: a passkey on a family PC.
+## Suggestions
+- Add a measurable failure rate. A \`prd-rewrite\` block is included.`;
+  const HIST = [['23 Dec 14:12', 'Claude Code · opus-5.5', false], ['22 Dec 17:40', 'Codex · gpt-6.3-astra', true], ['20 Dec 09:05', 'Claude Code · sonnet-5.5', true]];
+  let S = {};
+
+  function reset(i) {
+    S = { view: i === 0 ? 'list' : (i === 1 || i === 2 || i === 5) ? 'editor' : 'review', dirty: i === 2 || i === 3 || i === 4 || i === 5, src: (i === 3 || i === 4 || i === 5) ? 'draft' : 'saved',
+      phase: (i === 4 || i === 5) ? 'running' : i === 8 ? 'refused-busy' : null, hist: (i >= 6 && i !== 8) ? 0 : -1, stale: i === 9, narrow: i === 10, timers: [] };
+    if (i === 10) { S.view = 'review'; S.hist = 0; }
+    M27.pickInit('prd', 0, null, { onChange: draw });
+  }
+  window.pr = {
+    openReview(id) {
+      if (S.dirty) return pr.askSource();
+      S.view = 'review'; S.src = 'saved'; draw(); M27.$('#rv-h') && M27.$('#rv-h').focus();
+    },
+    askSource() {
+      M27.openDialog({ title: 'Review which version?',
+        body: `<p class="small muted" style="margin:0">PRD-12 has unsaved edits.</p>
+          <div class="choice-list" role="radiogroup" aria-label="Version to review">
+            <label><input type="radio" name="src" value="draft" checked> <span><b>Review my current draft</b><small>Sends the editor text, unsaved edits included.</small></span></label>
+            <label><input type="radio" name="src" value="saved"> <span><b>Review saved version</b><small>Sends PRD-12.md as it is on disk.</small></span></label>
+          </div>`,
+        foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" data-autofocus onclick="pr.chooseSource()">Continue</button>` });
+    },
+    chooseSource() { S.src = M27.$('input[name=src]:checked').value; M27.closeDialog(true); S.view = 'review'; draw(); },
+    src(v) { S.src = v; draw(); },
+    run() { const c = M27.pickCheck('prd'); if (!c.ok) return; S.timers.forEach(clearTimeout); S.phase = 'starting'; draw();
+      S.timers.push(setTimeout(() => { S.phase = 'running'; draw(); }, 1500));
+      S.timers.push(setTimeout(() => { S.phase = 'completed'; HIST.unshift(['just now', M27.pickName('prd'), false]); if (HIST.length > 10) HIST.pop(); S.hist = 0; draw(); }, 4500)); },
+    cancel() { S.timers.forEach(clearTimeout); S.phase = 'cancelled'; draw(); },
+    close() { S.view = 'editor'; draw(); },
+    hist(i) { S.hist = i; draw(); },
+    rewrite() {
+      M27.openDialog({ title: 'Suggested rewrite · PRD-12', wide: true,
+        body: `<p class="small muted" style="margin:0">Left: the editor text now. Right: the reviewer's proposal. Loading it makes an unsaved draft. PRD-12.md changes only when you Save.</p>${M27.diff(S.dirty ? DRAFT : SAVED, REWRITE, 'Editor text', 'Suggested rewrite')}`,
+        foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" data-autofocus onclick="pr.load()">Load into editor as draft</button>` });
+    },
+    load() { M27.closeDialog(true); S.dirty = true; S.view = 'editor'; draw(); M27.toast('Loaded as an unsaved draft. Save writes PRD-12.md. Ctrl+Z undoes the load.', 'info'); }
+  };
+
+  function listView() {
+    return `<div class="page-head"><h1>PRDs</h1><span class="grow"></span><button class="btn sm">Manage templates</button><a class="btn sm" href="prd-generate-m27.html">✦ AI Assisted PRD Generation</a><button class="btn sm primary">+ New PRD</button></div>
+      <div class="page-body"><input class="input" placeholder="Search PRD-N, title, owner, milestone…" aria-label="Search PRDs" style="max-width:420px">
+      <div class="m27-stack">${PRDS.map(p => `<div class="prd-row"><div class="prd-row-main"><div class="prd-row-title"><span class="prd-key ${p.st}">${p.id}</span><span class="ttl">${p.title}</span><span class="prd-status ${p.st}">${p.st[0].toUpperCase() + p.st.slice(1)}</span></div>
+        <div class="prd-row-meta xs muted">Owner: ${p.owner} · Milestone: ${p.ms} · Updated 14:02</div></div>
+        <div class="prd-row-acts"><button class="btn sm">Edit</button><button class="btn sm">Cards</button><button class="btn sm" onclick="pr.openReview('${p.id}')" ${p.st === 'done' ? '' : ''}>Review with AI</button><button class="btn sm ghost" aria-label="More actions for ${p.id}">⋯</button></div></div>`).join('')}</div></div>`;
+  }
+
+  function editorView() {
+    const busy = ['starting', 'running', 'waiting'].includes(S.phase);
+    return `<div class="page-head"><span class="prd-key active">PRD-12</span><h1>Passkey sign-in</h1><span class="prd-status active">Active</span><span class="grow"></span></div>
+      <div class="tool-row"><button class="btn sm">Reload</button><button class="btn sm">Duplicate</button><button class="btn sm">Save as template</button><span class="sep"></span>
+        <button class="btn sm" id="tb-review" onclick="pr.openReview()">✦ Review with AI</button>
+        ${busy ? M27.jobStrip(S.phase, { compact: true, what: 'PRD review', elapsed: 96, onCancel: 'pr.cancel()' }) + '<button class="btn sm" onclick="pr.openReview()">Show</button>' : ''}
+        <span class="grow"></span><span class="small" style="color:${S.dirty ? 'var(--warn)' : 'var(--text-muted)'}">${S.dirty ? '● Unsaved edits' : 'Saved'}</span><button class="btn sm primary" ${S.dirty ? '' : 'disabled'}>Save</button></div>
+      <div class="page-body"><div class="fake-editor"><div class="fe-head"><b>Sections</b><span class="faint xs">5 sections · 2 subsections</span></div>
+      <div class="fe-body"><div class="fe-nav"><div>Problem Statement</div><div>Goals &amp; Success Criteria</div><div class="on">Scope</div><div class="sub">In scope</div><div class="sub">Out of scope</div></div>
+      <div class="fe-main"><label class="field">Section heading<input class="input" value="Scope"></label><label class="field">Description<textarea class="textarea">${S.dirty ? 'Passkey sign-in on web.\nPasskey setup after sign-in.' : 'Passkey sign-in on web.'}</textarea></label></div></div></div></div>`;
+  }
+
+  function reviewView() {
+    const busy = ['starting', 'running', 'waiting'].includes(S.phase);
+    const c = M27.pickCheck('prd');
+    const h = S.hist >= 0 ? HIST[S.hist] : null;
+    const stale = S.stale || (h && h[2]);
+    const histHtml = `<div class="hist" role="listbox" aria-label="Review history">${HIST.map((x, i) => `<button role="option" aria-selected="${i === S.hist}" class="${i === S.hist ? 'on' : ''}" onclick="pr.hist(${i})"><span class="t">${esc(x[0])}</span><span class="grow">${esc(x[1])}</span>${x[2] || (S.stale && i === 0) ? '<span class="tag stale">stale</span>' : ''}</button>`).join('')}</div>
+      <div class="xs faint">Newest 10 kept in <span class="mono">prds/reviews/</span>. Reports may quote PRD text; they stay inside .agentmonitor.</div>`;
+    const report = h ? `${S.stale ? '<div class="ai-row warn"><span class="ic">!</span><span class="grow"><b><span class="mono">PRD-12.md</span> changed while the review ran</b> (by the AI agent or someone else). Nothing was restored. Check the file.</span></div>' : ''}
+      <div class="report${stale ? ' stale' : ''}"><div class="report-head"><b>Report</b><span class="muted">${S.src === 'draft' ? 'draft' : 'saved'} · ${esc(h[1])} · ${esc(h[0])}</span>${stale ? '<span class="tag stale">stale</span>' : '<span class="tag ok">current</span>'}<span class="grow"></span>
+      <button class="btn sm" ${stale ? 'disabled' : ''} onclick="pr.rewrite()">Open rewrite…</button></div>
+      ${stale ? '<div class="ai-row warn" style="margin:var(--sp-2) var(--sp-3) 0"><span class="ic">!</span><span class="grow">The PRD changed after this review. Open rewrite is off. Review again.</span></div>' : ''}
+      <div class="report-body">${M27.md(REPORT)}</div></div>`
+      : '<div class="callout"><span class="grow">No review yet for PRD-12.</span></div>';
+    return `<div class="page-head"><span class="prd-key active">PRD-12</span><h1>Passkey sign-in</h1>${S.dirty ? '<span class="small" style="color:var(--warn)">● Unsaved edits</span>' : ''}</div>
+    <div class="page-body"><section class="panel" aria-labelledby="rv-h">
+      <div class="panel-head"><h2 id="rv-h" tabindex="-1">Review with AI</h2><span class="grow"></span><button class="btn sm" onclick="pr.close()" aria-label="Close the review and return to the editor">✕ Close</button></div>
+      <div class="panel-body"><div class="m27-split">
+        <div class="m27-stack">
+          <div class="m27-cap">1 · Version</div>
+          <div class="seg2" role="group" aria-label="Version to review"><button aria-pressed="${S.src === 'saved'}" onclick="pr.src('saved')" ${busy ? 'disabled' : ''}>Saved version</button><button aria-pressed="${S.src === 'draft'}" onclick="pr.src('draft')" ${busy || !S.dirty ? 'disabled' : ''}>My current draft</button></div>
+          <pre class="m27-pre" tabindex="0" aria-label="Input preview">${esc(S.src === 'draft' ? DRAFT : SAVED)}</pre>
+          <div class="xs faint">Context copies: board.md, the cards with prd: PRD-12, and the M8 plan section.</div>
+          <div class="m27-cap">2 · Who reviews</div>
+          ${M27.aiPicker('prd')}
+          <div class="row" style="flex-wrap:wrap"><button class="btn primary" ${c.ok && !busy && S.phase !== 'refused-busy' ? '' : 'disabled'} onclick="pr.run()">Review</button><span class="small ${c.ok ? 'faint' : ''}" style="${c.ok ? '' : 'color:var(--warn)'}">${c.ok ? 'Starts a temp. It reports only.' : esc(c.why)}</span></div>
+          ${S.phase ? M27.jobStrip(S.phase, { what: 'PRD review', model: M27.pickName('prd'), elapsed: 96, onCancel: 'pr.cancel()', onAgain: 'pr.run()' }) : ''}
+        </div>
+        <div class="m27-stack"><div class="m27-cap">History</div>${histHtml}<div class="m27-cap">Report</div>${report}</div>
+      </div></div></section></div>`;
+  }
+
+  function draw() {
+    const html = { list: listView, editor: editorView, review: reviewView }[S.view]();
+    M27.$('#content').innerHTML = S.narrow ? `<div class="m27-depart"><b>Narrow layout:</b> drawn at 640 px. History and report move under the picker.</div><div style="max-width:640px" class="narrow-sim">${html}</div>` : html;
+  }
+
+  M27.mount({ nav: 'PRDs', title: 'PRD review', states: STATES,
+    render(i) { if (S.timers) S.timers.forEach(clearTimeout); reset(i); draw(); if (i === 2) pr.askSource(); if (i === 7) pr.rewrite(); } });
+})();
+</script>
+<style>.narrow-sim .m27-split{grid-template-columns:minmax(0,1fr)}.narrow-sim .page-body{padding:var(--sp-3)}</style>
+</body>
+</html>

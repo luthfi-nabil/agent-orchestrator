@@ -5,13 +5,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use iced::widget::{button, column, container, pick_list, row, scrollable, text_input};
+use iced::widget::{button, column, container, pick_list, row, scrollable};
 use iced::{border, Alignment, Border, Color, Element, Length, Padding};
 
 use crate::app::{App, Message};
 use crate::model::*;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 /// Most rows drawn at once (the rest are counted in the footer).
 pub const MAX_SHOWN: usize = 400;
@@ -417,12 +418,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
     agents.extend(agents_in(&fl.rows, &live).into_iter().map(AgentOpt));
     let agent_sel = Some(AgentOpt(ui.agent.clone()));
     let tools = row![
-        text_input("Search text, agent, card, id…", &ui.query)
-            .on_input(Message::LogQuery)
-            .size(TS_SM)
-            .padding(Padding::from([4.0, SP_2]))
-            .width(Length::Fixed(240.0))
-            .style(move |_, s| input_style(&t, s, false)),
+        undo_input(
+            UndoKey::new("eventlog.query", app.undo_scope("")),
+            "Search text, agent, card, id…",
+            &ui.query,
+            Message::LogQuery
+        )
+        .size(TS_SM)
+        .padding(Padding::from([4.0, SP_2]))
+        .width(Length::Fixed(240.0))
+        .style(move |_, s| input_style(&t, s, false)),
         pick_list(agents, agent_sel, |a| Message::LogAgent(a.0))
             .text_size(TS_SM)
             .padding(Padding::from([3.0, SP_2]))

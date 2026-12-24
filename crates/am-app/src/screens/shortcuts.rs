@@ -1,6 +1,6 @@
 //! The `F1` shortcut sheet and the `Ctrl+K` jump box (M9-F04; mockup `design/shortcuts.html`).
 
-use iced::widget::{button, column, container, row, text_input};
+use iced::widget::{button, column, container, row};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message};
@@ -8,6 +8,7 @@ use crate::screens::tabs::{dialog_frame, scrollable_dialog_frame};
 use crate::shortcuts::{jump_matches, SHEET};
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 /// Id of the jump box, so it takes the focus when it opens.
 pub const JUMP_ID: &str = "jump-box";
@@ -63,9 +64,7 @@ pub fn jump<'a>(app: &'a App, q: &'a str) -> Element<'a, Message> {
         .unwrap_or_default();
     let found: Vec<(String, String)> = jump_matches(&names, q).into_iter().cloned().collect();
     let first = found.first().map(|f| f.0.clone());
-    let input = text_input("Agent name", q)
-        .id(JUMP_ID)
-        .on_input(Message::JumpQuery)
+    let input = undo_input(UndoKey::raw(JUMP_ID), "Agent name", q, Message::JumpQuery)
         .on_submit_maybe(first.map(Message::JumpGo))
         .size(TS_MD)
         .padding(Padding::from([6.0, SP_3]))

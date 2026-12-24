@@ -423,7 +423,13 @@ fn transcribing_again_uses_the_chosen_model_and_the_step_can_be_stopped() {
         "{:?}",
         m.error
     );
-    assert!(log_text(&a).contains("meeting-failed"));
+    // `meeting.json` is saved a moment before the engine writes its log lines: wait for the line
+    {
+        let a = a.clone();
+        w.until("the meeting-failed log line", move |_| {
+            log_text(&a).contains("meeting-failed")
+        });
+    }
     // and it can be run again
     w.delay.store(0, Ordering::Relaxed);
     w.e.send(

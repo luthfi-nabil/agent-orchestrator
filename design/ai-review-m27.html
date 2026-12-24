@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI job parts · Agent Monitor (M27 mockup)</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles-m25.css">
+<link rel="stylesheet" href="styles-m27.css">
+</head>
+<body>
+<script src="common-m27.js"></script>
+<script>
+(function () {
+  const { esc } = M27;
+  const STATES = [
+    'Ready · Claude Code (default model)', 'Limit at 90% or more (Codex 5h 92%)', 'Stale usage reading (Antigravity)', 'Limits n/a (OpenCode)',
+    'Logged out (Gemini CLI)', 'Remembered choice no longer valid', 'Starting…', 'Running', 'Waiting for a temp slot',
+    'Refused · temps switched off', 'Refused · usage limit', 'Refused · one already running', 'Failed · not logged in',
+    'Failed · agent stopped', 'Failed · invalid report', 'Timed out', 'Cancelled', 'Interrupted (after restart)',
+    'Done · report', 'Done · changed files + stale report', 'Rewrite diff (dialog)'
+  ];
+  const PH = [null, null, null, null, null, null, 'starting', 'running', 'waiting', 'refused-off', 'refused-limit', 'refused-busy',
+    'failed-login', 'failed-crash', 'failed-invalid', 'timeout', 'cancelled', 'interrupted', 'completed', 'completed', 'completed'];
+  const REPORT = `## Issues
+- Validation has no failure step. Say what to do when tests fail.
+## Conflicting rules
+- \`CLAUDE.md\` allows a commit after validation. \`savedconfig.md\` says wait for the user.
+## Provider reach
+- Gemini has no workflow file, so it gets none of these rules.
+## Suggestions
+- Record failed tests on the card before handoff.
+- One \`workflow-rewrite\` block is included.`;
+  const BEFORE = '# Team workflow\n\n## Validation\nRun unit tests before handoff.\n\n## Delivery\nWait for user approval.';
+  const AFTER = '# Team workflow\n\n## Validation\nRun the workspace tests before handoff.\nRecord failed tests on the card.\n\n## Delivery\nWait for user approval.';
+  let phase = null, timers = [];
+
+  function stop() { timers.forEach(clearTimeout); timers = []; }
+  function start() {
+    stop();
+    const c = M27.pickCheck('demo'); if (!c.ok) return;
+    phase = 'starting'; draw();
+    timers.push(setTimeout(() => { phase = 'running'; draw(); }, 1800));
+    timers.push(setTimeout(() => { phase = 'completed'; draw(); M27.toast('Report ready. Saved locally under .agentmonitor.', 'info'); }, 5200));
+  }
+  window.demoCancel = () => { stop(); phase = 'cancelled'; draw(); };
+  window.demoStart = start;
+  window.demoRewrite = () => M27.openDialog({
+    title: 'Suggested rewrite', wide: true,
+    body: `<p class="small muted">Left: your editor text. Right: the AI suggestion. Loading it makes an unsaved draft. Nothing is written to disk until you Save.</p>${M27.diff(BEFORE, AFTER, 'Editor (savedconfig.md)', 'Suggested rewrite')}`,
+    foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" data-autofocus onclick="M27.closeDialog(true);M27.toast('Loaded into the editor as an unsaved draft. Ctrl+Z undoes it.','info')">Load into editor as draft</button>`
+  });
+
+  function panel(i) {
+    const c = M27.pickCheck('demo');
+    const busy = ['starting', 'running', 'waiting'].includes(phase);
+    const reportOn = phase === 'completed';
+    const stale = i === 19;
+    let html = `<div class="panel"><div class="panel-head"><h2>Review with AI</h2><span class="tag accent">shared part</span>
+      <button class="btn sm m27-close" onclick="M27.toast('Close returns to the editor. A running job keeps going.')">Close</button></div>
+      <div class="panel-body m27-stack">
+      <p class="small muted">The review runs in a new temp on the provider and model you pick. It may read the input below and writes only its report.</p>
+      ${M27.aiPicker('demo', { title: 'Reviewer' })}
+      <div class="row" style="flex-wrap:wrap">
+        <button class="btn primary" ${c.ok && !busy ? '' : 'disabled'} onclick="demoStart()" aria-describedby="why-off">Review</button>
+        ${!c.ok ? `<span class="small" id="why-off" style="color:var(--warn)">${esc(c.why)}</span>` : busy ? '<span class="small muted" id="why-off">A review is running.</span>' : '<span class="small faint" id="why-off">Runs as a temp. Counts toward the temp cap.</span>'}
+      </div>
+      ${phase ? M27.jobStrip(phase, { model: M27.pickName('demo'), elapsed: phase === 'running' ? 74 : phase === 'completed' ? 161 : phase === 'waiting' ? 22 : 6, onCancel: 'demoCancel()', onAgain: 'demoStart()' }) : ''}`;
+    if (stale) html += `<div class="ai-row warn"><span class="ic">!</span><span class="grow"><b><code class="mono">AGENTS.md</code> changed while the review ran</b> (by the AI agent or someone else). Nothing was restored. Check the file.</span></div>`;
+    if (reportOn) html += `<div class="report${stale ? ' stale' : ''}"><div class="report-head"><b>Report</b><span class="muted">savedconfig.md · ${esc(M27.pickName('demo'))} · 14:12</span>
+        ${stale ? '<span class="tag stale">stale</span>' : '<span class="tag ok">current</span>'}<span class="grow"></span>
+        <button class="btn sm" ${stale ? 'disabled' : ''} onclick="demoRewrite()">Apply rewrite…</button></div>
+        ${stale ? '<div class="ai-row warn" style="margin:var(--sp-2) var(--sp-3) 0"><span class="ic">!</span><span class="grow">The reviewed file changed after the review. Apply rewrite is off. Run the review again.</span></div>' : ''}
+        <div class="report-body">${M27.md(REPORT)}</div></div>`;
+    return html + '</div></div>';
+  }
+
+  function catalog() {
+    const keys = ['starting', 'running', 'waiting', 'refused-off', 'refused-limit', 'refused-busy', 'failed-login', 'failed-crash', 'failed-invalid', 'timeout', 'cancelled', 'interrupted', 'completed'];
+    return `<div class="panel"><div class="panel-head"><h2>Job strip · every state</h2></div><div class="panel-body strip-catalog">
+      ${keys.map(k => `<div><div class="lbl">${k}</div>${M27.jobStrip(k, { elapsed: k === 'running' ? 134 : k === 'completed' ? 161 : 12 })}</div>`).join('')}
+      <div><div class="lbl">generation (two steps)</div>${M27.jobStrip('running', { what: 'AI PRD', step: 'reviewing', steps: [['writing', 'ok'], ['reviewing', 'on']], temp: 'ai-prd-review-91c', elapsed: 312 })}</div>
+      <div><div class="lbl">toolbar (compact, after Close)</div>${M27.jobStrip('running', { compact: true, what: 'AI review', elapsed: 134 })}</div>
+    </div></div>`;
+  }
+
+  function draw() {
+    M27.$('#content').innerHTML = `
+      <div class="page-head"><h1>AI job parts</h1><span class="faint xs mono">screens/ai_pick.rs · screens/ai_job.rs</span></div>
+      <div class="page-body">
+        <p class="small muted" style="margin:0">One picker and one job strip, used by Workflow review, PRD review and AI PRD generation. Change the provider: the model list reloads with that provider's default.</p>
+        <div class="m27-split">${panel(M27.state)}${catalog()}</div>
+      </div>`;
+  }
+
+  M27.mount({
+    nav: 'Workflow', title: 'AI job parts', states: STATES,
+    render(i) {
+      stop();
+      const setup = [[0], [1], [2], [4], [3], [1, 'gpt-5.9']][i] || [0];
+      M27.pickInit('demo', setup[0], null, { unavail: setup[1] || null, onChange: () => draw() });
+      phase = PH[i];
+      if (i === 10) M27.pickInit('demo', 0, null, { onChange: () => draw() });
+      draw();
+      if (i === 20) demoRewrite();
+    }
+  });
+})();
+</script>
+</body>
+</html>

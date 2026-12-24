@@ -44,6 +44,15 @@ pub struct EngineConfig {
     pub assist_no_answer: Duration,
     /// The meeting assistant is torn down after the stop when its turn ends, or after this long.
     pub assist_stop_wait: Duration,
+    /// M27: an AI review (workflow, PRD, generation reviewer) is torn down after this long.
+    pub ai_review_timeout: Duration,
+    /// M27: the PRD writer of a generation is torn down after this long.
+    pub ai_write_timeout: Duration,
+    /// M27: a job's temp whose process ended without a `done` is torn down after this long.
+    pub ai_job_exit_grace: Duration,
+    /// M27: a `custom` agent's item that waited through a restart is typed after its terminal
+    /// stayed blank this long (a CLI that prints nothing until it is typed to).
+    pub blank_release: Duration,
     /// The meeting assistant: an update whose delivery failed (no proof in 2 x `submit_timeout`) may
     /// still be taken by the CLI late. Only after this long with no turn and no answer is it typed
     /// one more time (`assist_redeliver.rs`).
@@ -146,6 +155,10 @@ impl Default for EngineConfig {
             brief_timeout: crate::brief::PROOF_TIMEOUT,
             assist_no_answer: Duration::from_secs(am_core::assist::NO_ANSWER_SECS as u64),
             assist_stop_wait: Duration::from_secs(30),
+            ai_review_timeout: Duration::from_secs(15 * 60),
+            ai_write_timeout: Duration::from_secs(20 * 60),
+            ai_job_exit_grace: Duration::from_secs(10),
+            blank_release: Duration::from_secs(60),
             assist_redeliver_wait: Duration::from_secs(30),
             login_cache_ttl: crate::provider_login::CACHE_TTL,
             screen_quiet: Duration::from_millis(1500),
@@ -501,6 +514,13 @@ pub enum EngineCommand {
         card: String,
         to: Status,
     },
+    /// M27: a drag and drop. Moves only when the card still has status `from` (else refused and
+    /// nothing changes).
+    BoardDrop {
+        card: String,
+        from: Status,
+        to: Status,
+    },
     BoardEdit {
         card: String,
         patch: CardPatch,
@@ -666,18 +686,37 @@ pub enum EngineCommand {
         revision: WorkflowRevision,
     },
     WorkflowResolve(Box<WorkflowResolveRequest>),
-    WorkflowReviewStart {
-        request: String,
-        target: WorkflowReviewTarget,
-        expected_hashes: Vec<WorkflowRevision>,
-        draft: Option<WorkflowReviewDraft>,
-        provider: String,
-        model: String,
-    },
-    WorkflowReviewCancel {
-        run_id: String,
-    },
+    /// Answer with `WorkflowEvent::Review`: the last saved workflow report (restored after a restart).
     WorkflowReviewLast,
+    /// M27: start an AI job (workflow review, PRD review, PRD generation) in a new temp.
+    AiJobStart(Box<AiJobRequest>),
+    AiJobCancel {
+        job: String,
+    },
+    /// Answer with `EngineEvent::AiJobList`: running jobs, and the interrupted ones after a restart.
+    AiJobList,
+    /// Answer with `PrdAiEvent::ReviewHistory` (newest 10 reports of this PRD).
+    PrdReviewHistory {
+        id: String,
+    },
+    /// Answer with `PrdAiEvent::ReviewText`.
+    PrdReviewOpen {
+        id: String,
+        name: String,
+    },
+    /// Answer with `PrdAiEvent::Drafts`.
+    PrdDraftList,
+    /// Turn a draft into the next PRD (answer: `PrdAiEvent::DraftAccepted` or `Refused`).
+    PrdDraftAccept {
+        draft: String,
+        title: String,
+        owner: String,
+        milestone: String,
+        text: String,
+    },
+    PrdDraftDiscard {
+        draft: String,
+    },
     /// M25: PRD Creator/Editor and per-agent composer PRD preferences.
     PrdTemplateList {
         request_id: u64,
@@ -934,6 +973,12 @@ pub enum EngineEvent {
     Voice(VoiceEvent),
     /// M24a: workflow file status, open, save, conflict, or save error.
     Workflow(WorkflowEvent),
+    /// M27: phase of an AI job (workflow review, PRD review, PRD generation).
+    AiJob(Box<AiJobEvent>),
+    /// M27: answer to `AiJobList`.
+    AiJobList(Vec<AiJobEvent>),
+    /// M27: PRD review history, report text, AI drafts, accepted or discarded drafts.
+    PrdAi(Box<PrdAiEvent>),
     /// M25: PRD list, open, save, conflict, delete, or error events.
     Prd(PrdEvent),
     /// M23c: agent sleep, wake, confirmation, or refusal events.
@@ -1581,11 +1626,13 @@ impl AskView {
     }
 }
 
+mod ai_job;
 mod assist;
 mod board_guard;
 mod media;
 mod prd;
 mod workflow;
+pub use ai_job::*;
 pub use assist::*;
 pub use board_guard::*;
 pub use media::*;

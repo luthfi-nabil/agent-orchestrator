@@ -463,6 +463,146 @@ pub fn modal_height(win_h: f32, cap: f32) -> f32 {
     avail.min(cap).max(MODAL_MIN_H.min(cap))
 }
 
+// ---- text boxes with undo/redo (M27 F7) ----
+
+/// The type of an editor made by [`undo_editor`].
+pub type UndoEditor<'a> =
+    iced::widget::TextEditor<'a, iced::advanced::text::highlighter::PlainText, Message>;
+
+/// A text input whose edits are recorded for Ctrl+Z / Ctrl+Y. Use it for every text input; chain
+/// `.size()`, `.style()` and the rest as with a plain one. `on_input` is the screen's own message
+/// constructor; the recorded step replays it, so no getter or setter is needed.
+pub fn undo_input<'a>(
+    key: crate::undo::UndoKey,
+    placeholder: &str,
+    value: &str,
+    on_input: impl Fn(String) -> Message + Send + Sync + 'static,
+) -> iced::widget::TextInput<'a, Message> {
+    undo_input_with(key, placeholder, value, |s| s, on_input)
+}
+
+/// Like [`undo_input`] for a box whose handler changes what was typed (the ticket prefix turns it
+/// into upper case). `normalize` is that same change: the step records the text the box ends up
+/// with, so the next keystroke continues the same history instead of restarting it.
+pub fn undo_input_with<'a>(
+    key: crate::undo::UndoKey,
+    placeholder: &str,
+    value: &str,
+    normalize: fn(String) -> String,
+    on_input: impl Fn(String) -> Message + Send + Sync + 'static,
+) -> iced::widget::TextInput<'a, Message> {
+    let id = key.id();
+    let f = crate::undo::InputFn(std::sync::Arc::new(on_input));
+    let id_in = id.clone();
+    crate::undo::shown_input(&id, value);
+    // The step needs the text before the edit; the box owns its own copy, so keep one too.
+    let before = value.to_owned();
+    iced::widget::text_input(placeholder, value)
+        .id(iced::widget::Id::from(id))
+        .on_input(move |after| {
+            Message::Undo(crate::undo::UndoMsg::Input {
+                id: id_in.clone(),
+                before: before.clone(),
+                after: normalize(after),
+                f: f.clone(),
+            })
+        })
+}
+
+/// A text input with no undo history, for a field that can hold a secret. `reason` says why, and
+/// Ctrl+Z does nothing in it.
+pub fn plain_input<'a>(
+    _reason: &'static str,
+    placeholder: &str,
+    value: &str,
+) -> iced::widget::TextInput<'a, Message> {
+    iced::widget::text_input(placeholder, value)
+}
+
+/// A multi-line editor with no undo history, for a field that can hold a secret. `reason` says why.
+pub fn plain_editor<'a>(
+    _reason: &'static str,
+    content: &'a iced::widget::text_editor::Content,
+) -> UndoEditor<'a> {
+    iced::widget::text_editor(content)
+}
+
+/// The undo / redo binding of a focused editor: Ctrl+Z undoes, Ctrl+Y and Ctrl+Shift+Z redo.
+/// A custom `key_binding` calls this first and handles the other keys itself.
+pub fn undo_key_binding(
+    key: &crate::undo::UndoKey,
+    content: &iced::widget::text_editor::Content,
+    kp: &iced::widget::text_editor::KeyPress,
+) -> Option<iced::widget::text_editor::Binding<Message>> {
+    use iced::keyboard::Key;
+    if !matches!(kp.status, iced::widget::text_editor::Status::Focused { .. })
+        || !kp.modifiers.command()
+    {
+        return None;
+    }
+    let redo = match (kp.key.as_ref(), kp.modifiers.shift()) {
+        (Key::Character(c), false) if c.eq_ignore_ascii_case("z") => false,
+        (Key::Character(c), false) if c.eq_ignore_ascii_case("y") => true,
+        (Key::Character(c), true) if c.eq_ignore_ascii_case("z") => true,
+        _ => return None,
+    };
+    Some(iced::widget::text_editor::Binding::Custom(Message::Undo(
+        crate::undo::UndoMsg::Step {
+            id: key.id(),
+            redo,
+            current: content.text(),
+        },
+    )))
+}
+
+/// The wrapped `on_action` of an editor: edits are recorded, cursor moves end the typing step.
+pub fn undo_on_action<'a>(
+    key: &crate::undo::UndoKey,
+    content: &'a iced::widget::text_editor::Content,
+    on_action: impl Fn(iced::widget::text_editor::Action) -> Message + Send + Sync + 'static,
+) -> impl Fn(iced::widget::text_editor::Action) -> Message + 'a {
+    use iced::widget::text_editor::Action;
+    let id = key.id();
+    crate::undo::shown_editor(&id, || content.text());
+    let f = crate::undo::ActionFn(std::sync::Arc::new(on_action));
+    move |action| match action {
+        Action::Edit(_) => Message::Undo(crate::undo::UndoMsg::Edited {
+            id: id.clone(),
+            before: content.text(),
+            action,
+            f: f.clone(),
+        }),
+        Action::Move(_)
+        | Action::Click(_)
+        | Action::SelectWord
+        | Action::SelectLine
+        | Action::SelectAll => Message::Undo(crate::undo::UndoMsg::Moved {
+            id: id.clone(),
+            action,
+            f: f.clone(),
+        }),
+        other => (f.0)(other),
+    }
+}
+
+/// A multi-line editor whose edits are recorded for Ctrl+Z / Ctrl+Y. For an editor that needs its
+/// own `key_binding`, use [`undo_on_action`] and [`undo_key_binding`] instead.
+pub fn undo_editor<'a>(
+    key: crate::undo::UndoKey,
+    content: &'a iced::widget::text_editor::Content,
+    on_action: impl Fn(iced::widget::text_editor::Action) -> Message + Send + Sync + 'static,
+) -> UndoEditor<'a> {
+    let wrapped = undo_on_action(&key, content, on_action);
+    let id = key.id();
+    iced::widget::text_editor(content)
+        .id(iced::widget::Id::from(id))
+        .on_action(wrapped)
+        .key_binding(move |kp| {
+            undo_key_binding(&key, content, &kp)
+                .or_else(|| iced::widget::text_editor::Binding::from_key_press(kp))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ellipsize, modal_height, MODAL_MARGIN_Y, MODAL_MIN_H};

@@ -1152,11 +1152,12 @@ fn level3_subsections_open_save_roundtrip_byte_exact() {
 }
 
 #[test]
-fn review_refuses_unverified_isolation_without_launching() {
-    use am_engine::{WorkflowReviewPhase, WorkflowReviewTarget};
+fn review_with_an_unusable_source_is_refused_for_every_provider_without_launching() {
+    // M27: the review runs in an AI-job temp; the old "no verified isolation" refusal is gone. A
+    // review whose source is missing or changed is still refused before any temp starts.
+    use am_engine::{AiJobPhase, WorkflowReviewTarget};
     let p = project();
     let mut rig = Rig::open_with(&p, fast_wf_cfg());
-    let mut cursor = 0;
     for provider in [
         "claude",
         "antigravity",
@@ -1167,27 +1168,29 @@ fn review_refuses_unverified_isolation_without_launching() {
         "cursor",
         "custom",
     ] {
-        let request = format!("unverified-{provider}");
-        rig.h.send(EngineCommand::WorkflowReviewStart {
-            request: request.clone(),
-            target: WorkflowReviewTarget::File(WorkflowTarget::SavedConfigMd),
-            expected_hashes: Vec::new(),
-            draft: None,
-            provider: provider.into(),
-            model: "test-model".into(),
-        });
-        let result = wait_wf_event(
-            &mut rig,
-            &mut cursor,
-            "review unavailable",
-            |event| match event {
-                WorkflowEvent::Review(result) if result.run_id == request => Some(result.clone()),
-                _ => None,
+        let request = format!("unusable-{provider}");
+        rig.h.send(EngineCommand::AiJobStart(Box::new(
+            am_engine::AiJobRequest {
+                job: request.clone(),
+                kind: am_engine::AiJobKind::WorkflowReview,
+                provider: provider.into(),
+                model: "test-model".into(),
+                input: am_engine::AiJobInput::Workflow {
+                    target: WorkflowReviewTarget::File(WorkflowTarget::SavedConfigMd),
+                    expected: Vec::new(),
+                    draft: None,
+                },
             },
-        );
-        assert_eq!(result.phase, WorkflowReviewPhase::Unavailable, "{provider}");
-        assert!(result.report.is_none());
+        )));
+        rig.wait("review refused", |r| {
+            r.drain();
+            r.events.iter().any(|e| {
+                matches!(e, EngineEvent::AiJob(a)
+                    if a.job == request && a.phase == AiJobPhase::Refused && a.temp.is_none())
+            })
+        });
     }
+    assert!(rig.view().agents.iter().all(|a| !a.record.is_ai_job()));
     assert!(!FloorLayout::new(&p).workflow_review().exists());
 }
 
@@ -1373,7 +1376,7 @@ fn observes_master_modified_while_floor_closed() {
 
 #[test]
 fn last_review_restores_local_report_and_refuses_malformed_data() {
-    use am_engine::{WorkflowReviewPhase, WorkflowReviewReport, WorkflowReviewTarget};
+    use am_engine::{WorkflowReviewReport, WorkflowReviewTarget};
     let p = project();
     let path = FloorLayout::new(&p).workflow_review();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1394,7 +1397,7 @@ fn last_review_restores_local_report_and_refuses_malformed_data() {
         WorkflowEvent::Review(state) => Some(state.clone()),
         _ => None,
     });
-    assert_eq!(state.phase, WorkflowReviewPhase::Completed);
+    assert!(state.reason.is_none());
     assert_eq!(state.report, Some(report));
     std::fs::write(&path, "invalid JSON").unwrap();
     rig.h.send(EngineCommand::WorkflowReviewLast);
@@ -1407,7 +1410,6 @@ fn last_review_restores_local_report_and_refuses_malformed_data() {
             _ => None,
         },
     );
-    assert_eq!(state.phase, WorkflowReviewPhase::Unavailable);
     assert!(state.reason.is_some());
     assert!(state.report.is_none());
 }

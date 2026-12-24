@@ -173,6 +173,10 @@ fn an_agent_post_to_the_user_wakes_nobody_and_has_a_tag_from_its_act() {
     assert!(inbox_files(&r, "lead").is_empty());
     assert!(inbox_files(&r, "ann").is_empty());
     let l = r.h.layout().clone();
+    // The post is saved before its outbox file is filed (a crash must not lose it), so wait.
+    r.wait("outbox files filed", |_| {
+        am_core::message::pending_outbox(&l, "ann").is_empty()
+    });
     assert!(am_core::message::pending_outbox(&l, "ann").is_empty());
     assert_eq!(am_core::message::list_sent(&l, "ann").unwrap().len(), 2);
     assert_eq!(s.unread().you, 2);

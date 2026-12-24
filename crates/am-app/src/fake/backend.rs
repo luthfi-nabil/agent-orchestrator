@@ -10,8 +10,7 @@ pub struct FakeBackend {
     next_id: FloorId,
     recent: Vec<RecentFolder>,
     providers: Vec<ProviderInfo>,
-    workflow_review_choice: Option<(Provider, String)>,
-    workflow_review_available: bool,
+    ai_choices: std::collections::HashMap<crate::ai_job::AiUse, (Provider, String)>,
     /// Provider work that finishes at a tick (a check or a test running).
     jobs: Vec<(u64, ProviderCmd)>,
     events: Vec<EngineEvent>,
@@ -37,12 +36,15 @@ impl FakeBackend {
     pub fn new() -> Self {
         Self {
             sims: Vec::new(),
-            prd_templates: std::collections::BTreeMap::new(),
+            prd_templates: if std::env::var_os("AM_DEMO_SEED").is_some() {
+                crate::fake_prd::DemoPrd::demo_templates()
+            } else {
+                std::collections::BTreeMap::new()
+            },
             next_id: 1,
             recent: Vec::new(),
             providers: demo_providers(),
-            workflow_review_choice: None,
-            workflow_review_available: true,
+            ai_choices: Default::default(),
             jobs: Vec::new(),
             events: Vec::new(),
             closed: Vec::new(),
@@ -61,10 +63,6 @@ impl FakeBackend {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_workflow_review_available(&mut self, available: bool) {
-        self.workflow_review_available = available;
-    }
     /// Recompute every agent's effective skip value from the settings and its override. A running
     /// agent keeps the value it started with (`skip_launched`) until it is archived and restored.
     fn refresh_skip(&mut self) {
@@ -221,17 +219,14 @@ impl FakeBackend {
 }
 
 impl Backend for FakeBackend {
-    fn workflow_review_available(&self) -> bool {
-        self.workflow_review_available
+    fn ai_choice(&self, which: crate::ai_job::AiUse) -> Option<(Provider, String)> {
+        self.ai_choices.get(&which).cloned()
     }
 
-    fn workflow_review_choice(&self) -> Option<(Provider, String)> {
-        self.workflow_review_choice.clone()
+    fn save_ai_choice(&mut self, which: crate::ai_job::AiUse, provider: Provider, model: &str) {
+        self.ai_choices.insert(which, (provider, model.to_owned()));
     }
 
-    fn save_workflow_review_choice(&mut self, provider: Provider, model: &str) {
-        self.workflow_review_choice = Some((provider, model.to_owned()));
-    }
     fn trust_folders(&self) -> bool {
         self.trust
     }

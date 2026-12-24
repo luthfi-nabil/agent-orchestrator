@@ -252,11 +252,19 @@ impl App {
                     });
                 self.voice.stage = Stage::Idle;
                 let d = self.draft_mut_in(vt.tab_key, &vt.key);
+                let before = d.text.text();
                 // At the cursor, where the user can correct it; nothing is sent.
                 d.text
                     .perform(text_editor::Action::Edit(text_editor::Edit::Paste(
                         Arc::new(text),
                     )));
+                let after = d.text.text();
+                let origin = crate::composer::ComposerOrigin::Main {
+                    tab_key: vt.tab_key,
+                    floor: vt.floor,
+                };
+                self.composer_undo_external(origin, vt.floor, &vt.key, before, after);
+                let d = self.draft_mut_in(vt.tab_key, &vt.key);
                 d.chips.push(Chip {
                     att: AttachDraft {
                         kind: AttKind::Audio,

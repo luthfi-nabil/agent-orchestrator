@@ -110,6 +110,11 @@ pub enum EngineEvent {
         floor: FloorId,
         note: crate::workflow::WorkflowNote,
     },
+    /// AI jobs run by temps and the PRD AI store (M27).
+    AiJob {
+        floor: FloorId,
+        note: crate::ai_job::AiJobNote,
+    },
     /// Product Requirements Documents (M25).
     Prd {
         floor: FloorId,
@@ -209,14 +214,17 @@ pub trait Backend {
     fn recent_folders(&self) -> Vec<RecentFolder>;
     fn forget_folder(&mut self, path: &Path);
     fn provider_checks(&self) -> Vec<ProviderCheck>;
-    /// Verified workflow-review isolation (demo only until a provider boundary is proven).
-    fn workflow_review_available(&self) -> bool {
-        false
-    }
-    fn workflow_review_choice(&self) -> Option<(crate::model::Provider, String)> {
+    /// The remembered provider/model of an AI-job picker (`app.json` extra `aiJobChoices`).
+    fn ai_choice(&self, _use: crate::ai_job::AiUse) -> Option<(crate::model::Provider, String)> {
         None
     }
-    fn save_workflow_review_choice(&mut self, _provider: crate::model::Provider, _model: &str) {}
+    fn save_ai_choice(
+        &mut self,
+        _use: crate::ai_job::AiUse,
+        _provider: crate::model::Provider,
+        _model: &str,
+    ) {
+    }
     /// F15.6 setting: mark an agent's folder trusted in Claude Code's config before it starts.
     fn trust_folders(&self) -> bool {
         true

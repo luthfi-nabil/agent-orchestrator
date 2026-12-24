@@ -1,5 +1,7 @@
 pub mod about;
 pub mod activity;
+pub mod ai_job;
+pub mod ai_pick;
 pub mod ask;
 pub mod assist;
 pub mod automations;
@@ -27,6 +29,8 @@ pub mod overlay;
 pub mod plan;
 pub mod popout;
 pub mod prd;
+pub mod prd_ai;
+pub mod prd_templates;
 pub mod providers;
 pub mod queue;
 pub mod recbar;

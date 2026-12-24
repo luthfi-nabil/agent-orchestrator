@@ -135,6 +135,68 @@ impl DemoPrd {
         );
     }
 
+    /// Accepting an AI draft (M27): the next PRD with the draft's body. Returns the list and the
+    /// "accepted" news.
+    pub fn accept_draft(
+        &mut self,
+        fid: FloorId,
+        draft: &str,
+        title: &str,
+        owner: &str,
+        milestone: &str,
+        text: &str,
+    ) -> Vec<EngineEvent> {
+        let id = format!("PRD-{}", self.next_id);
+        self.next_id += 1;
+        self.seq += 1;
+        let now = format!("2026-12-20T09:{:02}:00Z", self.seq % 60);
+        let meta = PrdMeta {
+            id: id.clone(),
+            title: title.trim().to_owned(),
+            file: format!("{id}.md"),
+            status: PrdStatus::Draft,
+            owner: owner.trim().to_owned(),
+            target_milestone: milestone.trim().to_owned(),
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        let mut doc = core::blank_prd(&meta.to_core(), core::LineEnding::default_for_os());
+        doc.sections.extend(
+            core::parse(text)
+                .sections
+                .into_iter()
+                .filter(|s| s.level > 0),
+        );
+        let rendered = core::render(&doc);
+        let hash = demo_hash(rendered.as_bytes());
+        let path = self.prd_path(&id);
+        self.files.insert(
+            id.clone(),
+            FakePrdFile {
+                meta,
+                path,
+                text: rendered,
+                hash,
+                modified_iso: Some(now),
+            },
+        );
+        vec![
+            EngineEvent::Prd {
+                floor: fid,
+                note: PrdNote::List(self.summary_list()),
+            },
+            EngineEvent::AiJob {
+                floor: fid,
+                note: crate::ai_job::AiJobNote::Prd(Box::new(
+                    am_engine::PrdAiEvent::DraftAccepted {
+                        draft: draft.to_owned(),
+                        prd_id: id,
+                    },
+                )),
+            },
+        ]
+    }
+
     pub fn summary_list(&self) -> PrdSummaryList {
         let items = self
             .files

@@ -954,26 +954,39 @@ impl Backend for EngineBackend {
         self.engine.set_webhook_port(port);
     }
 
-    fn workflow_review_choice(&self) -> Option<(Provider, String)> {
+    fn ai_choice(&self, which: crate::ai_job::AiUse) -> Option<(Provider, String)> {
         let _lock = am_core::appstate::lock_app_json();
         let state = am_core::appstate::AppState::load(&am_core::appstate::default_path()).ok()?;
-        let value = state.extra.get("workflowReviewChoice")?;
+        // The old workflow-review choice is the fallback for that picker.
+        let value = state
+            .extra
+            .get("aiJobChoices")
+            .and_then(|c| c.get(which.key()))
+            .or_else(|| {
+                (which == crate::ai_job::AiUse::WorkflowReview)
+                    .then(|| state.extra.get("workflowReviewChoice"))
+                    .flatten()
+            })?;
         let provider = value.get("provider")?.as_str()?;
         let provider = Provider::ALL.into_iter().find(|p| p.id() == provider)?;
         let model = value.get("model")?.as_str()?.to_owned();
         Some((provider, model))
     }
 
-    fn save_workflow_review_choice(&mut self, provider: Provider, model: &str) {
+    fn save_ai_choice(&mut self, which: crate::ai_job::AiUse, provider: Provider, model: &str) {
         let _lock = am_core::appstate::lock_app_json();
         let path = am_core::appstate::default_path();
         if let Ok(mut state) = am_core::appstate::AppState::load(&path) {
-            state.extra.insert(
-                "workflowReviewChoice".into(),
-                serde_json::json!({"provider": provider.id(), "model": model}),
-            );
+            let entry = state
+                .extra
+                .entry("aiJobChoices".to_owned())
+                .or_insert_with(|| serde_json::json!({}));
+            if !entry.is_object() {
+                *entry = serde_json::json!({});
+            }
+            entry[which.key()] = serde_json::json!({"provider": provider.id(), "model": model});
             if let Err(error) = state.save(&path) {
-                eprintln!("Could not save workflow review preference: {error}");
+                eprintln!("Could not save AI job preference: {error}");
             }
         }
     }
@@ -1148,6 +1161,18 @@ impl Backend for EngineBackend {
             };
             match event {
                 am_engine::EngineEvent::Media(_) => {}
+                am_engine::EngineEvent::AiJob(e) => out.push(EngineEvent::AiJob {
+                    floor: o.id,
+                    note: crate::ai_job::AiJobNote::Event(e),
+                }),
+                am_engine::EngineEvent::AiJobList(list) => out.push(EngineEvent::AiJob {
+                    floor: o.id,
+                    note: crate::ai_job::AiJobNote::List(list),
+                }),
+                am_engine::EngineEvent::PrdAi(p) => out.push(EngineEvent::AiJob {
+                    floor: o.id,
+                    note: crate::ai_job::AiJobNote::Prd(p),
+                }),
                 am_engine::EngineEvent::Assist(a) => {
                     out.push(EngineEvent::Media(media::MediaBridge::on_assist(a)))
                 }

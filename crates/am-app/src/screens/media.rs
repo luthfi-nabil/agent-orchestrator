@@ -5,13 +5,14 @@
 //! `MediaCmd::Set`). The five settings Feature 18 names carry a "Feature 18" mark.
 //! Criteria: F18.2a to F18.2e, F18.4a, F18.4b, F18.9b, F18.10c.
 
-use iced::widget::{column, container, pick_list, row, scrollable, text_input};
+use iced::widget::{column, container, pick_list, row, scrollable};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message};
 use crate::media::*;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 fn m(x: MediaMsg) -> Message {
     Message::Media(x)
@@ -359,8 +360,7 @@ fn speech_panel<'a>(t: &Tokens, d: &'a MediaData, hints: &'a str) -> El<'a> {
     .spacing(SP_2);
     let tt = *t;
     let hint_box: El<'a> = column![
-        text_input("Names and terms, separated by commas", hints)
-            .on_input(|s| m(MediaMsg::HintsEdit(s)))
+        undo_input(UndoKey::new("media.hints", ""), "Names and terms, separated by commas", hints, |s| m(MediaMsg::HintsEdit(s)))
             .on_submit(m(MediaMsg::HintsSave))
             .size(TS_MD)
             .width(Length::Fixed(420.0))

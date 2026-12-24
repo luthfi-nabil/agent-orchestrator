@@ -3,7 +3,7 @@
 //! 12 kept), the archive index and the raw archive files word for word, with the size against the
 //! cap, a plain text search, "Compact now" and the clear dialog.
 
-use iced::widget::{button, column, container, row, scrollable, text_input};
+use iced::widget::{button, column, container, row, scrollable};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, ClearPhase, ClearState, MemFile, Message};
@@ -12,6 +12,7 @@ use crate::model::*;
 use crate::screens::tabs::dialog_frame;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 
 /// Cap entered in KB (2 KB is the engine minimum).
 pub fn parse_cap_kb(s: &str) -> Option<u64> {
@@ -165,11 +166,15 @@ pub fn view<'a>(app: &'a App, a: &'a AgentInfo) -> Element<'a, Message> {
             format!("{n} moved sections, word for word"),
         ));
     }
-    let search = text_input("Search all files", &app.mem_ui.search)
-        .on_input(Message::MemSearch)
-        .size(TS_SM)
-        .padding(Padding::from([5.0, SP_2]))
-        .style(move |_, s| input_style(&t, s, false));
+    let search = undo_input(
+        UndoKey::new("memory.search", app.undo_scope("")),
+        "Search all files",
+        &app.mem_ui.search,
+        Message::MemSearch,
+    )
+    .size(TS_SM)
+    .padding(Padding::from([5.0, SP_2]))
+    .style(move |_, s| input_style(&t, s, false));
     let side = container(column![search, vgap(SP_2), files].spacing(SP_1))
         .padding(SP_3)
         .width(Length::Fixed(260.0))
@@ -525,17 +530,27 @@ fn search_results<'a>(app: &'a App, d: &'a MemoryData, a: &'a AgentInfo) -> Elem
 
 // ---- dialogs --------------------------------------------------------------------------------------
 
+/// What the memory cap box keeps of the typed text: digits, at most 5.
+pub fn normalize_cap(s: String) -> String {
+    s.chars().filter(char::is_ascii_digit).take(5).collect()
+}
+
 pub fn cap_dialog<'a>(app: &'a App, value: &'a str) -> Element<'a, Message> {
     let t = app.t;
     let ok = parse_cap_kb(value).is_some();
-    let input = text_input("32", value)
-        .on_input(Message::MemCapEdit)
-        .on_submit(Message::MemCapSave)
-        .font(MONO)
-        .size(TS_MD)
-        .width(Length::Fixed(120.0))
-        .padding(Padding::from([6.0, SP_3]))
-        .style(move |_, s| input_style(&t, s, !ok));
+    let input = undo_input_with(
+        UndoKey::new("memory.cap", app.undo_scope("")),
+        "32",
+        value,
+        normalize_cap,
+        Message::MemCapEdit,
+    )
+    .on_submit(Message::MemCapSave)
+    .font(MONO)
+    .size(TS_MD)
+    .width(Length::Fixed(120.0))
+    .padding(Padding::from([6.0, SP_3]))
+    .style(move |_, s| input_style(&t, s, !ok));
     let body = column![
         label("Memory cap for this folder, in KB", TS_SM, t.text_muted),
         row![input, label("KB", TS_MD, t.text_muted)]

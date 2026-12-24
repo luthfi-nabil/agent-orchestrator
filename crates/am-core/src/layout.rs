@@ -111,6 +111,26 @@ impl FloorLayout {
     pub fn workflow_review(&self) -> PathBuf {
         self.floor().join("workflow-review.json")
     }
+    /// Working folder of every AI-job temp (`<project>\.agentmonitor\ai-jobs`, M27).
+    pub fn ai_jobs(&self) -> PathBuf {
+        self.floor().join("ai-jobs")
+    }
+    /// One job's folder: `job.json`, `input.md`, `context\`, `out.md` (M27).
+    pub fn ai_job(&self, id: &str) -> PathBuf {
+        self.ai_jobs().join(id)
+    }
+    /// Saved PRD review reports (`prds\reviews`, M27).
+    pub fn prd_reviews(&self) -> PathBuf {
+        self.prds_dir().join("reviews")
+    }
+    /// Unaccepted AI PRD drafts (`prds\drafts`, M27).
+    pub fn prd_drafts(&self) -> PathBuf {
+        self.prds_dir().join("drafts")
+    }
+    /// One AI PRD draft folder (`draft.md`, `review.md`, `meta.json`).
+    pub fn prd_draft(&self, id: &str) -> PathBuf {
+        self.prd_drafts().join(id)
+    }
     /// PRDs directory (`<project>\.agentmonitor\prds`, M25).
     pub fn prds_dir(&self) -> PathBuf {
         self.floor().join("prds")

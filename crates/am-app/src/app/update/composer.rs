@@ -78,6 +78,28 @@ impl App {
         self.update_composer_in(origin, agent, m)
     }
 
+    /// A change of the composer text that the app made (history recall, voice transcript): one
+    /// undoable step. Undo and redo replay through the composer's own `Edit` message.
+    pub(crate) fn composer_undo_external(
+        &mut self,
+        origin: ComposerOrigin,
+        fid: FloorId,
+        draft_key: &str,
+        before: String,
+        after: String,
+    ) {
+        if before == after {
+            return;
+        }
+        let key = crate::composer::undo_key(fid, draft_key);
+        let agent = draft_key.to_owned();
+        let f = crate::undo::ActionFn(std::sync::Arc::new(move |act| {
+            Message::ComposerIn(origin, agent.clone(), ComposerMsg::Edit(act))
+        }));
+        self.undo
+            .record_editor_external(&key.id(), &before, &after, &f, std::time::Instant::now());
+    }
+
     /// One composer, by draft key: an agent id, `chat` or `thread:<post>` (`composer::Target`).
     pub(crate) fn update_composer_for(&mut self, agent: String, m: ComposerMsg) -> Task<Message> {
         let origin = ComposerOrigin::Main {
@@ -148,9 +170,12 @@ impl App {
                     .cloned()
                     .unwrap_or_default();
                 let d = self.draft_mut_in(tab_key, &agent);
+                let before = d.text.text();
                 if d.sending.is_none() {
                     d.history_prev(&hist);
                 }
+                let after = d.text.text();
+                self.composer_undo_external(origin, fid, &agent, before, after);
             }
             ComposerMsg::HistoryNext => {
                 let hist = self
@@ -160,9 +185,12 @@ impl App {
                     .cloned()
                     .unwrap_or_default();
                 let d = self.draft_mut_in(tab_key, &agent);
+                let before = d.text.text();
                 if d.sending.is_none() {
                     d.history_next(&hist);
                 }
+                let after = d.text.text();
+                self.composer_undo_external(origin, fid, &agent, before, after);
             }
             ComposerMsg::HistoryToggle => {
                 let d = self.draft_mut_in(tab_key, &agent);
@@ -178,9 +206,12 @@ impl App {
                     .cloned()
                     .unwrap_or_default();
                 let d = self.draft_mut_in(tab_key, &agent);
+                let before = d.text.text();
                 if d.sending.is_none() {
                     d.history_pick(&hist, idx);
                 }
+                let after = d.text.text();
+                self.composer_undo_external(origin, fid, &agent, before, after);
             }
             ComposerMsg::SetMode(mode) => {
                 let d = self.draft_mut_in(tab_key, &agent);
@@ -466,6 +497,8 @@ impl App {
                 wake_note,
             } => {
                 d.clear_after_send();
+                self.undo
+                    .reset(&crate::composer::undo_key(floor, agent).id());
                 let files = if attachments > 0 {
                     format!(
                         " with {attachments} attachment{}",

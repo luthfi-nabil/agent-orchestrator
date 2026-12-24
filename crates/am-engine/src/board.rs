@@ -463,6 +463,31 @@ impl Floor {
         self.scan_tasks();
     }
 
+    /// A drag and drop of a card between columns (M27.5). Moves only when the card is still in
+    /// `from` under the tasks lock; a card that is gone or was moved elsewhere is refused with a
+    /// plain notice and `tasks.json` keeps the outside value.
+    pub(crate) fn board_drop(&mut self, card: &str, from: Status, to: Status) {
+        match with_board(&self.layout, |b| {
+            b.move_from(card, from, to)?;
+            Ok(((), true))
+        }) {
+            Ok(()) => self.log(
+                EventKind::Board,
+                None,
+                json!({
+                    "card": card, "from": from.as_str(), "to": to.as_str(),
+                    "by": USER_SENDER, "via": "drag"
+                }),
+            ),
+            Err(am_core::Error::Invalid(m) | am_core::Error::NotFound(m)) => {
+                self.fault("board.card_move", None, m)
+            }
+            Err(e) => self.fault("board.card_move", None, format!("cannot move {card}: {e}")),
+        }
+        self.board.last_raw = None;
+        self.scan_tasks();
+    }
+
     pub(crate) fn board_edit(&mut self, card: &str, patch: CardPatch) {
         let prd_patched = patch.prd.is_some();
         let prd_log = patch

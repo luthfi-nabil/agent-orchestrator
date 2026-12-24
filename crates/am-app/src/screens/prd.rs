@@ -5,7 +5,7 @@
 //! `crate::theme`, `crate::ui`, and `crate::workflow` — NEVER `am_core` or `am_engine`.
 
 use iced::widget::{
-    button, column, container, pick_list, row, scrollable, text_editor, text_input, tooltip, Space,
+    button, column, container, pick_list, row, scrollable, text_editor, tooltip, Space,
 };
 use iced::{Alignment, Color, Element, Length, Padding};
 
@@ -18,6 +18,7 @@ use crate::prd::{
 use crate::screens::md;
 use crate::theme::*;
 use crate::ui::*;
+use crate::undo::UndoKey;
 use crate::workflow::{
     can_convert_to_list, can_move_section_down, can_move_section_up, count_doc_placeholders,
     count_section_placeholders, doc_diff_hunks, format_clock, has_placeholder,
@@ -156,9 +157,18 @@ pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
             .center(Length::Fill)
             .into();
     };
+    let ai = app.active_floor_id().and_then(|f| app.prd_ai.get(&f));
+    let editing = app
+        .prd_ui_active()
+        .is_some_and(|u| matches!(u.stage, PrdStage::Editing));
     let content: Element<'a, Message> = match app.prd_ui_active() {
+        _ if ai.is_some_and(|a| a.preview.is_some()) => crate::screens::prd_ai::preview_page(app),
+        _ if ai.is_some_and(|a| a.gen.is_some()) => crate::screens::prd_ai::generate_page(app),
+        Some(ui) if editing && ai.is_some_and(|a| a.review.is_some()) => {
+            crate::screens::prd_ai::review_panel(app, ui)
+        }
         None => list_view(app, floor, None),
-        Some(ui) if ui.extended.manage_templates => template_panel(&t, ui),
+        Some(ui) if ui.extended.manage_templates => crate::screens::prd_templates::view(app, ui),
         Some(ui) => match &ui.stage {
             PrdStage::List => list_view(app, floor, Some(ui)),
             PrdStage::Editing => editor_view(app, floor, ui),
@@ -193,6 +203,12 @@ fn list_view<'a>(
         ),
         mono(".agentmonitor\\prds\\", TS_XS, t.text_faint),
         grow(),
+        btn_sm(
+            &t,
+            "✦ AI Assisted PRD Generation",
+            Btn::Default,
+            Some(Message::PrdAi(crate::prd_ai::PrdAiMsg::GenOpen)),
+        ),
         btn(
             &t,
             "+ New PRD",
@@ -208,12 +224,28 @@ fn list_view<'a>(
         hline(&t)
     ];
 
+    // Everything that can come and go sits in one slot, so what follows keeps its focus and
+    // scroll offset.
+    let mut notices = column![];
     if let Some(toast) = ui.and_then(|u| u.toast.as_deref()) {
-        page = page.push(toast_bar(&t, toast));
+        notices = notices.push(toast_bar(&t, toast));
     }
     if let Some(err) = ui.and_then(|u| u.save_error.as_deref()) {
-        page = page.push(save_error_banner(&t, err));
+        notices = notices.push(save_error_banner(&t, err));
     }
+
+    if let Some(n) = app
+        .active_floor_id()
+        .and_then(|f| app.prd_ai.get(&f))
+        .and_then(|a| a.notice.as_deref())
+    {
+        notices = notices.push(toast_bar(&t, n));
+    }
+    if let Some(strip) = crate::screens::prd_ai::drafts_strip(app) {
+        notices = notices.push(container(strip).padding(Padding::from([SP_3, SP_4])));
+    }
+
+    page = page.push(notices);
 
     if floor.prds.items.is_empty() {
         page = page.push(empty_prds_view(&t));
@@ -239,12 +271,16 @@ fn list_view<'a>(
                 PrdMsg::StatusFilter(f)
             )),
             grow(),
-            text_input("Search PRD-N, title, owner, milestone…", search)
-                .on_input(|s| msg(PrdMsg::Search(s)))
-                .size(TS_SM)
-                .width(Length::Fixed(280.0))
-                .padding(Padding::from([4.0, SP_2]))
-                .style(move |_, s| input_style(&t, s, false)),
+            undo_input(
+                UndoKey::new("prd.search", app.undo_scope("")),
+                "Search PRD-N, title, owner, milestone…",
+                search,
+                |s| msg(PrdMsg::Search(s)),
+            )
+            .size(TS_SM)
+            .width(Length::Fixed(280.0))
+            .padding(Padding::from([4.0, SP_2]))
+            .style(move |_, s| input_style(&t, s, false)),
         ]
         .spacing(SP_3)
         .align_y(Alignment::Center)
@@ -436,6 +472,13 @@ fn prd_row<'a>(t: &Tokens, cards: &[CardView], p: &'a PrdSummary) -> Element<'a,
             Btn::Default,
             Some(msg(PrdMsg::ViewCards(p.id.clone()))),
         ),
+        btn_sm(
+            &t,
+            "Review with AI",
+            Btn::Default,
+            (!p.file_missing)
+                .then(|| Message::PrdAi(crate::prd_ai::PrdAiMsg::ReviewRow(p.id.clone()))),
+        ),
     ]
     .spacing(SP_1)
     .align_y(Alignment::Center);
@@ -502,10 +545,27 @@ fn prd_row<'a>(t: &Tokens, cards: &[CardView], p: &'a PrdSummary) -> Element<'a,
 
 fn editor_view<'a>(app: &'a App, floor: &'a FloorSnapshot, ui: &'a PrdUi) -> Element<'a, Message> {
     let t = app.t;
-    let mut page = column![editor_top_bar(&t, ui), hline(&t)].height(Length::Fill);
+    let mut page = column![editor_top_bar(app, ui), hline(&t)].height(Length::Fill);
 
+    // Everything that can come and go sits in one slot, so what follows keeps its focus and
+    // scroll offset.
+    let mut above = column![];
+    if let Some(fid) = app.active_floor_id() {
+        let target = crate::undo::DocTarget::Prd(fid);
+        if ui.can_undo_rewrite() && app.can_undo_doc(target) {
+            above = above.push(
+                container(btn_sm(
+                    &t,
+                    "Undo suggested rewrite",
+                    Btn::Default,
+                    Some(Message::Undo(crate::undo::UndoMsg::DocUndo(target))),
+                ))
+                .padding(Padding::from([SP_2, SP_4])),
+            );
+        }
+    }
     if ui.confirm_back {
-        page = page.push(
+        above = above.push(
             container(callout(
                 &t,
                 CalloutKind::Warn,
@@ -538,7 +598,7 @@ fn editor_view<'a>(app: &'a App, floor: &'a FloorSnapshot, ui: &'a PrdUi) -> Ele
     }
 
     if ui.extended.duplicate.is_some() && ui.is_dirty() {
-        page = page.push(
+        above = above.push(
             row![
                 label("Duplicate this PRD", TS_SM, t.text),
                 btn_sm(
@@ -644,8 +704,18 @@ fn editor_view<'a>(app: &'a App, floor: &'a FloorSnapshot, ui: &'a PrdUi) -> Ele
         if let Some((key, alt)) = &ui.extended.rename_image {
             let key = key.clone();
             gallery = gallery.push(row![
-                text_input("Alt text", alt)
-                    .on_input(move |alt| msg(PrdMsg::RenameImage(key.clone(), alt))),
+                undo_input(
+                    UndoKey::new(
+                        "prd.alt",
+                        app.undo_scope(&format!("{}{key}", doc_scope_rest(ui)))
+                    ),
+                    "Alt text",
+                    alt,
+                    {
+                        let key = key.clone();
+                        move |alt| msg(PrdMsg::RenameImage(key.clone(), alt))
+                    },
+                ),
                 btn_sm(
                     &t,
                     "Save alt",
@@ -682,9 +752,9 @@ fn editor_view<'a>(app: &'a App, floor: &'a FloorSnapshot, ui: &'a PrdUi) -> Ele
                 .wrap(),
             );
         }
-        page = page.push(scrollable(gallery).height(Length::Fixed(130.0)));
+        above = above.push(scrollable(gallery).height(Length::Fixed(130.0)));
     } else {
-        page = page.push(
+        above = above.push(
             row![
                 label("Reference images", TS_SM, t.text),
                 btn_sm(
@@ -699,7 +769,7 @@ fn editor_view<'a>(app: &'a App, floor: &'a FloorSnapshot, ui: &'a PrdUi) -> Ele
         );
     }
     if let Some(handle) = &ui.extended.image {
-        page = page.push(column![
+        above = above.push(column![
             btn_sm(
                 &t,
                 "Close image",
@@ -710,26 +780,33 @@ fn editor_view<'a>(app: &'a App, floor: &'a FloorSnapshot, ui: &'a PrdUi) -> Ele
         ]);
     }
     if let Some(conflict) = &ui.conflict {
-        page = page.push(conflict_banner(&t, conflict));
+        above = above.push(conflict_banner(&t, conflict));
     }
     if let Some(err) = &ui.save_error {
-        page = page.push(save_error_banner(&t, err));
+        above = above.push(save_error_banner(&t, err));
     }
 
+    page = page.push(above);
+
     page = page
-        .push(metadata_bar(&t, &floor.board.cards, ui))
+        .push(metadata_bar(
+            &t,
+            &doc_scope(app, ui),
+            &floor.board.cards,
+            ui,
+        ))
         .push(hline(&t));
 
     let body: Element<'a, Message> = if ui.compare_open {
         if let Some(conflict) = &ui.conflict {
             compare_view(&t, ui, conflict)
         } else {
-            editor_split(&t, ui)
+            editor_split(&t, &doc_scope(app, ui), ui)
         }
     } else if ui.mode == EditorMode::Preview {
         preview_pane(&t, ui)
     } else {
-        editor_split(&t, ui)
+        editor_split(&t, &doc_scope(app, ui), ui)
     };
 
     page = page.push(container(body).width(Length::Fill).height(Length::Fill));
@@ -752,8 +829,8 @@ fn editor_view<'a>(app: &'a App, floor: &'a FloorSnapshot, ui: &'a PrdUi) -> Ele
     page.into()
 }
 
-fn editor_top_bar<'a>(t: &Tokens, ui: &'a PrdUi) -> Element<'a, Message> {
-    let t = *t;
+fn editor_top_bar<'a>(app: &'a App, ui: &'a PrdUi) -> Element<'a, Message> {
+    let t = app.t;
     let id_str = ui.open_id.as_deref().unwrap_or("PRD");
     let mut left = row![
         btn_sm(
@@ -797,6 +874,13 @@ fn editor_top_bar<'a>(t: &Tokens, ui: &'a PrdUi) -> Element<'a, Message> {
     let right = row![
         btn_sm(
             &t,
+            "Review with AI",
+            Btn::Default,
+            (ui.open_id.is_some() && ui.hash.is_some())
+                .then(|| Message::PrdAi(crate::prd_ai::PrdAiMsg::ReviewAsk)),
+        ),
+        btn_sm(
+            &t,
             "Save as template",
             Btn::Default,
             Some(msg(PrdMsg::TemplateFromPrd))
@@ -825,20 +909,54 @@ fn editor_top_bar<'a>(t: &Tokens, ui: &'a PrdUi) -> Element<'a, Message> {
     .spacing(SP_2)
     .align_y(Alignment::Center);
 
-    container(
-        row![left, grow(), right]
-            .spacing(SP_3)
-            .align_y(Alignment::Center)
-            .wrap()
-            .vertical_spacing(SP_1),
-    )
-    .padding(Padding::from([SP_2, SP_4]))
-    .width(Length::Fill)
-    .style(move |_| fill(t.bg_surface))
-    .into()
+    let bar = row![left, grow(), right]
+        .spacing(SP_3)
+        .align_y(Alignment::Center)
+        .wrap()
+        .vertical_spacing(SP_1);
+    // The review keeps running after Close: this PRD's own job stays in the toolbar (plan 1.10).
+    let job = app
+        .active_floor_id()
+        .zip(ui.open_id.as_deref())
+        .and_then(|(f, id)| app.prd_review_job(f, id))
+        .filter(|j| !j.phase.is_final());
+    let mut strip = column![];
+    if let Some(j) = job {
+        strip = strip.push(
+            row![
+                crate::screens::ai_job::strip(
+                    app,
+                    j,
+                    crate::screens::ai_job::StripActions {
+                        compact: true,
+                        ..Default::default()
+                    },
+                ),
+                btn_sm(
+                    &t,
+                    "Show",
+                    Btn::Default,
+                    Some(Message::PrdAi(crate::prd_ai::PrdAiMsg::ReviewShow)),
+                ),
+            ]
+            .spacing(SP_2)
+            .align_y(Alignment::Center),
+        );
+    }
+
+    container(column![bar, strip].spacing(SP_1))
+        .padding(Padding::from([SP_2, SP_4]))
+        .width(Length::Fill)
+        .style(move |_| fill(t.bg_surface))
+        .into()
 }
 
-fn metadata_bar<'a>(t: &Tokens, cards: &[CardView], ui: &'a PrdUi) -> Element<'a, Message> {
+fn metadata_bar<'a>(
+    t: &Tokens,
+    sc: &str,
+    cards: &[CardView],
+    ui: &'a PrdUi,
+) -> Element<'a, Message> {
     let t = *t;
     let id = ui.open_id.as_deref().unwrap_or("");
     let (done, total, _, _) = prd_progress_stats(cards, id);
@@ -852,12 +970,16 @@ fn metadata_bar<'a>(t: &Tokens, cards: &[CardView], ui: &'a PrdUi) -> Element<'a
     let r = row![
         row![
             label("Title", TS_XS, t.text_faint),
-            text_input("PRD title", &ui.title_draft)
-                .on_input(|s| msg(PrdMsg::MetaTitle(s)))
-                .size(TS_SM)
-                .width(Length::FillPortion(2))
-                .padding(Padding::from([4.0, SP_2]))
-                .style(move |_, s| input_style(&t, s, ui.title_draft.trim().is_empty())),
+            undo_input(
+                UndoKey::new("prd.title", sc),
+                "PRD title",
+                &ui.title_draft,
+                |s| msg(PrdMsg::MetaTitle(s)),
+            )
+            .size(TS_SM)
+            .width(Length::FillPortion(2))
+            .padding(Padding::from([4.0, SP_2]))
+            .style(move |_, s| input_style(&t, s, ui.title_draft.trim().is_empty())),
         ]
         .spacing(SP_1)
         .align_y(Alignment::Center)
@@ -877,23 +999,31 @@ fn metadata_bar<'a>(t: &Tokens, cards: &[CardView], ui: &'a PrdUi) -> Element<'a
         .align_y(Alignment::Center),
         row![
             label("Owner", TS_XS, t.text_faint),
-            text_input("lead", &ui.owner_draft)
-                .on_input(|s| msg(PrdMsg::MetaOwner(s)))
-                .size(TS_SM)
-                .width(Length::Fixed(110.0))
-                .padding(Padding::from([4.0, SP_2]))
-                .style(move |_, s| input_style(&t, s, false)),
+            undo_input(
+                UndoKey::new("prd.owner", sc),
+                "lead",
+                &ui.owner_draft,
+                |s| msg(PrdMsg::MetaOwner(s)),
+            )
+            .size(TS_SM)
+            .width(Length::Fixed(110.0))
+            .padding(Padding::from([4.0, SP_2]))
+            .style(move |_, s| input_style(&t, s, false)),
         ]
         .spacing(SP_1)
         .align_y(Alignment::Center),
         row![
             label("Milestone", TS_XS, t.text_faint),
-            text_input("M26", &ui.milestone_draft)
-                .on_input(|s| msg(PrdMsg::MetaMilestone(s)))
-                .size(TS_SM)
-                .width(Length::Fixed(110.0))
-                .padding(Padding::from([4.0, SP_2]))
-                .style(move |_, s| input_style(&t, s, false)),
+            undo_input(
+                UndoKey::new("prd.milestone", sc),
+                "M26",
+                &ui.milestone_draft,
+                |s| msg(PrdMsg::MetaMilestone(s)),
+            )
+            .size(TS_SM)
+            .width(Length::Fixed(110.0))
+            .padding(Padding::from([4.0, SP_2]))
+            .style(move |_, s| input_style(&t, s, false)),
         ]
         .spacing(SP_1)
         .align_y(Alignment::Center),
@@ -911,7 +1041,16 @@ fn metadata_bar<'a>(t: &Tokens, cards: &[CardView], ui: &'a PrdUi) -> Element<'a
         .into()
 }
 
-fn editor_split<'a>(t: &Tokens, ui: &'a PrdUi) -> Element<'a, Message> {
+/// The undo scope of the open PRD's own text boxes: it ends when that PRD is closed.
+fn doc_scope(app: &App, ui: &PrdUi) -> String {
+    app.undo_scope(&doc_scope_rest(ui))
+}
+
+fn doc_scope_rest(ui: &PrdUi) -> String {
+    format!("prd:{}/", ui.open_id.as_deref().unwrap_or("-"))
+}
+
+fn editor_split<'a>(t: &Tokens, sc: &str, ui: &'a PrdUi) -> Element<'a, Message> {
     let t = *t;
     let Some(doc) = &ui.doc else {
         return container(label("No PRD document loaded.", TS_SM, t.text_faint))
@@ -919,18 +1058,23 @@ fn editor_split<'a>(t: &Tokens, ui: &'a PrdUi) -> Element<'a, Message> {
             .into();
     };
     row![
-        section_nav(&t, ui, doc),
+        section_nav(&t, sc, ui, doc),
         container(Space::new())
             .width(Length::Fixed(1.0))
             .height(Length::Fill)
             .style(move |_| fill(t.border)),
-        section_editor(&t, ui, doc),
+        section_editor(&t, sc, ui, doc),
     ]
     .height(Length::Fill)
     .into()
 }
 
-fn section_nav<'a>(t: &Tokens, ui: &'a PrdUi, doc: &'a WorkflowDoc) -> Element<'a, Message> {
+fn section_nav<'a>(
+    t: &Tokens,
+    sc: &str,
+    ui: &'a PrdUi,
+    doc: &'a WorkflowDoc,
+) -> Element<'a, Message> {
     let t = *t;
     let min_movable = if doc.sections.first().is_some_and(|s| s.level <= 1) {
         1
@@ -1111,7 +1255,7 @@ fn section_nav<'a>(t: &Tokens, ui: &'a PrdUi, doc: &'a WorkflowDoc) -> Element<'
         bottom_box = bottom_box.push(catalog_picker(&t, ui));
     }
     if ui.custom_open {
-        bottom_box = bottom_box.push(custom_section_form(&t, ui));
+        bottom_box = bottom_box.push(custom_section_form(&t, sc, ui));
     }
 
     container(column![
@@ -1193,7 +1337,7 @@ fn catalog_picker<'a>(t: &Tokens, ui: &'a PrdUi) -> Element<'a, Message> {
         .into()
 }
 
-fn custom_section_form<'a>(t: &Tokens, ui: &'a PrdUi) -> Element<'a, Message> {
+fn custom_section_form<'a>(t: &Tokens, sc: &str, ui: &'a PrdUi) -> Element<'a, Message> {
     let t = *t;
     container(
         column![
@@ -1203,12 +1347,16 @@ fn custom_section_form<'a>(t: &Tokens, ui: &'a PrdUi) -> Element<'a, Message> {
                 btn_sm(&t, "✕", Btn::Ghost, Some(msg(PrdMsg::ToggleCustomForm))),
             ]
             .align_y(Alignment::Center),
-            text_input("Section title…", &ui.custom_title)
-                .on_input(|s| msg(PrdMsg::CustomTitle(s)))
-                .on_submit(msg(PrdMsg::AddCustomSection))
-                .size(TS_SM)
-                .padding(Padding::from([4.0, SP_2]))
-                .style(move |_, s| input_style(&t, s, false)),
+            undo_input(
+                UndoKey::new("prd.custom_title", sc),
+                "Section title…",
+                &ui.custom_title,
+                |s| msg(PrdMsg::CustomTitle(s)),
+            )
+            .on_submit(msg(PrdMsg::AddCustomSection))
+            .size(TS_SM)
+            .padding(Padding::from([4.0, SP_2]))
+            .style(move |_, s| input_style(&t, s, false)),
             row![
                 segmented(
                     &t,
@@ -1230,7 +1378,12 @@ fn custom_section_form<'a>(t: &Tokens, ui: &'a PrdUi) -> Element<'a, Message> {
     .into()
 }
 
-fn section_editor<'a>(t: &Tokens, ui: &'a PrdUi, doc: &'a WorkflowDoc) -> Element<'a, Message> {
+fn section_editor<'a>(
+    t: &Tokens,
+    sc: &str,
+    ui: &'a PrdUi,
+    doc: &'a WorkflowDoc,
+) -> Element<'a, Message> {
     let t = *t;
     let Some(sec) = ui.selected_section().or_else(|| doc.sections.first()) else {
         return container(empty_state(
@@ -1262,11 +1415,15 @@ fn section_editor<'a>(t: &Tokens, ui: &'a PrdUi, doc: &'a WorkflowDoc) -> Elemen
         title_col = title_col
             .push(label("Sub-section title (### ...)", TS_XS, t.text_muted))
             .push(
-                text_input("e.g. In Scope (MVP)", &sec.title)
-                    .on_input(|s| msg(PrdMsg::SectionTitle(s)))
-                    .size(TS_MD)
-                    .padding(Padding::from([6.0, SP_3]))
-                    .style(move |_, s| input_style(&t, s, false)),
+                undo_input(
+                    UndoKey::new("prd.section_title", format!("{sc}{}", sec.id)),
+                    "e.g. In Scope (MVP)",
+                    &sec.title,
+                    |s| msg(PrdMsg::SectionTitle(s)),
+                )
+                .size(TS_MD)
+                .padding(Padding::from([6.0, SP_3]))
+                .style(move |_, s| input_style(&t, s, false)),
             );
         body = body.push(
             row![title_col, tag("### Description", t.accent)]
@@ -1351,11 +1508,15 @@ fn section_editor<'a>(t: &Tokens, ui: &'a PrdUi, doc: &'a WorkflowDoc) -> Elemen
                 TS_XS,
                 t.text_muted
             ),
-            text_input("Section heading", &sec.title)
-                .on_input(|s| msg(PrdMsg::SectionTitle(s)))
-                .size(TS_MD)
-                .padding(Padding::from([6.0, SP_3]))
-                .style(move |_, s| input_style(&t, s, false)),
+            undo_input(
+                UndoKey::new("prd.section_title", format!("{sc}{}", sec.id)),
+                "Section heading",
+                &sec.title,
+                |s| msg(PrdMsg::SectionTitle(s)),
+            )
+            .size(TS_MD)
+            .padding(Padding::from([6.0, SP_3]))
+            .style(move |_, s| input_style(&t, s, false)),
         ]
         .spacing(4)
         .width(Length::Fill)]
@@ -1437,15 +1598,25 @@ fn section_editor<'a>(t: &Tokens, ui: &'a PrdUi, doc: &'a WorkflowDoc) -> Elemen
             let mut rows_col = column![].spacing(SP_2);
             for (idx, item) in items.iter().enumerate() {
                 let ph = has_placeholder(item);
+                let item_key = UndoKey::new("prd.list_item", format!("{sc}{}/{idx}", sec.id));
                 rows_col = rows_col.push(
                     row![
                         container(mono(active_style.marker(idx), TS_SM, t.text_faint))
                             .width(Length::Fixed(26.0))
                             .align_x(iced::alignment::Horizontal::Right),
-                        text_editor(&ui.list_editors[idx])
-                            .on_action(move |action| msg(PrdMsg::ListAction(idx, action)))
-                            .key_binding(|kp| {
-                                if kp.modifiers.command()
+                        text_editor(&ui.list_editors[idx]) // undo-wired: undo_on_action + undo_key_binding below
+                            .id(iced::widget::Id::from(item_key.id()))
+                            .on_action(undo_on_action(
+                                &item_key,
+                                &ui.list_editors[idx],
+                                move |action| msg(PrdMsg::ListAction(idx, action)),
+                            ))
+                            .key_binding(move |kp| {
+                                if let Some(b) =
+                                    undo_key_binding(&item_key, &ui.list_editors[idx], &kp)
+                                {
+                                    Some(b)
+                                } else if kp.modifiers.command()
                                     && matches!(
                                         kp.key.as_ref(),
                                         iced::keyboard::Key::Character("v")
@@ -1494,17 +1665,24 @@ fn section_editor<'a>(t: &Tokens, ui: &'a PrdUi, doc: &'a WorkflowDoc) -> Elemen
         }
         SectionBody::Description { text, .. } => {
             let ph = has_placeholder(text);
-            body = body.push(
-                column![
+            let desc_key = UndoKey::new("prd.desc", format!("{sc}{}", sec.id));
+            body =
+                body.push(
+                    column![
                     row![
                         label("Description (Markdown, kept verbatim)", TS_SM, t.text_muted),
                         grow(),
                         mono("Cascadia Mono", TS_XS, t.text_faint),
                     ]
                     .align_y(Alignment::Center),
-                    text_editor(&ui.desc_editor)
-                        .key_binding(|kp| {
-                            if kp.modifiers.command()
+                    text_editor(&ui.desc_editor) // undo-wired: undo_on_action + undo_key_binding below
+                        .id(iced::widget::Id::from(desc_key.id()))
+                        .key_binding({
+                            let desc_key = desc_key.clone();
+                            move |kp| {
+                            if let Some(b) = undo_key_binding(&desc_key, &ui.desc_editor, &kp) {
+                                Some(b)
+                            } else if kp.modifiers.command()
                                 && matches!(kp.key.as_ref(), iced::keyboard::Key::Character("v"))
                                 && crate::attach::clipboard_has_image()
                             {
@@ -1512,11 +1690,14 @@ fn section_editor<'a>(t: &Tokens, ui: &'a PrdUi, doc: &'a WorkflowDoc) -> Elemen
                             } else {
                                 text_editor::Binding::from_key_press(kp)
                             }
+                            }
                         })
                         .placeholder(
                             "Write Markdown requirements, tables, code fences, or nested lists…"
                         )
-                        .on_action(|a| msg(PrdMsg::DescAction(a)))
+                        .on_action(undo_on_action(&desc_key, &ui.desc_editor, |a| {
+                            msg(PrdMsg::DescAction(a))
+                        }))
                         .font(MONO)
                         .size(TS_SM)
                         .height(Length::Fixed(280.0))
@@ -1527,8 +1708,8 @@ fn section_editor<'a>(t: &Tokens, ui: &'a PrdUi, doc: &'a WorkflowDoc) -> Elemen
                         t.text_muted
                     ),
                 ]
-                .spacing(SP_2),
-            );
+                    .spacing(SP_2),
+                );
         }
     }
 
@@ -1894,8 +2075,12 @@ pub fn create_modal<'a>(app: &'a App, state: &'a PrdCreateState) -> Element<'a, 
         .spacing(SP_1),
         column![
             label("Title", TS_SM, t.text_muted),
-            text_input("e.g. User Authentication & SSO", &state.title)
-                .on_input(|s| msg(PrdMsg::CreateTitle(s)))
+            undo_input(
+                UndoKey::new("prd.create.title", app.undo_scope("")),
+                "e.g. User Authentication & SSO",
+                &state.title,
+                |s| msg(PrdMsg::CreateTitle(s)),
+            )
                 .on_submit(msg(PrdMsg::CreateSubmit))
                 .size(TS_MD)
                 .padding(Padding::from([6.0, SP_3]))
@@ -1905,8 +2090,12 @@ pub fn create_modal<'a>(app: &'a App, state: &'a PrdCreateState) -> Element<'a, 
         row![
             column![
                 label("Owner (optional)", TS_SM, t.text_muted),
-                text_input("lead", &state.owner)
-                    .on_input(|s| msg(PrdMsg::CreateOwner(s)))
+                undo_input(
+                    UndoKey::new("prd.create.owner", app.undo_scope("")),
+                    "lead",
+                    &state.owner,
+                    |s| msg(PrdMsg::CreateOwner(s)),
+                )
                     .size(TS_MD)
                     .padding(Padding::from([6.0, SP_3]))
                     .style(move |_, s| input_style(&t, s, false)),
@@ -1915,8 +2104,12 @@ pub fn create_modal<'a>(app: &'a App, state: &'a PrdCreateState) -> Element<'a, 
             .width(Length::Fill),
             column![
                 label("Target Milestone (optional)", TS_SM, t.text_muted),
-                text_input("M26", &state.target_milestone)
-                    .on_input(|s| msg(PrdMsg::CreateMilestone(s)))
+                undo_input(
+                    UndoKey::new("prd.create.milestone", app.undo_scope("")),
+                    "M26",
+                    &state.target_milestone,
+                    |s| msg(PrdMsg::CreateMilestone(s)),
+                )
                     .size(TS_MD)
                     .padding(Padding::from([6.0, SP_3]))
                     .style(move |_, s| input_style(&t, s, false)),
@@ -2041,131 +2234,4 @@ pub fn delete_modal<'a>(app: &'a App, state: &'a PrdDeleteState) -> Element<'a, 
         .width(Length::Fixed(W_DIALOG))
         .style(move |_| boxed(t.bg_surface, t.border_strong, R_LG))
         .into()
-}
-
-fn template_panel<'a>(t: &Tokens, ui: &'a PrdUi) -> Element<'a, Message> {
-    let t = *t;
-    let ext = &ui.extended;
-    let mut body = column![row![
-        bold("Manage templates", TS_LG, t.text),
-        grow(),
-        btn_sm(
-            &t,
-            "New template",
-            Btn::Primary,
-            Some(msg(PrdMsg::TemplateNew))
-        ),
-        btn_sm(
-            &t,
-            "Refresh",
-            Btn::Default,
-            Some(msg(PrdMsg::ManageTemplates))
-        ),
-        btn_sm(&t, "Close", Btn::Default, Some(msg(PrdMsg::TemplateClose)))
-    ]
-    .spacing(SP_2)
-    .wrap()];
-    for entry in &ext.templates {
-        body = body.push(btn_sm(
-            &t,
-            format!("{} ({} sections)", entry.name, entry.section_count),
-            Btn::Default,
-            Some(msg(PrdMsg::TemplateOpen(entry.id.clone()))),
-        ));
-    }
-    body = body.push(label("Templates are shared across projects. Generated metadata and image references are removed.", TS_SM, t.text_muted));
-    body = body.push(
-        text_input("Template name", &ext.template_name)
-            .on_input(|name| msg(PrdMsg::TemplateName(name))),
-    );
-    if let Some(doc) = &ext.template_doc {
-        for (index, section) in doc.sections.iter().enumerate() {
-            body = body.push(btn_sm(
-                &t,
-                &section.title,
-                Btn::Default,
-                Some(msg(PrdMsg::TemplateSelectSection(index))),
-            ));
-        }
-        body = body.push(btn_sm(
-            &t,
-            "+ Add section",
-            Btn::Default,
-            Some(msg(PrdMsg::TemplateAddSection)),
-        ));
-        if let Some(section) = ext.template_section.and_then(|i| doc.sections.get(i)) {
-            body = body.push(
-                text_input("Section title", &section.title)
-                    .on_input(|title| msg(PrdMsg::TemplateSectionTitle(title))),
-            );
-            body = body.push(
-                text_editor(&ext.template_body)
-                    .on_action(|action| msg(PrdMsg::TemplateSectionBody(action)))
-                    .height(Length::Fixed(180.0)),
-            );
-            body = body.push(btn_sm(
-                &t,
-                "Remove section",
-                Btn::Danger,
-                Some(msg(PrdMsg::TemplateRemoveSection)),
-            ));
-        }
-    }
-    body = body.push(label("Template Markdown", TS_SM, t.text_muted));
-    body = body.push(
-        text_editor(&ext.template_text)
-            .on_action(|action| msg(PrdMsg::TemplateEdit(action)))
-            .height(Length::Fixed(120.0)),
-    );
-    body = body.push(btn_sm(
-        &t,
-        "Preview",
-        Btn::Default,
-        Some(msg(PrdMsg::TemplatePreview)),
-    ));
-    if let Some(preview) = &ext.template_preview {
-        body = body.push(label(
-            format!("Removed {} image references", preview.removed_images),
-            TS_SM,
-            t.text_muted,
-        ));
-        body = body.push(label(preview.text.clone(), TS_SM, t.text));
-        body = body.push(btn_sm(
-            &t,
-            "Save template",
-            Btn::Primary,
-            (!ext.template_name.trim().is_empty()).then_some(msg(PrdMsg::TemplateSave)),
-        ));
-    }
-    if ext.template.is_some() {
-        body = body.push(btn_sm(
-            &t,
-            "Rename template",
-            Btn::Default,
-            (!ext.template_name.trim().is_empty()).then_some(msg(PrdMsg::TemplateRename)),
-        ));
-        body = body.push(btn_sm(
-            &t,
-            "Delete template",
-            Btn::Danger,
-            Some(msg(PrdMsg::TemplateDelete)),
-        ));
-        if ext.template_delete {
-            body = body.push(label(
-                "Delete this template? Existing PRDs remain intact.",
-                TS_SM,
-                t.text,
-            ));
-            body = body.push(btn_sm(
-                &t,
-                "Confirm delete",
-                Btn::Danger,
-                Some(msg(PrdMsg::TemplateConfirmDelete)),
-            ));
-        }
-    }
-    if let Some(error) = &ui.save_error {
-        body = body.push(label(error.clone(), TS_SM, t.danger));
-    }
-    scrollable(body.spacing(SP_3).padding(SP_4)).into()
 }

@@ -205,6 +205,25 @@ fn the_lead_is_woken_every_five_minutes_only_while_an_agent_is_held() {
     assert_eq!(r.count("Limit check"), 2);
 }
 
+#[test]
+fn a_handed_off_agent_no_longer_triggers_the_five_minute_check() {
+    let mut r = rig();
+    r.f.limit_check_tick(r.at(0));
+    r.reading(100, Some(iso(t0() + CDuration::hours(5))));
+    r.f.enforce_limits_at(t0(), r.at(1));
+    assert!(r.paused());
+    assert!(!r.f.is_limit_check_excluded(&r.ann));
+    r.f.registry
+        .agents
+        .iter_mut()
+        .find(|a| a.id == r.ann)
+        .unwrap()
+        .handed_off_to = Some("successor".into());
+    assert!(r.f.is_limit_check_excluded(&r.ann));
+    r.f.limit_check_tick(r.at(300));
+    assert_eq!(r.count("Limit check"), 0);
+}
+
 fn ann_record(r: &Rig) -> am_core::registry::AgentRecord {
     r.f.registry.get(&r.ann).unwrap().clone()
 }

@@ -1,0 +1,51 @@
+@import "styles.css";
+@import "styles-m25.css";
+@import "styles-m27.css";
+
+html,body {height:auto; min-width:0; overflow:visible; line-height:1.5}
+body {overflow-wrap:anywhere}
+:root[data-theme=light] {--accent:#03699e; --state-active:#047452}
+.row, .actions {display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+header,.actions {padding:10px 18px; background:var(--bg-surface); border-bottom:1px solid var(--border)}
+.actions {position:sticky; top:0; z-index:2; border-radius:8px}
+.end {margin-left:auto}
+#notice {width:100%; color:var(--accent)}
+nav.m27-mockbar {color:var(--text-muted); gap:14px}
+nav [aria-current] {font-weight:700; color:var(--text); text-decoration:underline; text-underline-offset:5px}
+main {max-width:1240px; margin:auto; padding:24px}
+h1,h2,h3,p,ol {margin:0}
+h1 {font-size:21px}
+h2 {font-size:16px}
+h3,summary {font-size:14px; font-weight:600}
+summary {color:var(--accent); cursor:pointer}
+ol {padding:8px 0 0 20px}
+li+li {margin-top:6px}
+.grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,326px),1fr)); gap:16px; align-items:start}
+.panel-head {flex-wrap:wrap}
+.panel-body, .block {display:grid; gap:12px; grid-template-columns:minmax(0,1fr)}
+.block {border-top:1px solid var(--border); padding-top:12px}
+.note,.pill {background:var(--bg-raised); padding:12px; border-radius:6px}
+.note {border-left:3px solid var(--accent)}
+.warn {border-color:var(--state-paused); background:var(--state-paused-weak)}
+.pill {padding:3px 8px; font-size:12px; font-weight:600}
+.ok {color:var(--state-active); background:var(--state-active-weak)}
+.bad {color:var(--danger)}
+label {display:block}
+input,select,label,button,.row>* {min-width:0; max-width:100%}
+.input {width:100%; margin-top:4px}
+input {accent-color:var(--accent)}
+[hidden],:empty[role=status],:empty[role=alert] {display:none!important}
+:focus-visible {outline:2px solid var(--focus); outline-offset:2px}
+* {scroll-margin-top:110px}
+.phone {width:min(100%,390px); margin:auto; border:5px solid var(--border-strong); border-radius:26px; overflow:hidden; background:var(--bg-surface)}
+.phone .panel-head {background:var(--bg-raised)}
+.bubble {white-space:pre-wrap; padding:10px 13px; background:var(--bg-raised); border-radius:4px 14px 14px; max-width:94%; justify-self:start}
+.mine {background:var(--accent-weak); justify-self:end; border-radius:14px 4px 14px 14px}
+.bubble b {display:block; color:var(--text-muted); font-size:12px; margin-bottom:4px}
+@media(max-width:650px) {
+ main {padding:12px}
+ header,.actions,nav.m27-mockbar {padding:8px 12px; gap:8px}
+ .panel-body {padding:12px}
+ .end {margin-left:0}
+ nav label {flex-wrap:wrap}
+}

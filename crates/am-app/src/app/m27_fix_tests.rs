@@ -559,6 +559,7 @@ fn s3_a_held_queued_item_shows_why_it_waits() {
     let mut r = Rig::new("s3");
     r.send(Message::OpenQueue("lead".into()));
     let item = QueueItem {
+        bot: None,
         id: "q1".into(),
         source: QueueSource::User,
         who: "you".into(),

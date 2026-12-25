@@ -173,3 +173,20 @@ The Codex model list is live, not fixed. Source: `am-engine/src/codex_models.rs`
 - **Override:** a default you pick and save in Providers is kept across refreshes and restarts. "Reset to defaults" removes it and returns to the dynamic default.
 - **Offline fallback:** if `codex debug models` fails or prints nothing, the last `~/.codex/models_cache.json` is used. With no cache, the built-in list applies.
 
+## Remote control bots (M28 / v0.2.3)
+
+Telegram, Discord, and Slack remote control runs in-process inside `am-engine` (`bots/mod.rs`, `bots/service.rs`) with outbound-only connections (no listening port). Full operator and security details are in `docs/connections.md` and `docs/user/connections.md`.
+
+**Where bot data lives:**
+- `%APPDATA%\AgentMonitor\bots\connections.json` (HMAC-SHA256 sealed state: cards, grants, cursors, replay keys, sessions, reply routes), `audit.jsonl` (rotating audit log), and `owner.lock`.
+- Windows Credential Manager slots `bot/{platform}/{id}/{token|app}` and `bot/local/{hash}/hmac` (separate from `am-helper` secrets; note AMN-205: same-account Windows programs can read Credential Manager).
+
+**Slack Socket Mode (L4):** Slack slash commands use no "Working…" modal and no `views.open` call. Commands received on the live WebSocket are stamped as fresh at receipt and deduplicated by `envelope_id` plus invocation fingerprint (`team:trigger`). Per Slack's Socket Mode design, unacknowledged or disconnect-boundary deliveries may be replayed on reconnect; the 48-hour `seen` table and 300 s age window prevent duplicate execution.
+
+**Offline verification vs. live checks:**
+- Automated offline tests use isolated `AM_DATA_DIR`, fake/loopback transports, memory `SecretStore`, and a real `cmd.exe` PTY (no real platform network calls):
+  - `cargo test -p am-engine --test m28_independent -- --test-threads=1`
+  - `cargo test -p am-engine --lib` (includes `bots::rows::*` and `bots::fixtures::*`)
+  - `cargo test -p am-app` (includes `app::bot_tests::*`)
+- User-only live verification on real Telegram, Discord, and Slack accounts remains separate and must be run manually by the user (see the checklist in `docs/connections.md#user-only-live-verification-checklist`).
+

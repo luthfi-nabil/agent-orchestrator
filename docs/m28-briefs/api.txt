@@ -1,0 +1,3 @@
+M28-A: Freeze the app-wide bot API of plan section 1 as changed by the lead amendments (L1: no secure-setup command; tokens cross once in a redacted wrapper). Supply fake fixtures, queue label and audit DTOs, usage and summary commands, compiling Off stubs and tests for the no-tab case. Keep it small: two developers build against it next. End your done message with the list of types and methods.
+Own only crates/am-engine/src/{lib.rs,engine.rs,bots/mod.rs,bots/api.rs} and crates/am-app/src/{bridge.rs,engine_backend.rs,fake.rs,fake_bots.rs,main.rs}.
+CARGO_TARGET_DIR=D:\Koding\AgentMonitor\app\target-m28-api

@@ -1,0 +1,3 @@
+M28-W · Document verified service architecture, secure installation and removal, scopes, guides, DM commands, operator risk, privacy, failure recovery and user-only live checklist. Distinguish verified results and limitations.
+Own only docs/{architecture.md,run.md,connections.md}.
+CARGO_TARGET_DIR=D:\Koding\AgentMonitor\app\target-m28-docs (reserved, no build)

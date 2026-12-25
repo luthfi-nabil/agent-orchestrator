@@ -114,6 +114,15 @@ pub struct PauseReason {
     pub until: Option<String>,
 }
 
+/// Label of a prompt that a chat bot submitted (M28). It is only a label for the queue view:
+/// never proof for authorization or answer routing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotOrigin {
+    /// `telegram`, `discord` or `slack`.
+    pub platform: String,
+    pub sender_id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueueItem {
     pub id: String,
@@ -149,6 +158,9 @@ pub struct QueueItem {
     /// Optional PRD target for PRD Development Mode prompt injection (M25).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prd_id: Option<String>,
+    /// Set only by the bot submission path (M28); the source stays `User`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_origin: Option<BotOrigin>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -206,6 +218,7 @@ impl QueueItem {
             attachments: vec![],
             interrupt_retried: false,
             prd_id: None,
+            bot_origin: None,
         }
     }
     /// The app's own message that is typed at once (breaker steer and constrain).
@@ -692,6 +705,24 @@ mod tests {
 
     fn p(t: &str) -> QueueItem {
         QueueItem::prompt(QueueSource::User, t)
+    }
+
+    #[test]
+    fn old_queue_file_loads_without_bot_origin_and_label_round_trips() {
+        let old = r#"{"items":[{"id":"q-1","source":"user","kind":"prompt","text":"hi","state":"queued","added_at":"2026-01-01T00:00:00.000Z"}]}"#;
+        let queue: Queue = serde_json::from_str(old).unwrap();
+        assert!(queue.items[0].bot_origin.is_none());
+        let text = serde_json::to_string(&queue).unwrap();
+        assert!(!text.contains("bot_origin"), "absent label is not written");
+        let mut labelled = p("x");
+        labelled.bot_origin = Some(BotOrigin {
+            platform: "telegram".into(),
+            sender_id: "42".into(),
+        });
+        let back: QueueItem =
+            serde_json::from_str(&serde_json::to_string(&labelled).unwrap()).unwrap();
+        assert_eq!(back.bot_origin, labelled.bot_origin);
+        assert_eq!(back.source, QueueSource::User);
     }
 
     #[test]

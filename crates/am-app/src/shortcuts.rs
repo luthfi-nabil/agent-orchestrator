@@ -55,6 +55,7 @@ pub fn parse(key: &Key, m: Modifiers) -> Option<Shortcut> {
         Key::Character(c) if m.control() && !m.alt() => {
             let c = c.to_lowercase();
             match (c.as_str(), m.shift()) {
+                (",", false) => Some(Shortcut::Screen(Screen::Bots)),
                 ("n", false) => Some(Shortcut::NewAgent),
                 ("k", false) => Some(Shortcut::Jump),
                 ("l", false) => Some(Shortcut::Composer),
@@ -113,6 +114,7 @@ pub const SHEET: &[(&str, &[Row])] = &[
     (
         "Folders",
         &[
+            row("Ctrl+,", "Connections", true),
             row("Ctrl+Tab", "Next folder tab", true),
             row("Ctrl+Shift+Tab", "Previous folder tab", true),
             row("Ctrl+T", "Open a folder in a new tab", false),

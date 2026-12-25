@@ -464,6 +464,21 @@ impl App {
         );
     }
 
+    /// The draft of the generation page's finished job, while it still exists. A reviewer that
+    /// failed or was cancelled leaves the writer's draft, so any final phase counts.
+    pub(crate) fn finished_draft(&self, fid: FloorId) -> Option<&crate::ai_job::PrdDraftView> {
+        let ui = self.ai_ui.get(&fid)?;
+        let job = self.prd_ai.get(&fid)?.gen.as_ref()?.job.as_ref()?;
+        let e = ui.jobs.get(job).filter(|e| e.phase.is_final())?;
+        // The engine names a draft after its job; the result repeats the name when there is one.
+        let draft = e
+            .result
+            .as_ref()
+            .and_then(|r| r.saved_as.as_ref())
+            .unwrap_or(job);
+        ui.drafts.iter().find(|d| &d.draft == draft)
+    }
+
     /// The draft the preview shows.
     pub(crate) fn draft_view(&self, fid: FloorId) -> Option<crate::ai_job::PrdDraftView> {
         let id = &self.prd_ai.get(&fid)?.preview.as_ref()?.draft;

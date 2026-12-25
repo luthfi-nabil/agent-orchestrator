@@ -1,0 +1,3 @@
+M28-R · Review full diff and tests against §§4 and 7. Verify agent OS isolation, helper exclusion, audit integrity, transport safety, revocation, stale replay, queue and reply isolation. Report ranked findings and MERGE-READY or blockers.
+Own only docs/review-m28.md.
+CARGO_TARGET_DIR=D:\Koding\AgentMonitor\app\target-m28-review (reserved, no build)

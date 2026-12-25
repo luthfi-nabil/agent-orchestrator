@@ -1,0 +1,3 @@
+M28-U: Build the Connections screen, access list, header indicator, queue labels, bot filter in the event log and demo data per plan section 5, the lead amendments (tokens are typed into masked fields in the app, L1) and the mockups design/*-m28.html, against the frozen API of task A. Cover the U rows of section 7, keyboard use, narrow layout, exclusion of token fields from undo, and use with no tab open. Ask lead for contract changes.
+Own only crates/am-app/src/**.
+CARGO_TARGET_DIR=D:\Koding\AgentMonitor\app\target-m28-ui

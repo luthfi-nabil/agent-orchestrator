@@ -35,6 +35,7 @@ You open a project folder, and Agent Monitor gives it a "floor": an orchestrator
 | Guardrails | A circuit breaker that catches looping, error storms and overspending. Token budgets for the whole floor and per agent, and a meter of each provider's usage limits. The Codex meter shows its 5-hour and weekly windows. |
 | Providers | Each provider has a **Refresh models** button (and **Refresh all models**) that reads the current model list from its CLI. Claude Code's list comes from its local cache. |
 | Automations | Scheduled missions and webhooks on 127.0.0.1. A mission missed while the app was closed asks you to Run now or Skip. |
+| Connections | Optional outbound-only Telegram, Discord and Slack bots to check open projects, agents, board, limits and token usage, or queue prompts from direct messages with an allow list. |
 | Tabs | Open several project folders at once. Each tab has its own orchestrator and floor (its own set of agents and files). |
 | Monitoring | Watch and type into any agent's terminal. An event log and an activity timeline for each agent. |
 
@@ -53,15 +54,15 @@ Two downloads come with each release:
 
 | File | Use |
 |---|---|
-| `AgentMonitor-0.2.2-win-x64-setup.exe` | Installer. Adds a Start menu entry and an uninstaller. |
-| `AgentMonitor-0.2.2-win-x64.zip` | Portable copy. Unzip it anywhere and run `agent-monitor.exe`. |
+| `AgentMonitor-0.2.3-win-x64-setup.exe` | Installer. Adds a Start menu entry and an uninstaller. |
+| `AgentMonitor-0.2.3-win-x64.zip` | Portable copy. Unzip it anywhere and run `agent-monitor.exe`. |
 
 Check the file against its SHA-256 checksum before you run it:
 
 | File | SHA-256 |
 |---|---|
-| `AgentMonitor-0.2.2-win-x64-setup.exe` | `3985da38775d77c02c0763d5badb8c655fc74faf0ae2429443df3ea83c54d9c2` |
-| `AgentMonitor-0.2.2-win-x64.zip` | `b7f446b06760250873c4e6f39499d9edc893b0ac0bfc2bd49552b34fdeb665ed` |
+| `AgentMonitor-0.2.3-win-x64-setup.exe` | `57c11af91467d29e016222f63a58c3bc31eb9b0a758afc7f531d8cf55442a4f2` |
+| `AgentMonitor-0.2.3-win-x64.zip` | `55f2492b1bb52d39281f4cafa869ac9760ad6623086e8f4c007b84390cf868fd` |
 
 **Install.** Run the setup file and follow the steps. The setup shows the install folder it will use. The default is `Agent Monitor` under the Programs folder.
 
@@ -81,7 +82,7 @@ Your project data and settings are not changed by an update. See **Where data li
 | `/VERYSILENT` | No window at all. |
 | `/ALLOWDOWNGRADE` | Allows an older version to replace a newer one. Use with `/SILENT` or `/VERYSILENT`. |
 
-Example: `AgentMonitor-0.2.2-win-x64-setup.exe /VERYSILENT`. Pop-up messages are not hidden by `/SUPPRESSMSGBOXES`, so use `/SILENT` or `/VERYSILENT` for scripted updates.
+Example: `AgentMonitor-0.2.3-win-x64-setup.exe /VERYSILENT`. Pop-up messages are not hidden by `/SUPPRESSMSGBOXES`, so use `/SILENT` or `/VERYSILENT` for scripted updates.
 
 When an interactive setup refuses a `/DIR` that does not match the installed folder, or a registration that is stale or was not made by this setup, it shows a message box that names the folder. A silent run refuses in the same cases but only writes the reason to the setup log.
 

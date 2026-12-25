@@ -1,0 +1,3 @@
+M28-T · Independently verify §7 and all extra gates including M28.1. Use isolated fixtures only. Report PASS or FAIL with evidence per AC, latency, gates and remaining user-only live checks.
+Own only crates/am-engine/tests/m28_*.rs and docs/test-report-m28.md.
+CARGO_TARGET_DIR=D:\Koding\AgentMonitor\app\target-m28-test

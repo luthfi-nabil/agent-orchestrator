@@ -30,6 +30,8 @@ pub type EventSink = Arc<dyn Fn(FloorEvent) + Send + Sync>;
 pub type Terminals = Arc<Mutex<HashMap<String, Arc<PtySession>>>>;
 
 pub struct Floor {
+    pub(crate) bot_answers: Vec<crate::bots::receipts::Answer>,
+    pub(crate) bot_identity: Option<String>,
     pub(crate) floor_id: FloorId,
     pub(crate) layout: FloorLayout,
     pub(crate) cfg: EngineConfig,
@@ -168,6 +170,8 @@ impl Floor {
         let chat = crate::chat::Chat::load(&layout);
         let settings_activity_on = settings.activity_on;
         let mut f = Floor {
+            bot_answers: vec![],
+            bot_identity: None,
             floor_id,
             layout,
             cfg,

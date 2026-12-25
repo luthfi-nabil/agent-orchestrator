@@ -45,6 +45,7 @@ pub enum QueueState {
 
 #[derive(Debug, Clone)]
 pub struct QueueItem {
+    pub bot: Option<crate::bridge::BotQueueLabel>,
     pub id: String,
     pub source: QueueSource,
     /// Sender name: agent id, automation name, or "you".
@@ -72,7 +73,8 @@ pub struct QueueItem {
 impl QueueItem {
     /// Only the user's own queued prompts can be edited (assumption B3).
     pub fn editable(&self) -> bool {
-        self.source == QueueSource::User
+        self.bot.is_none()
+            && self.source == QueueSource::User
             && self.kind == QueueKind::Prompt
             && self.state == QueueState::Queued
     }

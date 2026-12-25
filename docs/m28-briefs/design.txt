@@ -1,0 +1,3 @@
+M28-D: Design the three interactive HTML mockups of plan section 5 with the lead amendments (tokens are pasted into masked fields inside the app; no Slack modal). Follow the look of the existing design/*-m27.html and their shared CSS. Cover first-operator acknowledgement, errors, narrow layout, keyboard focus and all chat states. Use fictional IDs and no token-like text. Say in plain words on the setup screen that other programs running under the same Windows account could read a saved token.
+Own only design/{connections,access,chat}-m28.html and design/styles-m28.css.
+No cargo.

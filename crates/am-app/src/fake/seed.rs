@@ -23,6 +23,7 @@ pub(super) fn q_item(
 ) -> QueueItem {
     QueueItem {
         id: id.into(),
+        bot: None,
         source,
         who: who.into(),
         kind,
@@ -277,7 +278,21 @@ pub(super) fn seed_queues() -> HashMap<String, QueueView> {
         7000,
     );
     cancelled.state = QueueState::Cancelled;
+    let mut remote = q_item(
+        "h4",
+        QueueSource::User,
+        "72",
+        QueueKind::Prompt,
+        &[],
+        "[Telegram user 72] Check the invoice totals.",
+        180,
+    );
+    remote.bot = Some(crate::bridge::BotQueueLabel {
+        platform: crate::bridge::Platform::Telegram,
+        sender_id: "72".into(),
+    });
     let history = vec![
+        done(remote, "hook"),
         done(
             q_item(
                 "h1",

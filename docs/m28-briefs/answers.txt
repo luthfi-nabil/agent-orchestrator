@@ -1,0 +1,3 @@
+M28-F · Complete phase 3 mandatory US-6 and US-7 per §2. Tie delivered prompts to direct desktop posts and originating DMs. Test F rows, concurrent senders, answer privacy, summary, usage and every zero-work counter on all adapters.
+Own only crates/am-engine/src/{bots/**,chat.rs,protocol.rs} excluding bots/api.rs and platform adapters, plus crates/am-engine/tests/bot_answers.rs.
+CARGO_TARGET_DIR=D:\Koding\AgentMonitor\app\target-m28-answers

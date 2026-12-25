@@ -24,6 +24,7 @@ enum Cmd {
         id: FloorId,
         path: PathBuf,
         start: bool,
+        record_tab: bool,
         terminals: Terminals,
         index: MessageIndex,
         reply: Sender<Result<(), OpenError>>,
@@ -135,6 +136,7 @@ impl TabStore {
 const SLOW_TICK_MS: u128 = 100;
 
 pub struct Engine {
+    bots: crate::bots::BotHub,
     tx: Sender<Cmd>,
     floors: Mutex<Vec<FloorShared>>,
     /// Folder keys that are being opened (reserved before the floor exists).
@@ -323,6 +325,9 @@ impl Engine {
         }
         let listener: Arc<Mutex<crate::webhook_server::ListenerState>> = Arc::default();
         let hub_state = listener.clone();
+        let bots =
+            crate::bots::BotHub::new(path.as_deref(), cfg.secrets.as_ref().map(|s| s.store()));
+        let bot_bridge = bots.bridge.clone();
         let join = std::thread::Builder::new()
             .name("am-engine".into())
             .spawn(move || {
@@ -441,6 +446,7 @@ second line");
                                 id,
                                 path,
                                 start,
+                                record_tab,
                                 terminals,
                                 index,
                                 reply,
@@ -455,7 +461,8 @@ second line");
                                     start,
                                 );
                                 match r {
-                                    Ok(f) => {
+                                    Ok(mut f) => {
+                                        if record_tab { f.bot_identity = crate::bots::engine::identity(f.layout.project()); }
                                         if !start && !cfg.sleep_background_tabs_on_start {
                                             background.push_back(id.clone());
                                         }
@@ -500,6 +507,7 @@ second line");
                             tracing::warn!(code = "engine.slow_tick", floor = f.floor_id(), ms = ms as u64, "slow engine tick");
                         }
                     }
+                    bot_bridge.pump(&mut floors);
                     hub.pump(&mut floors);
                     #[cfg(feature = "media")]
                     if let Some(m) = &cfg.media {
@@ -547,6 +555,7 @@ second line");
             })
             .expect("cannot start the engine thread");
         Self {
+            bots,
             tx,
             floors: Mutex::new(vec![]),
             opening: Mutex::new(vec![]),
@@ -561,6 +570,19 @@ second line");
             ignore_limit: Mutex::new(ignore_start),
             join: Mutex::new(Some(join)),
         }
+    }
+
+    /// Called by the desktop after tab restoration, including an empty restore.
+    pub fn start_bots(&self) {
+        self.bots.start();
+    }
+
+    pub fn bot_command(&self, command: crate::BotCommand) -> Result<(), crate::Busy> {
+        self.bots.command(command)
+    }
+
+    pub fn bot_events(&self) -> Vec<crate::BotEvent> {
+        self.bots.events()
     }
 
     /// State of the webhook listener (Connections screen): off, listening, or why it could not
@@ -614,6 +636,7 @@ second line");
                 id: id.clone(),
                 path: path.to_path_buf(),
                 start,
+                record_tab,
                 terminals: terminals.clone(),
                 index: index.clone(),
                 reply,

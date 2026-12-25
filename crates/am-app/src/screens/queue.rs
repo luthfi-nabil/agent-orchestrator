@@ -23,6 +23,14 @@ fn source_cell<'a>(
     it: &QueueItem,
 ) -> Element<'a, Message> {
     let mut r = row![].spacing(SP_1).align_y(Alignment::Center);
+    if let Some(origin) = &it.bot {
+        return column![
+            tag(origin.platform.label(), t.accent),
+            mono(origin.sender_id.clone(), TS_XS, t.text)
+        ]
+        .spacing(1)
+        .into();
+    }
     match it.source {
         QueueSource::User => {
             r = r.push(tag("you", t.accent));

@@ -29,6 +29,12 @@ impl App {
                 if s == Screen::Providers && self.screen != Screen::Providers {
                     self.prov_ui.skip_note = false;
                 }
+                if s == Screen::Bots {
+                    self.bots
+                        .update(crate::bots::Action::Home, &mut *self.backend);
+                    self.bots
+                        .update(crate::bots::Action::Refresh, &mut *self.backend);
+                }
                 self.screen = s;
                 self.term_focused = false;
                 self.tab_menu = None;
@@ -67,6 +73,8 @@ impl App {
                 } else if self.close_prd_popovers()
                     || self.composer.close_history_popovers(self.tab_key())
                 {
+                } else if self.screen == Screen::Bots {
+                    self.bots.escape();
                 } else if self.term_find.open {
                     self.term_find.open = false;
                 } else if self.drawer.is_some() {

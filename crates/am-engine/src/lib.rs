@@ -29,6 +29,7 @@ pub mod automations;
 #[cfg(test)]
 mod automations_tests;
 mod board;
+pub mod bots;
 mod breaker;
 pub mod brief;
 mod budget;
@@ -116,6 +117,7 @@ mod workflow;
 mod workflow_review;
 
 pub use api::*;
+pub use bots::api::*;
 pub use engine::{Engine, EngineHandle, RestoredTab, TabInfo};
 pub use index::MessageIndex;
 pub use provider::{ClaudeProvider, GenericProvider, Provider};

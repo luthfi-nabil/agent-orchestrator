@@ -244,7 +244,10 @@ impl Headed {
     /// window listener, and the tasks the app returns (the focus lookup of Ctrl+Z) run on the
     /// same widget tree, as the Iced runtime does.
     pub fn key(&mut self, app: &mut App, ch: &str, modifiers: Modifiers) {
-        let k = Key::Character(ch.into());
+        self.press_key(app, Key::Character(ch.into()), modifiers);
+    }
+
+    pub fn press_key(&mut self, app: &mut App, k: Key, modifiers: Modifiers) {
         let event = Event::Keyboard(keyboard::Event::KeyPressed {
             key: k.clone(),
             modified_key: k,

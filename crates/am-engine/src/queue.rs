@@ -103,6 +103,9 @@ impl Runtime {
         }
         // harmless: the item is already gone or in the state wanted
         let _ = self.queue.mark_delivered(&id);
+        if id.starts_with("q-bot-") {
+            self.bot_outcomes.push((id, crate::BotOutcome::Delivered));
+        }
         if f_kind == QueueKind::Brief {
             // The brief is proven: the agent is ready.
             self.brief = None;
@@ -117,6 +120,10 @@ impl Runtime {
         let f = self.in_flight.take()?;
         // harmless: the item is already gone or in the state wanted
         let _ = self.queue.mark_failed(&f.item_id, reason);
+        if f.item_id.starts_with("q-bot-") {
+            self.bot_outcomes
+                .push((f.item_id.clone(), crate::BotOutcome::Failed));
+        }
         if pause_on_failure {
             self.queue.pause(Some(reason.to_owned()));
         }
@@ -340,6 +347,10 @@ impl Floor {
         let rt = self.rts.get_mut(agent).unwrap();
         match rt.queue.cancel(item) {
             Ok(done) => {
+                if item.starts_with("q-bot-") {
+                    rt.bot_outcomes
+                        .push((item.to_owned(), crate::BotOutcome::Cancelled));
+                }
                 if done.kind == QueueKind::Meeting
                     && !rt.queue.items.iter().any(|i| i.state == ItemState::Failed)
                 {

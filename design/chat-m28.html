@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'unsafe-inline'; form-action 'none'">
+<title>Chat · Agent Monitor</title>
+<link rel="stylesheet" href="styles-m28.css">
+<header class="row"><strong class="brand-mark">A</strong><b>Agent Monitor</b>
+<a id="bots" hidden href="connections-m28.html#mixed"></a>
+<button class="btn sm end" onclick="document.documentElement.dataset.theme=document.documentElement.dataset.theme==='light'?'dark':'light'">Light / dark</button></header>
+<nav class="m27-mockbar"><b>M28 · Offline demo</b>
+<a  href="connections-m28.html">Connections</a>
+<a  href="access-m28.html">Access</a>
+<a aria-current="page" href="chat-m28.html">Chat</a>
+<label>Platform <select id="adapter" class="select"><option>Telegram</option><option>Discord</option><option>Slack</option></select></label>
+<label>Access <select id="level" class="select"><option>Operator</option><option>View</option></select></label></nav>
+<main class="m27-stack">
+<script>
+const $ = id => document.getElementById(id)
+const platforms = ['Telegram','Discord','Slack']
+function indicator(connected,enabled,errors) {
+  $('bots').hidden = !enabled
+  $('bots').textContent = 'Bots '+connected+'/'+enabled+' · '+errors+(errors===1?' error':' errors')
+}
+</script>
+
+<h1>Direct messages</h1>
+<div class="grid">
+<section class="panel"><div class="panel-head"><h2>Conversation examples</h2></div>
+<div class="panel-body">
+<label>Scenario <select id="scene" class="select"></select></label>
+<div class="row"><button class="btn" onclick="step(-1)">← Previous</button><button class="btn" onclick="step(1)">Next →</button></div>
+<p id="context" class="note"></p>
+<p id="transport"></p>
+<p class="muted">Agent Monitor answers commands from local data, including /usage. Only accepted /send, /ask and /summary requests queue work for an agent.</p>
+<p class="muted">Delivery confirms the agent received a prompt. A matching answer follows separately and stays in the desktop inbox. Files stay on the PC.</p>
+</div></section>
+<section class="phone" aria-label="Phone preview"><div class="panel-head"><b id="name"></b><span class="muted end">Private DM</span></div>
+<div class="panel-body" id="thread" aria-live="polite"></div></section>
+</div>
+<script>
+const commands=['/projects','/use <number or name>','/agents','/agent <name>','/board','/limits','/usage','/queue <agent>']
+const writes=['/send <agent> <text>','/ask <text>','/summary','/cancel <item>']
+const stamp='2026-12-25T09:12:04Z'
+const roster='Mira (a7) · active · queue 1 · last '+stamp+'\nLead (lead) · idle · queue 0 · last '+stamp
+const task='Northwind · Mira · Q17'
+const lead='Northwind · Lead · Q20'
+const send='/send Mira Check the new icons'
+const rows='1. Orchard · 1 active\n2. Orchard · 0 active'
+const scenes={
+  'Wait, delivery and answer':[send,task+' · waiting behind 1 items.',task+' · delivered.','*'+task+'\nBoth icons pass the contrast check.\nAttachments: icons.png, review.md'],
+  'Help':['/help','HELP'],
+  'Select a project':['/projects','Open projects\n1. Northwind · 1 active\n2. Orchard · 0 active','/use 1','Selected Northwind.','/agents','Northwind · Agents\n'+roster],
+  'No selection or projects':['/agents','Choose a project with /projects and /use.','/projects','No open projects.'],
+  'Ambiguous selection':['/use Orchard','Several projects match.\n'+rows,'/use 2','Selected Orchard.'],
+  'Closed or unavailable':['/board','Selected project closed. Choose again with /projects and /use.','/use 4','Project unavailable. Use /projects.'],
+  'No agents':['/agents','No agents in Orchard.','/agent Mira','No eligible agents.'],
+  'Agent detail':['/agent Mira','Northwind · Mira (a7) · active\nQueue 1 · last '+stamp+'\nDesigner · Codex · n/a\nCard NW-8 · Check icons · doing\nTool Read · context 24%\nTokens 8230 · estimated cost $0.18'],
+  'Board and limits':['/board','Northwind · todo 4 · doing 1 · blocked 1 · done 8\nNW-8 · doing · Check icons · Mira\nNW-9 · blocked · Review · Lead','/limits','Northwind · Provider limits\nCodex · Team 5h · 32% · resets 2026-12-25T11:00:00Z · stale · checked '+stamp+'\nCustom · n/a'],
+  'Usage':['/usage','Northwind · Current tokens\nMira (a7) · 8230\nLead (lead) · n/a'],
+  'Summary':['/summary',lead+' · queued.',lead+' · delivered.','*'+lead+'\nIcons are in review. The release waits on contrast checks. Next, review the results.'],
+  'Ask and private answer':['/ask What is blocked?',lead+' · queued.',lead+' · delivered.','*'+lead+'\n[withheld for privacy]'],
+  'Paused and failed':[send,task+' · paused.',task+' · failed: delivery unconfirmed.'],
+  'Queue and cancellation':['/queue Mira','Northwind · Mira · queue 2\nQ16 · prompt · delivering · 42s · other\nQ17 · prompt · queued · 8s · you','/cancel Q16','Item unavailable.','/cancel Q17','Cancelled Q17 for Mira in Northwind.','/queue Lead','Queue empty for Lead in Northwind.'],
+  'Unknown agent':['/send Lia Review icons','Agent unavailable. Valid agents\nMira (a7)\nLead (lead)'],
+  'Pagination':['/agents','(1/2)\nNorthwind · Agents\n'+roster,'(2/2)\nAri (a9) · sleeping · queue 0 · last n/a\nJo (a10) · stopped · queue 0 · last n/a'],
+  'Delayed or stale':['/agents','Working…','Status unavailable. Try again.','/board','Message expired. Send it again.'],
+  'Denial':['/help','Not authorized. Your user ID is ID.'],
+  'Throttling':['/board','Rate limited. Try again in 18s.'],
+  'Command errors':['/unknown','Unknown command. Use /help.','/agent','Usage: /agent <name>','/board','Busy. Try again.'],
+  'Prompt errors':['/ask [oversized text]','Prompt limit is 4000 UTF-8 bytes.','/ask [unsafe input]','Invalid prompt.','/ask Check icons','Outcome uncertain. Check /queue.'],
+  'Attachment':['>image.png','Text only. Use /help.'],
+  'Ignored traffic':['>Can you check the icons?'],
+  'Slack collision':['/am help','HELP','/am usage','Northwind · Current tokens\nMira (a7) · 8230\nLead (lead) · n/a']
+}
+const scene=$('scene'), adapter=$('adapter')
+Object.keys(scenes).forEach(k=>scene.add(new Option(k,k)))
+function step(delta){
+  scene.selectedIndex=(scene.selectedIndex+delta+scene.length)%scene.length
+  show()
+}
+function show(){
+  if(scene.value==='Slack collision')adapter.value='Slack'
+  const i=adapter.selectedIndex, view=$('level').value==='View'
+  $('name').textContent=adapter.value+' · '+['OrbitBot','Harbor','Atlas'][i]
+  $('transport').textContent=['Use a private bot chat. For phone checks, tap “Share my own contact” and confirm the ID on the PC.','Choose a slash command in the bot DM. Options are shown here as plain text.','Use /am followed by the command name if a workspace command conflicts. Results appear in this DM.'][i]
+  const thread=$('thread')
+  thread.replaceChildren()
+  let denied=false
+  for(let line of scenes[scene.value]){
+    const mine=/^[/>]/.test(line)
+    if(mine)denied=view&&/^\/(ask|send|summary|cancel)\b/.test(line)
+    if(!mine&&denied){
+      if(thread.lastChild.classList.contains('mine'))line='Operator access required.'
+      else continue
+    }
+    if(line==='HELP')line=['Commands',...commands,...(view?[]:writes),'/help'].join('\n')
+    const bubble=document.createElement('div'),label=document.createElement('b')
+    bubble.className=mine?'bubble mine':'bubble'
+    label.textContent=mine?'You':line.startsWith('*')?'Agent answer':'Agent Monitor'
+    bubble.append(label,line.replace(/^[*>]/,'').replace('is ID.', 'is '+['70000421','900000000000000031','UDEMO041'][i]+'.'))
+    thread.append(bubble)
+  }
+  $('context').textContent=({
+    'Ignored traffic':'No reply to plain messages, edits or group traffic.',
+    'Denial':'Unlisted sender. Only one ID notice per hour, regardless of the selected role.',
+    'Pagination':'Shortened pages illustrate ordered delivery.',
+    'Delayed or stale':i===2?'A stale status snapshot can trigger a retry. Slack slash commands are fresh at socket receipt.':'An old command must be sent again.'
+  })[scene.value]||(view?'View access allows inspection. Write commands are denied.':'Operator access includes prompts and cancellation of your own queued items.')
+  if(scene.value==='Delayed or stale'&&i===2){thread.lastChild.remove();thread.lastChild.remove()}
+}
+adapter.onchange=()=>{if(scene.value==='Slack collision')scene.value='Help';show()}
+scene.onchange=$('level').onchange=show
+show()
+</script>
+</main>
+</html>

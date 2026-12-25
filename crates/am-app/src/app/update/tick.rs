@@ -17,6 +17,7 @@ impl App {
             let active_id = self.active_floor_id();
             let mut tasks: Vec<Task<Message>> = vec![];
             self.ticks += 1;
+            self.bots.poll(&mut *self.backend);
             self.faults.tick();
             if self.win_save && self.ticks % 45 == 0 {
                 if let Some(main) = self.main_win {

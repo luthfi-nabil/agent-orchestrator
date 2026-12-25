@@ -19,6 +19,7 @@ mod attach;
 mod auto_map;
 mod automations;
 mod board_drag;
+mod bots;
 mod bridge;
 mod chat;
 mod chat_map;
@@ -31,6 +32,11 @@ mod fake_activity;
 mod fake_ai_job;
 mod fake_assist;
 mod fake_auto;
+#[allow(
+    dead_code,
+    reason = "M28-U consumes the demo control lane after API freeze"
+)]
+mod fake_bots;
 mod fake_chat;
 mod fake_handoff;
 mod fake_media;
@@ -139,6 +145,7 @@ fn main() -> iced::Result {
     iced::daemon(
         move || {
             let backend: Box<dyn bridge::Backend> = if demo {
+                fake_bots::reset();
                 Box::new(fake::FakeBackend::new())
             } else {
                 Box::new(engine_backend::EngineBackend::new())

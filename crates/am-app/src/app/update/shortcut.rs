@@ -15,7 +15,12 @@ impl App {
                 if self.term_focused && !s.works_in_terminal() {
                     return Task::none();
                 }
-                if self.tabs.is_empty() && !matches!(s, Shortcut::Sheet | Shortcut::Focus(_)) {
+                if self.tabs.is_empty()
+                    && !matches!(
+                        s,
+                        Shortcut::Sheet | Shortcut::Focus(_) | Shortcut::Screen(Screen::Bots)
+                    )
+                {
                     return Task::none();
                 }
                 match s {
@@ -48,10 +53,15 @@ impl App {
                         }
                     }
                     Shortcut::Focus(forward) => {
-                        return if forward {
+                        let step = if forward {
                             iced::widget::operation::focus_next()
                         } else {
                             iced::widget::operation::focus_previous()
+                        };
+                        return if self.screen == Screen::Bots {
+                            step.chain(screens::bots::control::reveal())
+                        } else {
+                            step
                         };
                     }
                 }

@@ -1,0 +1,3 @@
+M28-E: Implement the Slack adapter of plan section 1.1 (Socket Mode and Web API) through the shared trait, with the lead amendments, L4 above all. Test both credentials, scopes, team and direct-message proof, ACK in time, duplicates, reconnect with a fresh URL, 429, slash collisions and the /am form against a local fake server on 127.0.0.1. Run the shared command fixtures.
+Own only crates/am-engine/src/bots/slack.rs and crates/am-engine/src/bots/slack/**.
+CARGO_TARGET_DIR=D:\Koding\AgentMonitor\app\target-m28-slack

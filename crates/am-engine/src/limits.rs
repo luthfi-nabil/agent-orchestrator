@@ -476,7 +476,7 @@ impl Floor {
     }
 
     /// Whether `id` should be excluded from 5-minute limit-check wakes and new limit-status
-    /// notes: missing or archived agents, and temps whose assigned cards are all `done`.
+    /// notes: missing, archived or handed-off agents, and temps whose assigned cards are all `done`.
     pub(crate) fn is_limit_check_excluded(&self, id: &str) -> bool {
         if self.teardowns.is_tearing_down(id) {
             return true;
@@ -484,7 +484,7 @@ impl Floor {
         let Some(rec) = self.registry.get(id) else {
             return true;
         };
-        if rec.archived {
+        if rec.archived || rec.handed_off_to.is_some() {
             return true;
         }
         if !rec.is_temp {

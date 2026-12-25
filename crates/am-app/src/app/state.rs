@@ -29,6 +29,7 @@ pub enum Screen {
     Automations,
     /// Secrets and the webhook listener, shared by every folder (S11, milestone 8).
     Connections,
+    Bots,
     /// Meetings of this folder and the start dialog (milestone 10).
     Meetings,
     /// Recording and speech settings, shared by every folder (milestone 10).
@@ -207,6 +208,7 @@ pub enum NewCardMsg {
 #[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum Message {
+    Bots(crate::bots::Action),
     /// A link of a post or question was clicked (only web and mail links open).
     OpenLink(String),
     Tick,
@@ -812,6 +814,7 @@ pub struct ProvUi {
 
 pub struct App {
     pub backend: Box<dyn Backend>,
+    pub bots: crate::bots::Bots,
     pub mode: Mode,
     pub t: Tokens,
     /// Snapshot of the active tab's floor.

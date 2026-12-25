@@ -670,6 +670,7 @@ impl Floor {
     ) {
         let (act, subject, body) = (sent.act, sent.subject.clone(), sent.body.clone());
         let reply = sent.in_reply_to.clone();
+        let copied_names: Vec<_> = post.attachments.iter().map(|a| a.name.clone()).collect();
         // The post is written before the outbox file moves, so a crash routes it again at most.
         let is_question = post.tag == Tag::Question;
         if !self.chat_append(post) {
@@ -679,6 +680,7 @@ impl Floor {
             }
             return;
         }
+        self.bot_reply(sender, reply.as_deref(), &body, &copied_names);
         if is_question {
             self.emit_board(); // a question with no card is listed in Ask me
         }

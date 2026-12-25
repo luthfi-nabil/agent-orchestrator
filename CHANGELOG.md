@@ -2,6 +2,31 @@
 
 All notable changes to **Agent Monitor** (desktop app) are documented in this file.
 
+## [0.2.3] - 2026-12-25
+
+Feature release. It adds **Remote control bots for Telegram, Discord, and Slack (Connections)**, **Open preview** for finished AI PRD drafts, and excludes handed-off agents from five-minute usage-limit checks.
+
+### Remote Control Bots (Telegram, Discord, Slack)
+- **Connections & Manage access screens**: App-wide **Settings → Connections** (works even with no project tab open) with setup guides, masked credential entry (`BotSecret`, excluded from undo history), **Test connection**, **Replace**, **Remove**, per-platform **Enable/Disable**, **Disable all**, and **Manage access** allow-list management.
+- **In-process runtime & sealed storage**: Dedicated `bot-storage` and `bot-network` threads inside `am-engine` with outbound-only connections (no new listening port). Credentials are stored in dedicated `SecretStore` slots (`bot/...`, unreachable from `am-helper` and agent environments), and `connections.json` is sealed with HMAC-SHA256 alongside a rotating `audit.jsonl` log.
+- **DM-only allow-list & identity binding**: Empty allow-lists reject all commands; unknown senders receive only their own User ID at most once per hour. Supports User ID (recommended), Username (5-minute confirmation with takeover protection), and Telegram one-use self-contact Phone verification. Groups, channels, MPIMs, and bots are rejected.
+- **View & Operator commands**:
+  - **View**: `/projects`, `/use`, `/agents`, `/agent`, `/board`, `/limits`, `/usage`, `/queue`, `/help`. Local read commands and `/cancel` produce zero queue, job, or PTY writes.
+  - **Operator** (requires explicit risk acknowledgement): `/send`, `/ask`, `/summary`, `/cancel`. Submissions enqueue idle-only user prompts (4,000 UTF-8 byte cap, never `Steer` or permission bypass).
+  - **Correlated replies (US-6)**: Agent replies with matching `in_reply_to` route back to the originating DM with safe attachment basenames (no file uploads).
+- **Slack Socket Mode (L4)**: Uses live WebSocket receipt timestamps and `envelope_id` + invocation-fingerprint deduplication without opening a "Working…" modal (`views.open`).
+
+### AI Assisted PRD Generation
+- **Open preview when the draft is ready (AMN-193)**: The page now shows an **Open preview** button when the draft is finished. You no longer have to go back to the PRD list to find it. If the review was cancelled or failed, the button opens the draft the writer made.
+
+### Usage Limits
+- **Handed-off agents excluded (AMN-208)**: Agents that have already been handed off (`handed_off_to` set) are skipped during five-minute provider usage-limit polling.
+
+### Known Issues & Verification Status
+- **Offline-verified vs. user-live-pending**: All offline acceptance criteria (AC-1.1 through AC-7.3), security review checks, and offline gates passed using fake/loopback transports, isolated temporary app data, and a real `cmd.exe` PTY (`docs/test-report-m28.md` PASS offline; `docs/review-m28.md` MERGE-READY). Live end-to-end verification against real Telegram, Discord, and Slack accounts is pending user testing.
+- **Same-account Windows Credential Manager (AMN-205)**: Because bots run in-process in v0.2.3, other programs running under the same Windows user account can deliberately read Windows Credential Manager entries. Disclosed on the Connections setup screen and in `docs/connections.md`.
+- **Strict reply prose sanitizer**: Agent replies containing `/`, `%`, `=`, `$`, `` ` ``, or `word.ext` substrings are replaced with `[withheld for privacy]` to prevent accidental path or secret disclosure.
+
 ## [0.2.2] - 2026-12-24
 
 Feature release. It adds **AI review of workflow files and PRDs**, **AI Assisted PRD Generation**, **PRD template subsections**, **board drag and drop**, **undo and redo in text boxes**, and an **Agents list that scrolls both ways**. It also fixes a queued message that could be typed too early after a restart, makes the installer say why it refuses a folder, and stops inherited `*_TOKEN` variables from reaching agents.

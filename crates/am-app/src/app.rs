@@ -6,6 +6,8 @@ mod activity_tests;
 #[cfg(test)]
 mod assist_tests;
 #[cfg(test)]
+mod bot_tests;
+#[cfg(test)]
 mod clear_dialog_tests;
 #[cfg(test)]
 mod edit_confirm_tests;
@@ -105,6 +107,7 @@ impl App {
         let ai_pick = crate::ai_job::AiPicks::load(&*backend);
         let mut app = Self {
             backend,
+            bots: Default::default(),
             mode,
             t: Tokens::for_mode(mode),
             floor: None,
@@ -202,6 +205,7 @@ impl App {
         // Restore the tabs of the last run: the engine opens every floor in order and starts the
         // front one first; the others start behind it ("starting…" until their first state).
         let restored = app.backend.restore_tabs();
+        app.bots.poll(&mut *app.backend);
         let mut failed = Vec::new();
         for (path, res) in restored.tabs {
             match res {
@@ -273,6 +277,7 @@ impl App {
             Ok("automations") => tasks.push(Task::done(Message::Nav(Screen::Automations))),
             Ok("meetings") => tasks.push(Task::done(Message::Nav(Screen::Meetings))),
             Ok("media") => tasks.push(Task::done(Message::Nav(Screen::Media))),
+            Ok("bots") => tasks.push(Task::done(Message::Nav(Screen::Bots))),
             Ok("connections") => tasks.push(Task::done(Message::Nav(Screen::Connections))),
             Ok("guardrails") => tasks.push(Task::done(Message::Nav(Screen::Guardrails))),
             Ok("newcard") => {
@@ -948,7 +953,11 @@ impl App {
         if let Message::WindowFocusIn(win, false) = &message {
             self.board_drag_hook(crate::board_drag::DragMsg::Unfocused(*win));
         }
+        let was_bots = self.screen == Screen::Bots;
         let task = self.update_main(message);
+        if was_bots && self.screen != Screen::Bots {
+            self.bots.cancel();
+        }
         self.undo_doc_sync();
         if !ticked {
             self.undo_scope_sync();
@@ -963,6 +972,27 @@ impl App {
 
     fn update_main(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::Bots(crate::bots::Action::Audit(on)) => {
+                self.bots.audit = on;
+                self.update_nav(Message::Nav(Screen::EventLog))
+            }
+            Message::Bots(action) => {
+                let reset_scroll = matches!(
+                    action,
+                    crate::bots::Action::Home
+                        | crate::bots::Action::Access(_)
+                        | crate::bots::Action::New(_)
+                        | crate::bots::Action::EditGrant(_)
+                );
+                self.bots.update(action, &mut *self.backend);
+                if reset_scroll {
+                    return iced::widget::operation::snap_to(
+                        "bot-scroll",
+                        iced::widget::operation::RelativeOffset::START,
+                    );
+                }
+                Task::none()
+            }
             Message::Tick => self.update_tick(message),
             Message::ToggleTheme
             | Message::Nav(..)

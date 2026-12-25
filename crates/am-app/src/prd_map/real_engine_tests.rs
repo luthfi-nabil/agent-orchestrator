@@ -351,6 +351,11 @@ fn a_generation_draft_comes_with_review_notes_and_accept_creates_the_prd() {
     assert!(d.review.as_deref().unwrap().contains("Good."));
     assert_eq!(d.rewrite.as_deref(), Some("## Goals\nBetter."));
     assert_eq!(d.prompt, "A login screen with SSO");
+    // the generation page offers this draft
+    assert_eq!(
+        r.app.finished_draft(r.fid).map(|f| &f.draft),
+        Some(&d.draft)
+    );
     // preview + apply the reviewer's revision
     r.send_ai(PrdAiMsg::DraftOpen(d.draft.clone()));
     assert_eq!(r.app.draft_text(r.fid), d.text);

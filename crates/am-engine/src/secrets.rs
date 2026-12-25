@@ -270,7 +270,10 @@ pub fn run_helper_with(
             let names = AppState::load(app_json)
                 .map(|s| s.secret_names)
                 .unwrap_or_default();
-            for n in names {
+            for n in names
+                .into_iter()
+                .filter(|n| secretname::validate_name(n).is_ok())
+            {
                 // harmless: stderr or the lock file cannot be written; nothing else to tell
                 let _ = writeln!(out, "{n}");
             }
@@ -824,5 +827,55 @@ mod tests {
             run_helper_with(&store, &d.join("app.json"), &a0, None, &mut out, &mut err),
             0
         );
+    }
+
+    #[test]
+    fn s4_helper_never_lists_or_exposes_forged_bot_credentials() {
+        let (s, store, d) = setup("bot-guard");
+        s.save("VALID_KEY", "valid-secret-1234").unwrap();
+        store
+            .set("bot/Telegram/123/token", "tg-bot-token-secret")
+            .unwrap();
+        store
+            .set("bot/Slack/456/app", "xapp-slack-app-secret")
+            .unwrap();
+
+        let app_json = d.join("app.json");
+        let mut state = AppState::load(&app_json).unwrap();
+        state.secret_names.push("bot/Telegram/123/token".into());
+        state.secret_names.push("bot/Slack/456/app".into());
+        state.save(&app_json).unwrap();
+
+        let (mut out, mut err) = (vec![], vec![]);
+        assert_eq!(
+            run_helper_with(
+                &store,
+                &app_json,
+                &args(&["list"]),
+                None,
+                &mut out,
+                &mut err
+            ),
+            0
+        );
+        let listed = String::from_utf8(out).unwrap();
+        assert!(listed.contains("VALID_KEY"), "{listed}");
+        assert!(!listed.contains("bot/"), "{listed}");
+
+        for forged in [
+            "bot/Telegram/123/token",
+            "VALID_KEY,bot/Telegram/123/token",
+            "bot/Slack/456/app,VALID_KEY",
+        ] {
+            let (mut out, mut err) = (vec![], vec![]);
+            let mut a = args(&["run", forged, "--"]);
+            a.extend(shell("echo %VALID_KEY%", 0));
+            let code = run_helper_with(&store, &app_json, &a, None, &mut out, &mut err);
+            assert_eq!(code, 3, "forged={forged}");
+            let err_s = String::from_utf8(err).unwrap();
+            assert!(!err_s.contains("tg-bot-token-secret"), "{err_s}");
+            assert!(!err_s.contains("xapp-slack-app-secret"), "{err_s}");
+            assert!(!err_s.contains("valid-secret-1234"), "{err_s}");
+        }
     }
 }

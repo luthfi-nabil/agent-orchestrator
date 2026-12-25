@@ -392,6 +392,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let head = container(
         row![
             page_title(&t, "Event log"),
+            btn_sm(
+                &t,
+                "Bots · all projects",
+                Btn::Default,
+                Some(Message::Bots(crate::bots::Action::Audit(true)))
+            ),
             mono(".agentmonitor\\log.jsonl", TS_XS, t.text_faint),
             grow(),
             ui.note

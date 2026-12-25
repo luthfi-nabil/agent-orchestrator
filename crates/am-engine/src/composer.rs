@@ -219,7 +219,7 @@ type CopyResult = Result<Vec<Vec<Attachment>>, String>;
 pub(crate) enum Job {
     /// A composer message: queue it.
     Add {
-        item: QueueItem,
+        item: Box<QueueItem>,
         steer: bool,
         top: bool,
         wake_note: Option<String>,
@@ -465,7 +465,7 @@ impl Floor {
             agent: agent.to_owned(),
             dirs: vec![dir],
             job: Job::Add {
-                item,
+                item: Box::new(item),
                 steer,
                 top,
                 wake_note,
@@ -644,6 +644,10 @@ impl Floor {
         };
         match rt.queue.edit_with(item, text, attachments) {
             Ok(()) => {
+                if item.starts_with("q-bot-") {
+                    rt.bot_outcomes
+                        .push((item.to_owned(), crate::BotOutcome::Cancelled));
+                }
                 for a in removed.iter().filter(|a| a.kind != AttachmentKind::Folder) {
                     let _ = fs::remove_file(&a.path); // harmless: a copy of ours; the original is untouched
                 }
@@ -697,7 +701,7 @@ impl Floor {
                 Ok(mut recs),
             ) => {
                 item.attachments = recs.pop().unwrap_or_default();
-                self.finish_add(&agent, item, steer, top, wake_note);
+                self.finish_add(&agent, *item, steer, top, wake_note);
             }
             (Job::Add { .. }, Err(why)) | (Job::Edit { .. }, Err(why)) => {
                 self.fault(

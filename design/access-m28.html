@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'unsafe-inline'; form-action 'none'">
+<title>Access · Agent Monitor</title>
+<link rel="stylesheet" href="styles-m28.css">
+<header class="row"><strong class="brand-mark">A</strong><b>Agent Monitor</b>
+<a id="bots" hidden href="connections-m28.html#mixed"></a>
+<button class="btn sm end" onclick="document.documentElement.dataset.theme=document.documentElement.dataset.theme==='light'?'dark':'light'">Light / dark</button></header>
+<nav class="m27-mockbar"><b>M28 · Offline demo</b>
+<a  href="connections-m28.html">Connections</a>
+<a aria-current="page" href="access-m28.html">Access</a>
+<a  href="chat-m28.html">Chat</a>
+<label><input type="checkbox" id="empty" onchange="edit()"> No open projects</label>
+<label><input type="checkbox" onchange="indicator(1,this.checked?0:3,1)"> All bots off</label></nav>
+<main class="m27-stack">
+<script>
+const $ = id => document.getElementById(id)
+const platforms = ['Telegram','Discord','Slack']
+function indicator(connected,enabled,errors) {
+  $('bots').hidden = !enabled
+  $('bots').textContent = 'Bots '+connected+'/'+enabled+' · '+errors+(errors===1?' error':' errors')
+}
+</script>
+
+<div class="row"><a href="connections-m28.html">Settings / Connections</a> / <h1>Access</h1>
+<label class="end">Bot <select class="select" id="platform" onchange="switchBot()"><option>Telegram</option><option>Discord</option><option>Slack</option></select></label></div>
+<p class="muted">Only approved IDs can use commands in direct messages. An unknown account gets its own ID at most once an hour.</p>
+<div role="status" id="status" tabindex="-1"></div>
+<div class="grid">
+<div class="m27-stack">
+<section class="panel"><div class="panel-head"><h2>Rejected attempts</h2></div><div class="panel-body" id="attempts"></div></section>
+<section class="panel"><div class="panel-head"><h2>Allow list</h2><button class="btn sm end" onclick="edit();$('identity').focus()">New entry</button></div>
+<div id="list" class="panel-body"></div></section>
+</div>
+<section class="panel"><div class="panel-head"><h2 id="heading">New entry</h2></div>
+<form class="panel-body" id="grant" autocomplete="off">
+<label>Identify by <select class="select" id="kind" onchange="$('identity').value='';hint()"><option>User ID</option><option>Username</option><option>Phone</option></select></label>
+<label><span id="caption"></span><input id="identity" class="input" maxlength="40" required></label>
+<p class="muted" id="help"></p><p class="muted" id="why"></p>
+<label>Access <select id="role" class="select" onchange="risk()"><option>View</option><option>Operator</option></select></label>
+<p id="rights"></p>
+<label class="note warn" id="ackBox" hidden><input type="checkbox" id="ack"> I understand operators can prompt agents that skip permission checks, without my approval for each prompt.</label>
+<div class="block"><h3>Projects</h3>
+<label><input type="checkbox" id="all" onchange="scopeChanged()"> All open projects, including future ones</label>
+<div id="projects" class="m27-stack"></div>
+<p class="muted">No selection grants access to zero projects.</p></div>
+<p class="bad" role="alert" id="error"></p>
+<div class="row"><button class="btn primary">Save entry</button><button type="button" class="btn" onclick="edit()">Cancel</button></div></form></section>
+<section class="panel"><div class="panel-head"><h2>Identity checks</h2></div>
+<div class="panel-body"><p>Verify the observed ID on this PC within five minutes. The first command is rejected. Send a fresh command after confirmation.</p>
+<div id="checks" class="m27-stack"></div>
+<p class="note warn" id="mismatch"></p></div></section>
+</div>
+<script>
+indicator(1,3,1)
+const ids=['70000421','900000000000000031','UDEMO041']
+const observed=['70000422','900000000000000032','UDEMO042']
+const existing=['70000423','900000000000000033','UDEMO043']
+const projects=['Northwind','Orchard']
+const records=existing.map((id,i)=>[
+  {kind:'Username',value:'river.demo',id,role:'View',scope:['Northwind']},
+  {kind:'Username',value:'fern.demo',role:'View',scope:['Orchard'],candidate:observed[i],until:Date.now()+300000}
+])
+let i, entries, index=-1, acknowledged=false
+const safe=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+function switchBot(){
+  i=$('platform').selectedIndex
+  entries=records[i]
+  $('status').textContent=''
+  $('kind').options[2].disabled=i!==0
+  $('why').textContent=['Telegram accepts only the sender’s own contact. Forwarded or typed numbers are rejected.','Discord bots cannot read phone numbers.','A profile phone does not prove ownership.'][i]
+  $('attempts').innerHTML=`<div>${platforms[i]} · ${ids[i]}<br><span class="muted">2026-12-25 09:12:04 UTC · Unknown ID</span></div>
+  <button class="btn" onclick="edit();$('identity').value=ids[i];$('identity').focus()">Add ${ids[i]}</button>`
+  edit()
+  draw()
+}
+function hint(){
+  const k=$('kind').selectedIndex
+  $('caption').textContent=$('kind').value
+  $('help').textContent=['Recommended. Account renames keep the same ID.','Use the exact account handle. Confirm its ID before access starts.','Use international format. In the bot DM tap “Share my own contact”. Confirm the matching ID here.'][k]
+}
+function risk(){
+  const op=$('role').selectedIndex===1
+  $('rights').textContent=op?'Can also send prompts, request summaries and cancel own waiting items.':'Can inspect project status, usage and queues.'
+  $('ackBox').hidden=!op||acknowledged
+  $('ack').required=!$('ackBox').hidden
+}
+function scopeChanged(){
+  document.querySelectorAll('#projects input').forEach(el=>el.disabled=$('all').checked)
+}
+function edit(n=-1){
+  index=n
+  const e=entries[n]
+  $('grant').reset()
+  $('ack').checked=false
+  $('error').textContent=''
+  $('heading').textContent=e?'Edit entry':'New entry'
+  $('identity').value=e?.value||''
+  $('kind').value=e?.kind||'User ID'
+  $('role').value=e?.role||'View'
+  $('all').checked=!!e?.all
+  $('projects').innerHTML=$('empty').checked?'No open projects.':projects.map(p=>`<label><input type="checkbox" value="${p}" ${e?.scope.includes(p)?'checked':''}> ${p}</label>`).join('')
+  hint();risk();scopeChanged()
+}
+function draw(){
+  $('list').innerHTML=entries.map((e,n)=>`<div class="block">
+  <b>${e.kind} · ${safe(e.value)}</b>
+  <span>${e.id?'Bound ID '+e.id:'Pending · No access'} · ${e.role}<br>${e.all?'All current and future projects':e.scope.join(', ')||'No projects'}</span>
+  <div class="row"><button class="btn sm" onclick="edit(${n});$('identity').focus()">Edit</button>
+  <button class="btn sm danger" onclick="revoke(${n})">Revoke</button></div></div>`).join('')||'<p class="note warn">Nobody can run commands. Add an ID from rejected attempts.</p>'
+  $('checks').innerHTML=entries.map((e,n)=>{
+    if(e.id)return ''
+    const live=e.until>Date.now()
+    return `<div class="block"><b>${safe(e.value)}</b>
+    ${live?`Observed ID ${e.candidate} · <span id="clock${n}"></span>
+    <div class="row"><button class="btn primary" onclick="confirmId(${n})">Confirm ID</button>
+    <button class="btn" onclick="expire(${n},'Rejected')">Reject</button>
+    <button class="btn sm" onclick="expire(${n},'Expired')">Simulate expiry</button></div>`:
+    `${e.reason||'Waiting'} · Send a fresh ${e.kind==='Phone'?'own contact':'command'}.
+    <button class="btn" onclick="match(${n})">Simulate ${e.kind==='Phone'?'own contact':'matching DM'}</button>`}</div>`
+  }).join('')||'No pending checks.'
+  $('mismatch').hidden=!entries.some(e=>e.id===existing[i]&&e.value==='river.demo')
+  $('mismatch').textContent='Username mismatch · river.demo now belongs to '+ids[i]+'. Attempt denied. Access stays with '+existing[i]+'.'
+  tick()
+}
+function tick(){
+  entries.forEach((e,n)=>{
+    if(e.id||!$('clock'+n))return
+    const t=Math.ceil((e.until-Date.now())/1000)
+    if(t<=0)return expire(n,'Expired')
+    $('clock'+n).textContent='Expires in '+Math.floor(t/60)+'m '+t%60+'s'
+  })
+}
+function match(n){
+  const e=entries[n]
+  e.candidate=i===2?'UDEMO'+(100+n):String(BigInt(observed[i])+BigInt(10+n))
+  e.until=Date.now()+300000
+  draw()
+}
+function expire(n,reason){
+  Object.assign(entries[n],{until:0,reason,candidate:null})
+  $('status').textContent=reason+' · No access granted.'
+  draw()
+}
+function confirmId(n){
+  const e=entries[n]
+  if(!(e.until>Date.now()))return expire(n,'Expired')
+  if(entries.some(a=>a.id===e.candidate))return expire(n,'Duplicate ID')
+  e.id=e.candidate
+  $('status').textContent='ID confirmed. Send a new command.'
+  edit();draw();$('status').focus()
+}
+function revoke(n){
+  entries.splice(n,1)
+  $('status').textContent='Revoked. Pending confirmation and remote replies blocked. Local queue items remain.'
+  edit();draw();$('status').focus()
+}
+$('grant').onsubmit=event=>{
+  event.preventDefault()
+  const value=$('identity').value.trim(),kind=$('kind').value,role=$('role').value
+  const pattern=[i===2?/^[UW][A-Z0-9]{3,24}$/:/^[1-9]\d{0,19}$/, /^@?[\w.-]{2,32}$/, /^\+[1-9]\d{7,14}$/][$('kind').selectedIndex]
+  if(!pattern.test(value))return $('error').textContent='Check the '+kind+' format for '+platforms[i]+'.'
+  if(entries.some((e,n)=>n!==index&&((kind==='User ID'&&e.id===value)||(e.kind===kind&&e.value===value))))return $('error').textContent='This identity already has an entry.'
+  const old=entries[index]
+  const id=kind==='User ID'?value:old?.kind===kind&&old.value===value?old.id:null
+  const scope=$('empty').checked?old?.scope||[]:Array.from(document.querySelectorAll('#projects :checked'),el=>el.value)
+  entries[index<0?entries.length:index]={kind,value,role,id,scope,all:$('all').checked}
+  if(role==='Operator') acknowledged=true
+  $('status').textContent=id?'Saved · '+role:'Saved. Waiting for identity confirmation.'
+  edit();draw();$('status').focus()
+}
+if(platforms.includes(location.hash.slice(1))) $('platform').value=location.hash.slice(1)
+switchBot()
+setInterval(tick,1000)
+</script>
+</main>
+</html>

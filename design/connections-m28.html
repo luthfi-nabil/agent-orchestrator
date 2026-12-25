@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'unsafe-inline'; form-action 'none'">
+<title>Connections · Agent Monitor</title>
+<link rel="stylesheet" href="styles-m28.css">
+<header class="row"><strong class="brand-mark">A</strong><b>Agent Monitor</b>
+<a id="bots" hidden href="connections-m28.html#mixed"></a>
+<button class="btn sm end" onclick="document.documentElement.dataset.theme=document.documentElement.dataset.theme==='light'?'dark':'light'">Light / dark</button></header>
+<nav class="m27-mockbar"><b>M28 · Offline demo</b>
+<a aria-current="page" href="connections-m28.html">Connections</a>
+<a  href="access-m28.html">Access</a>
+<a  href="chat-m28.html">Chat</a>
+<label>Snapshot <select class="select" id="preset" onchange="resetCards(this.value)"><option>First setup</option><option>Mixed status</option><option>All saved</option></select></label>
+<label>Next outcome <select class="select" id="outcome"></select></label></nav>
+<main class="m27-stack">
+<script>
+const $ = id => document.getElementById(id)
+const platforms = ['Telegram','Discord','Slack']
+function indicator(connected,enabled,errors) {
+  $('bots').hidden = !enabled
+  $('bots').textContent = 'Bots '+connected+'/'+enabled+' · '+errors+(errors===1?' error':' errors')
+}
+</script>
+
+<div class="actions"><span class="muted">Settings /</span><h1>Connections</h1>
+<button class="btn danger end" onclick="cards.forEach(c=>stop(c)); render(); announce('All bots off.')">Disable all</button>
+<div id="notice" role="status"></div></div>
+<p>Across all projects · Direct messages only · Keep this PC awake and Agent Monitor open.</p>
+<div class="note warn"><b>Before you connect</b>
+<p>Other programs running under the same Windows account could read a saved token. Platform servers can see project names, card titles and agent answers. Telegram bot chats lack end-to-end encryption.</p>
+<p>Operators can prompt agents that skip permission checks. An empty allow list blocks every command. You can still enable a bot to discover your ID.</p></div>
+<p class="muted">Demo only. Leave credentials blank and use Simulate save. Test checks identity without enabling the bot or registering commands.</p>
+<div class="grid" id="cards"></div>
+<script>
+const reasons = {
+  Success:'',
+  'Invalid credential':'Credential rejected. Replace it before retrying.',
+  'Missing scope':'Missing permission. Check the guide and reinstall the app.',
+  Conflict:'Another session owns this bot. Stop it or remove the existing webhook.',
+  Offline:'Network offline.',
+  Throttled:'Platform rate limit reached.',
+  'Storage unavailable':'Windows Credential Manager unavailable. Restore access and retry.',
+  'Deletion failed':'Deletion failed. Credentials remain saved. Retry removal.',
+  'Access file changed':'Access data failed verification. Restore a trusted copy before enabling.'
+}
+Object.keys(reasons).forEach(k=>$('outcome').add(new Option(k,k)))
+const guides = [
+ ['Create a bot in BotFather with /newbot. Use private chat only. No group permissions are needed. Remove any webhook and stop other pollers.',
+  'For phone matching, tap “Share my own contact” in the private chat and confirm the observed ID on this PC.'],
+ ['Create an application and bot in Discord Developer Portal. Copy the application ID. Install with bot and applications.commands, no elevated permissions or privileged intents.',
+  'Allow bot DMs. Use Gateway for application commands in bot DMs only.'],
+ ['Create a Slack app for one workspace. Enable Socket Mode and interactivity. Give the app token connections:write and the bot commands, im:read, chat:write and users:read.',
+  'Enable app DMs. Register /am and available commands from Chat → Help. Install or reinstall after scope changes. Use /am help for name conflicts.']
+]
+const names=['OrbitBot','Harbor','Atlas · Studio']
+let cards
+function announce(msg){$('notice').textContent=msg}
+function stop(c,state='Off'){
+  clearTimeout(c.timer)
+  c.state=state
+  c.error=''
+  c.confirm=false
+}
+function resetCards(mode){
+  cards?.forEach(c=>{stop(c);clearTimeout(c.check)})
+  cards=platforms.map((_,i)=>({
+    saved:mode!=='First setup', test:'', app:mode==='First setup'?'':'900000000000000021',
+    state:mode==='Mixed status'?['Connected','Connecting','Error'][i]:'Off',
+    error:mode==='Mixed status' && i===2?reasons['Missing scope']:''
+  }))
+  announce('')
+  render()
+}
+function render(){
+  const focus=document.activeElement.id
+  const count=s=>cards.filter(c=>c.state===s).length
+  indicator(count('Connected'),3-count('Off'),count('Error'))
+  $('cards').innerHTML=cards.map((c,i)=>{
+    const enabled=c.state!=='Off', editing=!c.saved||c.edit
+    const button=(action,label,style='',disabled=false)=>`<button id="${action}${i}" class="btn ${style}" ${disabled?'disabled':''} onclick="act(${i},'${action}')">${label}</button>`
+    return `<section class="panel" aria-label="${platforms[i]}">
+    <div class="panel-head"><h2>${platforms[i]}</h2><span class="pill end ${c.error?'bad':c.state==='Connected'?'ok':''}">${c.state}</span></div>
+    <div class="panel-body">
+    <div class="row"><label><input id="switch${i}" role="switch" type="checkbox" ${enabled?'checked':''} onchange="act(${i},'switch')"> Enabled</label>
+    ${c.state==='Connecting'?button('cancel','Cancel'):c.state==='Connected'?names[i]:c.error?button('retry','Retry'):''}</div>
+    ${c.error?`<p role="alert" class="bad">${c.error}</p>`:''}
+    <details ${c.open?'open':''} ontoggle="cards[${i}].open=this.open"><summary>Setup guide</summary><ol>
+    ${guides[i].map(g=>'<li>'+g+'</li>').join('')}
+    <li>Paste credentials into the masked fields here in the app. Save and test the connection.</li>
+    <li>Add your user ID in Access, choose projects, enable the bot and send /help in a DM. To find your ID first, enable with no grants and check rejected attempts.</li></ol></details>
+    <div class="block">
+    ${c.saved?'<span class="pill ok">'+(i===2?'Bot and app tokens saved':'Bot token saved')+'</span>':''}
+    ${editing?`
+      ${i===1?'<label>Application ID<input class="input" inputmode="numeric" id="appId" oninput="cards[1].app=this.value.replace(/[^0-9]/g,\'\')" placeholder="Discord application ID"></label>':''}
+      ${(i===2?['Bot token','App token']:['Bot token']).map((t,j)=>`<label>${t}<input id="secret${i}-${j}" class="input" type="password" autocomplete="off" placeholder="Paste here in the app" onbeforeinput="event.preventDefault()" onpaste="event.preventDefault();this.placeholder='Paste simulated · discarded'"></label>`).join('')}
+      <div class="row">${button('save','Simulate save','primary')}${c.saved?button('back','Cancel'):''}</div>`:
+      `<div class="row">${button('edit','Replace')}${button('remove','Remove','danger')}</div>`}
+    ${c.confirm?`<div class="note warn">Disconnect ${platforms[i]} and delete ${i===2?'both saved tokens':'the saved token'}?</div><div class="row">${button('delete','Confirm removal','danger')}${button('back','Keep')}</div>`:''}
+    <div class="row">${button('test','Test connection','',c.testing)}<a href="access-m28.html#${platforms[i]}">Manage access →</a></div>
+    <p role="status">${c.test}</p></div></div></section>`
+  }).join('')
+  if($('appId')) $('appId').value=cards[1].app
+  if(focus) $(focus)?.focus({preventScroll:true})
+}
+function act(i,a){
+  const c=cards[i], result=$('outcome').value
+  const error=result==='Deletion failed'?'':reasons[result]
+  const report=msg=>announce(platforms[i]+' · '+msg)
+  report('')
+  if(a==='edit') {c.edit=true;c.confirm=false}
+  if(a==='remove') c.confirm=true
+  if(a==='back') c.edit=c.confirm=false
+  if(a==='delete'||a==='save'){
+    if(a==='save' && result==='Storage unavailable') return report(error)
+    stop(c)
+    clearTimeout(c.check)
+    c.test=''
+    c.testing=c.edit=false
+    if(a==='delete' && ['Deletion failed','Storage unavailable'].includes(result)){
+      report(reasons[result]+' Bot off. Retry Remove.')
+    } else {
+      c.saved=a==='save'
+      if(i===1) c.app=c.saved?(c.app||'900000000000000021'):''
+      report(c.saved?'Saved in demo. Test before enabling.':'Credentials removed.')
+    }
+  }
+  if(a==='test'){
+    c.testing=true
+    c.test='Testing…'
+    c.check=setTimeout(()=>{
+      c.testing=false
+      c.test=!c.saved?'Test failed. Save credentials first.':error?'Test failed. '+error:'Test passed · '+names[i]
+      report(c.test)
+      render()
+    },1000)
+  }
+  if(a==='cancel'||(a==='switch'&&c.state!=='Off')) stop(c)
+  else if(a==='switch'||a==='retry'){
+    if(!c.saved){render();return report('Save credentials before enabling.')}
+    stop(c,'Connecting')
+    c.timer=setTimeout(()=>{
+      c.state=error?'Error':'Connected'
+      c.error=error
+      if(['Offline','Throttled'].includes(result)) {
+        c.error+=' Retrying in 30 seconds.'
+        c.timer=setTimeout(()=>act(i,'retry'),30000)
+      }
+      render()
+      report(c.error||'Connected · '+names[i])
+    },2000)
+  }
+  render()
+  if(a==='remove') $('delete'+i).focus()
+  if(['back','delete','save','cancel'].includes(a)) $('switch'+i).focus()
+  if(a==='edit') document.querySelectorAll('section')[i].querySelector('input[type=password]').focus()
+}
+if(location.hash==='#mixed') $('preset').selectedIndex=1
+resetCards($('preset').value)
+</script>
+</main>
+</html>

@@ -400,6 +400,18 @@ pub(super) fn map_queue(
         }
         let copy_text = (!msg_parts.is_empty()).then(|| msg_parts.join("\n\n---\n\n"));
         let item = QueueItem {
+            bot: it.bot_origin.as_ref().and_then(|o| {
+                let platform = match o.platform.as_str() {
+                    "telegram" => crate::bridge::Platform::Telegram,
+                    "discord" => crate::bridge::Platform::Discord,
+                    "slack" => crate::bridge::Platform::Slack,
+                    _ => return None,
+                };
+                Some(crate::bridge::BotQueueLabel {
+                    platform,
+                    sender_id: o.sender_id.clone(),
+                })
+            }),
             id: it.id.clone(),
             source: map_source(it.source),
             who,

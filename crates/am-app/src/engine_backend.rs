@@ -780,6 +780,19 @@ impl Open {
 
 // ---- Backend ----------------------------------------------------------------------------------
 
+impl crate::bridge::BotBackend for EngineBackend {
+    fn bot_command(
+        &mut self,
+        command: crate::bridge::BotCommand,
+    ) -> Result<(), crate::bridge::Busy> {
+        self.engine.bot_command(command)
+    }
+
+    fn bot_events(&mut self) -> Vec<crate::bridge::BotEvent> {
+        self.engine.bot_events()
+    }
+}
+
 impl Backend for EngineBackend {
     fn open_floor(&mut self, path: PathBuf) -> Result<FloorId, String> {
         if !path.is_dir() {
@@ -840,6 +853,7 @@ impl Backend for EngineBackend {
                 .find(|f| f.floor == a)
                 .map(|f| clean_path(&f.path.to_string_lossy()))
         });
+        self.engine.start_bots();
         Restored { tabs, active }
     }
 

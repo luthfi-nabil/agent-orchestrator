@@ -1197,6 +1197,7 @@ impl FloorSim {
             return;
         }
         let it = QueueItem {
+            bot: None,
             id,
             source: QueueSource::User,
             who: "you".into(),

@@ -312,16 +312,30 @@ pub fn generate_page<'a>(app: &'a App) -> Element<'a, Message> {
         if !j.warnings.is_empty() {
             right = right.push(job_ui::warnings(&t, &j.warnings));
         }
-        if j.phase == crate::ai_job::AiJobPhase::Completed {
+        if let Some(d) = fid.and_then(|f| app.finished_draft(f)) {
+            let text = if d.review.is_some() {
+                "The draft is written and reviewed."
+            } else if d.reviewer.is_some() {
+                "The draft is written, but its review did not finish."
+            } else {
+                "The draft is written."
+            };
             right = right.push(callout(
                 &t,
                 CalloutKind::Info,
                 "i",
-                label(
-                    "The draft is ready: open it under AI drafts in the PRD list.",
-                    TS_SM,
-                    t.text,
-                ),
+                row![
+                    label(text, TS_SM, t.text),
+                    btn_sm(
+                        &t,
+                        "Open preview",
+                        Btn::Primary,
+                        Some(msg(PrdAiMsg::DraftOpen(d.draft.clone()))),
+                    ),
+                ]
+                .spacing(SP_3)
+                .align_y(Alignment::Center)
+                .wrap(),
             ));
         }
     }

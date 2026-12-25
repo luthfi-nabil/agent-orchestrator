@@ -17,6 +17,8 @@ The strip shows **Writing**, and then **Reviewing** when a reviewer is chosen. E
 
 If the writer fails, no draft is kept and the text you typed stays in the form.
 
+When the draft is finished, click **Open preview** on the same page to go straight to it. If the review was cancelled or failed, the button still opens the writer's draft.
+
 ## Find your drafts
 
 Drafts are listed above the PRD list under **AI drafts**. Each one shows its template, the writer and the reviewer (or "no review"). Drafts are kept in `.agentmonitor\prds\drafts\`, the newest 10 only. They survive an app restart.

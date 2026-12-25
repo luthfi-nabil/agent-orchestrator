@@ -1592,6 +1592,69 @@ fn m27_a3_discard_asks_first_and_edit_text_is_what_gets_accepted() {
     assert!(ai_state(&rig).preview.is_none());
 }
 
+/// v0.2.3: the finished generation page opens the draft's preview itself.
+#[test]
+fn a_finished_generation_offers_open_preview_on_its_own_page() {
+    use crate::ai_job::{AiJobPhase, AiUse};
+    use crate::prd_ai::PrdAiMsg;
+    let mut rig = Rig::new("v023-gen-preview");
+    pick_logged_in(&mut rig, AiUse::PrdWriter);
+    pick_logged_in(&mut rig, AiUse::PrdReviewer);
+    send_ai(&mut rig, PrdAiMsg::GenOpen);
+    let mut ui = headed_prd(&mut rig);
+    let shows =
+        |ui: &mut Headed, rig: &Rig, want: &str| ui.texts(&rig.app).iter().any(|t| t == want);
+    rig.app
+        .prd_ai
+        .get_mut(&rig.fid)
+        .unwrap()
+        .gen
+        .as_mut()
+        .unwrap()
+        .prompt = text_editor::Content::with_text("Passkeys");
+    send_ai(&mut rig, PrdAiMsg::GenStart);
+    ui.redraw(&mut rig.app);
+    assert!(!shows(&mut ui, &rig, "Open preview"), "still running");
+    run_ticks(&mut rig, 400);
+    ui.redraw(&mut rig.app);
+    assert!(shows(&mut ui, &rig, "The draft is written and reviewed."));
+
+    // A review that was cancelled leaves the writer's draft, named after the job.
+    let fid = rig.fid;
+    let job = ai_state(&rig).gen.as_ref().unwrap().job.clone().unwrap();
+    let kept = rig.app.ai_ui[&fid].drafts.clone();
+    let done = rig.app.ai_ui[&fid].jobs[&job].clone();
+    let state = rig.app.ai_ui.get_mut(&fid).unwrap();
+    state.drafts[0].draft = job.clone();
+    state.drafts[0].review = None;
+    let e = state.jobs.get_mut(&job).unwrap();
+    e.phase = AiJobPhase::Cancelled;
+    e.result = None;
+    ui.redraw(&mut rig.app);
+    assert!(shows(
+        &mut ui,
+        &rig,
+        "The draft is written, but its review did not finish."
+    ));
+    assert!(shows(&mut ui, &rig, "Open preview"));
+
+    // A discarded draft leaves no button behind.
+    rig.app.ai_ui.get_mut(&fid).unwrap().drafts.clear();
+    ui.redraw(&mut rig.app);
+    assert!(!shows(&mut ui, &rig, "Open preview"));
+
+    let state = rig.app.ai_ui.get_mut(&fid).unwrap();
+    state.drafts = kept.clone();
+    state.jobs.insert(job, done);
+    ui.redraw(&mut rig.app);
+    ui.click_text(&mut rig.app, "Open preview");
+    assert_eq!(
+        ai_state(&rig).preview.as_ref().unwrap().draft,
+        kept[0].draft
+    );
+    assert!(shows(&mut ui, &rig, "Review notes"));
+}
+
 #[test]
 fn m27_a3_a_failed_writer_keeps_the_users_text() {
     use crate::ai_job::{AiJobPhase, AiUse};

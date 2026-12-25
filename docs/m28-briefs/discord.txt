@@ -1,0 +1,3 @@
+M28-C · Implement §1.1 Discord Gateway and REST through the shared trait. Test application identity, DM contexts, registration, defer, resume, rejection, rate limits and late replies with fakes. Run shared command fixtures.
+Own only crates/am-engine/src/bots/discord.rs and crates/am-engine/src/bots/discord/**.
+CARGO_TARGET_DIR=D:\Koding\AgentMonitor\app\target-m28-discord

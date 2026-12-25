@@ -14,6 +14,8 @@ use crate::model::{
 };
 use crate::term::TermSnapshot;
 
+#[allow(unused_imports)]
+pub use am_engine::bots::api::*;
 /// The one command type: the UI sends the engine's own commands (architecture review item 4).
 /// Payloads that the UI holds as `model` types are built by `crate::cmd`.
 pub use am_engine::{EngineCommand, RetryTarget};
@@ -175,7 +177,17 @@ pub struct Restored {
     pub active: Option<PathBuf>,
 }
 
-pub trait Backend {
+/// App-wide lane, also available on a desktop with no active floor.
+#[allow(
+    dead_code,
+    reason = "M28-U wires the Connections screen after the API freeze"
+)]
+pub trait BotBackend {
+    fn bot_command(&mut self, command: BotCommand) -> Result<(), Busy>;
+    fn bot_events(&mut self) -> Vec<BotEvent>;
+}
+
+pub trait Backend: BotBackend {
     /// Open a folder as a new floor. Fails when it cannot be opened (the same folder twice is
     /// refused by the UI before this is called). The floor's first state arrives as an event.
     fn open_floor(&mut self, path: PathBuf) -> Result<FloorId, String>;

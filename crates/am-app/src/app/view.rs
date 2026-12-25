@@ -113,11 +113,12 @@ impl App {
 
     fn main_view(&self) -> Element<'_, Message> {
         let t = self.t;
-        let base: Element<'_, Message> = if self.tabs.is_empty() {
-            screens::welcome::view(self)
-        } else {
-            self.shell()
-        };
+        let base: Element<'_, Message> =
+            if self.tabs.is_empty() && !matches!(self.screen, Screen::Bots | Screen::EventLog) {
+                screens::welcome::view(self)
+            } else {
+                self.shell()
+            };
         let mut layers = stack![base];
         if let Some(menu) = self.tab_menu {
             layers = layers.push(screens::tabs::menu_layer(self, menu));
@@ -351,6 +352,14 @@ impl App {
         }
         if let Some(m) = self.backend.mode_label() {
             r = r.push(tag(m, t.warn));
+        }
+        if let Some(status) = self.bots.header() {
+            r = r.push(btn_sm(
+                &t,
+                status,
+                Btn::Default,
+                Some(Message::Nav(Screen::Bots)),
+            ));
         }
         let stat = |dot: iced::Color,
                     pre: &'static str,
@@ -636,8 +645,9 @@ impl App {
             item("≡", "Event log", None, Screen::EventLog),
             item("◉", "Meetings", media_side, Screen::Meetings),
             item("⏱", "Automations", auto_side, Screen::Automations),
-            item("⇄", "Connections", None, Screen::Connections),
+            item("⇄", "Secrets & webhooks", None, Screen::Connections),
             nav_label("Settings"),
+            item("◎", "Connections", None, Screen::Bots),
             item("⚙", "Providers", prov_side, Screen::Providers),
             item("🎙", "Recording and speech", None, Screen::Media),
             Space::new().height(Length::Fill),
@@ -647,7 +657,7 @@ impl App {
             col = col.push(container(f).padding(SP_3));
         }
         let bg = t.bg_surface;
-        container(col)
+        container(iced::widget::scrollable(col))
             .width(Length::Fixed(W_SIDEBAR))
             .height(Length::Fill)
             .padding(Padding::from([SP_3, SP_2]))
@@ -656,6 +666,12 @@ impl App {
     }
 
     fn content(&self) -> Element<'_, Message> {
+        if self.screen == Screen::Bots {
+            return screens::bots::view(self);
+        }
+        if self.screen == Screen::EventLog && (self.bots.audit || self.tabs.is_empty()) {
+            return screens::bots::audit(self);
+        }
         // Providers are app-wide: they show even while a floor is still starting.
         if self.screen == Screen::Providers {
             return screens::providers::view(self);
@@ -690,7 +706,7 @@ impl App {
             Screen::Automations => screens::automations::view(self),
             Screen::Connections => screens::connections::view(self),
             Screen::Meetings => screens::meetings::view(self),
-            Screen::Providers | Screen::Media => unreachable!(),
+            Screen::Bots | Screen::Providers | Screen::Media => unreachable!(),
         }
     }
 }

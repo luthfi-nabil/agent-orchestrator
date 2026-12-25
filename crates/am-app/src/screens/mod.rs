@@ -6,6 +6,7 @@ pub mod ask;
 pub mod assist;
 pub mod automations;
 pub mod board;
+pub mod bots;
 pub mod chat;
 pub mod composer;
 pub mod connections;

@@ -26,6 +26,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ]
         .spacing(SP_1),
         grow(),
+        btn_sm(
+            &t,
+            app.bots.header().unwrap_or_else(|| "Connections".into()),
+            Btn::Default,
+            Some(Message::Nav(crate::app::Screen::Bots))
+        ),
         btn_sm(&t, "◐ Theme", Btn::Ghost, Some(Message::ToggleTheme)),
     ]
     .spacing(SP_4)
